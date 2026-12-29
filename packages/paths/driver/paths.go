@@ -1,21 +1,21 @@
 package paths
 
 import (
-  "slices"
-  "strings"
+	"slices"
+	"strings"
 
-  shimast "github.com/microsoft/typescript-go/shim/ast"
-  shimchecker "github.com/microsoft/typescript-go/shim/checker"
-  shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
-  shimcore "github.com/microsoft/typescript-go/shim/core"
-  shimtspath "github.com/microsoft/typescript-go/shim/tspath"
+	shimast "github.com/microsoft/typescript-go/shim/ast"
+	shimchecker "github.com/microsoft/typescript-go/shim/checker"
+	shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
+	shimcore "github.com/microsoft/typescript-go/shim/core"
+	shimtspath "github.com/microsoft/typescript-go/shim/tspath"
 
-  "github.com/samchon/ttsc/packages/ttsc/driver"
-  "github.com/samchon/ttsc/packages/ttsc/driver/importnames"
+	"github.com/samchon/ttsc/packages/ttsc/driver"
+	"github.com/samchon/ttsc/packages/ttsc/driver/importnames"
 )
 
 func init() {
-  driver.RegisterPlugin(plugin{})
+	driver.RegisterPlugin(plugin{})
 }
 
 // plugin implements driver.ProgramPlugin for @ttsc/paths.
@@ -40,75 +40,75 @@ type plugin struct{}
 //
 // Principled implementation:
 //
-//  Program source membership and the Program's Checker determine eligible
-//  module references. The best paths pattern and its substitutions come from
-//  the compiler's matcher, and an output's name from the compiler's emitter.
-//  The compiler's own resolution decides what a directory target names. Only
-//  eligible module literals change; global ambient module names and locally
-//  bound require calls retain their meaning. A name without a source or an
-//  output stays as it is.
+//	Program source membership and the Program's Checker determine eligible
+//	module references. The best paths pattern and its substitutions come from
+//	the compiler's matcher, and an output's name from the compiler's emitter.
+//	The compiler's own resolution decides what a directory target names. Only
+//	eligible module literals change; global ambient module names and locally
+//	bound require calls retain their meaning. A name without a source or an
+//	output stays as it is.
 //
 // Clear and simple design:
 //
-//  One rewriter owns the source index and the answers for this Program, and
-//  there is none for a project that has no aliases or no output folder. Syntax
-//  eligibility, alias resolution and output mapping are separate helpers.
+//	One rewriter owns the source index and the answers for this Program, and
+//	there is none for a project that has no aliases or no output folder. Syntax
+//	eligibility, alias resolution and output mapping are separate helpers.
 //
 // Prohibited implementation shortcuts:
 //
-//  Patterns and targets come from compiler options, and source membership comes
-//  from the Program. Mutating owned AST string literals is the host's transform
-//  protocol, not replacement of foreign methods or runtime globals.
+//	Patterns and targets come from compiler options, and source membership comes
+//	from the Program. Mutating owned AST string literals is the host's transform
+//	protocol, not replacement of foreign methods or runtime globals.
 //
 // Meaningful documentation:
 //
-//  Native comments explain why dependency completeness is withheld and how
-//  Checker facts delimit the rewrite. The comments of the helpers state source
-//  membership, the order of the answers and which names stay.
+//	Native comments explain why dependency completeness is withheld and how
+//	Checker facts delimit the rewrite. The comments of the helpers state source
+//	membership, the order of the answers and which names stay.
 //
 // OS-neutral implementation:
 //
-//  Every path follows TypeScript-Go's path rules instead of those of the
-//  operating system, and the keys of the source index use the Program's own
-//  case policy.
+//	Every path follows TypeScript-Go's path rules instead of those of the
+//	operating system, and the keys of the source index use the Program's own
+//	case policy.
 //
 // Efficient algorithms:
 //
-//  Construction indexes S source paths and parses P patterns once. Traversal
-//  skips files without a mapped output path and otherwise visits N AST nodes
-//  once, with one recursive closure per file. Each distinct specifier scans at
-//  most P patterns once per Program, then the selected pattern's T targets;
-//  each target performs a fixed number of hash lookups for recognized source
-//  extensions and index names. Each use of a covered specifier reads the
-//  resolution the Program recorded for it. A require call in TypeScript has
-//  none, and it resolves once per folder unless the first target is sure to
-//  answer it. Source indexing avoids scanning S files for each candidate, and
-//  per-Program specifier and output-path caches avoid repeating resolution for
-//  shared imports.
+//	Construction indexes S source paths and parses P patterns once. Traversal
+//	skips files without a mapped output path and otherwise visits N AST nodes
+//	once, with one recursive closure per file. Each distinct specifier scans at
+//	most P patterns once per Program, then the selected pattern's T targets;
+//	each target performs a fixed number of hash lookups for recognized source
+//	extensions and index names. Each use of a covered specifier reads the
+//	resolution the Program recorded for it. A require call in TypeScript has
+//	none, and it resolves once per folder unless the first target is sure to
+//	answer it. Source indexing avoids scanning S files for each candidate, and
+//	per-Program specifier and output-path caches avoid repeating resolution for
+//	shared imports.
 //
 // Reuse equivalent work:
 //
-//  All file walks share the source index, parsed patterns, specifier/output-path
-//  caches and Checker of the same Program. Their validity is restricted to
-//  that invocation's source membership, options and semantic snapshot. A later
-//  Program constructs a new rewriter. ResumeSourceTransform reuses a tree only
-//  after that rewriter gave each of its specifiers the same text.
+//	All file walks share the source index, parsed patterns, specifier/output-path
+//	caches and Checker of the same Program. Their validity is restricted to
+//	that invocation's source membership, options and semantic snapshot. A later
+//	Program constructs a new rewriter. ResumeSourceTransform reuses a tree only
+//	after that rewriter gave each of its specifiers the same text.
 //
 // Bound retention and release resources:
 //
-//  This synchronous invocation owns the rewriter. It retains one source entry
-//  per Program file, one answer per alias and output, and the active traversal
-//  stack. No global cache, handle or background task survives the call; those
-//  references become reclaimable when ApplyProgram returns.
+//	This synchronous invocation owns the rewriter. It retains one source entry
+//	per Program file, one answer per alias and output, and the active traversal
+//	stack. No global cache, handle or background task survives the call; those
+//	references become reclaimable when ApplyProgram returns.
 func (plugin) ApplyProgram(prog *driver.Program, _ driver.PluginContext) error {
-  rewriter := newRewriter(prog)
-  if rewriter == nil {
-    return nil
-  }
-  for _, file := range prog.SourceFiles() {
-    rewriter.apply(file)
-  }
-  return nil
+	rewriter := newRewriter(prog)
+	if rewriter == nil {
+		return nil
+	}
+	for _, file := range prog.SourceFiles() {
+		rewriter.apply(file)
+	}
+	return nil
 }
 
 // CheckProgram is ApplyProgram's analysis outcome: the rewrite never fails and
@@ -118,46 +118,46 @@ func (plugin) ApplyProgram(prog *driver.Program, _ driver.PluginContext) error {
 //
 // Principled implementation:
 //
-//  ApplyProgram returns nil for every Program, so nil is its exact outcome.
+//	ApplyProgram returns nil for every Program, so nil is its exact outcome.
 //
 // Clear and simple design:
 //
-//  One constant answer beside the rewriting hook.
+//	One constant answer beside the rewriting hook.
 //
 // Prohibited implementation shortcuts:
 //
-//  No rewrite is skipped on an emitting path; only the analysis question is
-//  answered without the mutation it does not need.
+//	No rewrite is skipped on an emitting path; only the analysis question is
+//	answered without the mutation it does not need.
 //
 // Meaningful documentation:
 //
-//  The paragraph states why the answer is exact.
+//	The paragraph states why the answer is exact.
 //
 // OS-neutral implementation:
 //
-//  No path or filesystem operation runs.
+//	No path or filesystem operation runs.
 //
 // Efficient algorithms:
 //
-//  Constant time.
+//	Constant time.
 //
 // Reuse equivalent work:
 //
-//  The unmodified Program stays reusable by its host.
+//	The unmodified Program stays reusable by its host.
 //
 // Bound retention and release resources:
 //
-//  Nothing is acquired.
+//	Nothing is acquired.
 func (plugin) CheckProgram(*driver.Program, driver.PluginContext) error {
-  return nil
+	return nil
 }
 
 // SourceTransform projects path aliases onto new trees. The parsed Program
 // stays unchanged, so a later generation can reuse it (samchon/ttsc#2161).
 // An unchanged file is returned as itself. The checker is only read.
 func (hook plugin) SourceTransform(ctx driver.PluginContext) (func(*shimast.SourceFile) *shimast.SourceFile, error) {
-  project, _, err := hook.ResumeSourceTransform(ctx, nil)
-  return project, err
+	project, _, err := hook.ResumeSourceTransform(ctx, nil)
+	return project, err
 }
 
 // ResumeSourceTransform is SourceTransform for a later generation of one
@@ -165,105 +165,105 @@ func (hook plugin) SourceTransform(ctx driver.PluginContext) (func(*shimast.Sour
 // alias is resolved again. A file whose aliases lead where they did keeps its
 // tree, and its consumer has nothing to print (samchon/ttsc#2805).
 func (plugin) ResumeSourceTransform(ctx driver.PluginContext, previous any) (func(*shimast.SourceFile) *shimast.SourceFile, any, error) {
-  prog := ctx.Program()
-  if prog == nil {
-    return nil, nil, nil
-  }
-  rewriter := newRewriter(prog)
-  if rewriter == nil {
-    return nil, nil, nil
-  }
-  before, _ := previous.(map[*shimast.SourceFile]projection)
-  // Only the files of this generation stay in the state.
-  after := map[*shimast.SourceFile]projection{}
-  return func(file *shimast.SourceFile) *shimast.SourceFile {
-    held, known := before[file]
-    if !known {
-      held = projection{specifiers: moduleSpecifiers(file), tree: file}
-    }
-    after[file] = rewriter.project(file, held)
-    return after[file].tree
-  }, after, nil
+	prog := ctx.Program()
+	if prog == nil {
+		return nil, nil, nil
+	}
+	rewriter := newRewriter(prog)
+	if rewriter == nil {
+		return nil, nil, nil
+	}
+	before, _ := previous.(map[*shimast.SourceFile]projection)
+	// Only the files of this generation stay in the state.
+	after := map[*shimast.SourceFile]projection{}
+	return func(file *shimast.SourceFile) *shimast.SourceFile {
+		held, known := before[file]
+		if !known {
+			held = projection{specifiers: moduleSpecifiers(file), tree: file}
+		}
+		after[file] = rewriter.project(file, held)
+		return after[file].tree
+	}, after, nil
 }
 
 // projection is what one source file became.
 type projection struct {
-  // specifiers are the file's module references that an alias can spell. They
-  // are a fact of its syntax, so one walk serves every generation.
-  specifiers []moduleSpecifier
+	// specifiers are the file's module references that an alias can spell. They
+	// are a fact of its syntax, so one walk serves every generation.
+	specifiers []moduleSpecifier
 
-  // rewrites holds the new text of each specifier, or "" for one that stays. It
-  // is nil while none was rewritten.
-  rewrites []string
+	// rewrites holds the new text of each specifier, or "" for one that stays. It
+	// is nil while none was rewritten.
+	rewrites []string
 
-  // tree is the file with these rewrites, or the file itself without any.
-  tree *shimast.SourceFile
+	// tree is the file with these rewrites, or the file itself without any.
+	tree *shimast.SourceFile
 }
 
 // moduleSpecifier is a literal that names a module where its syntax stands.
 type moduleSpecifier struct {
-  // literal is the string or the template without substitutions.
-  literal *shimast.Node
+	// literal is the string or the template without substitutions.
+	literal *shimast.Node
 
-  // loader is the called name of a require call, whose meaning only the checker
-  // of a generation knows. It is nil for every other reference.
-  loader *shimast.Node
+	// loader is the called name of a require call, whose meaning only the checker
+	// of a generation knows. It is nil for every other reference.
+	loader *shimast.Node
 }
 
 // moduleSpecifiers lists the module references of file outside its own
 // directory tree, which is where an alias can lead.
 func moduleSpecifiers(file *shimast.SourceFile) []moduleSpecifier {
-  var out []moduleSpecifier
-  walkModuleSpecifiers(file, func(literal, loader *shimast.Node) {
-    if isStringLiteralLike(literal) && literal.Text() != "" && !shimtspath.PathIsRelative(literal.Text()) {
-      out = append(out, moduleSpecifier{literal: literal, loader: loader})
-    }
-  })
-  return out
+	var out []moduleSpecifier
+	walkModuleSpecifiers(file, func(literal, loader *shimast.Node) {
+		if isStringLiteralLike(literal) && literal.Text() != "" && !shimtspath.PathIsRelative(literal.Text()) {
+			out = append(out, moduleSpecifier{literal: literal, loader: loader})
+		}
+	})
+	return out
 }
 
 // rewriter gives the aliases of one Program the paths of the outputs they lead
 // to.
 type rewriter struct {
-  // checker identifies module-loader bindings in the owning Program.
-  checker *shimchecker.Checker
+	// checker identifies module-loader bindings in the owning Program.
+	checker *shimchecker.Checker
 
-  // program decides where an output goes.
-  program *shimcompiler.Program
+	// program decides where an output goes.
+	program *shimcompiler.Program
 
-  // aliases is the paths table of the config.
-  aliases *shimcompiler.PathMappings
+	// aliases is the paths table of the config.
+	aliases *shimcompiler.PathMappings
 
-  // basePath is the folder at which a relative target of the table starts.
-  basePath string
+	// basePath is the folder at which a relative target of the table starts.
+	basePath string
 
-  // caseSensitivity tells whether the Program parts two names by letter case.
-  caseSensitivity shimtspath.CaseSensitivity
+	// caseSensitivity tells whether the Program parts two names by letter case.
+	caseSensitivity shimtspath.CaseSensitivity
 
-  // sourceFiles finds a source by its sourceKey. The sources of installed
-  // packages, which have no output, are left out.
-  sourceFiles map[string]*shimast.SourceFile
+	// sourceFiles finds a source by its sourceKey. The sources of installed
+	// packages, which have no output, are left out.
+	sourceFiles map[string]*shimast.SourceFile
 
-  // resolvedSpecs caches what the paths table says about a specifier, which is
-  // the same for every file of this Program.
-  resolvedSpecs map[string]resolvedSpec
+	// resolvedSpecs caches what the paths table says about a specifier, which is
+	// the same for every file of this Program.
+	resolvedSpecs map[string]resolvedSpec
 
-  // resolvedOutputs caches the output of a source, or "" for one without any.
-  resolvedOutputs map[*shimast.SourceFile]string
+	// resolvedOutputs caches the output of a source, or "" for one without any.
+	resolvedOutputs map[*shimast.SourceFile]string
 
-  // modules answers what the compiler resolves the specifier of one file to.
-  modules *programModules
+	// modules answers what the compiler resolves the specifier of one file to.
+	modules *programModules
 }
 
 // resolvedSpec is the answer of the paths table for one specifier.
 type resolvedSpec struct {
-  // source is the Program source that the targets name, or nil without one.
-  source *shimast.SourceFile
-  // matched tells that a pattern covers the specifier.
-  matched bool
-  // first tells that source is the file of the first target itself, which a
-  // require call finds without a question to the compiler.
-  first bool
+	// source is the Program source that the targets name, or nil without one.
+	source *shimast.SourceFile
+	// matched tells that a pattern covers the specifier.
+	matched bool
+	// first tells that source is the file of the first target itself, which a
+	// require call finds without a question to the compiler.
+	first bool
 }
 
 // programModules answers what the compiler resolves a specifier to, which
@@ -272,51 +272,52 @@ type resolvedSpec struct {
 // installed package where a CommonJS one gets a source. Packages are searched
 // from the folder of the file.
 type programModules struct {
-  program *shimcompiler.Program
-  // required keeps the answers for what the Program did not record.
-  required map[moduleRequest]resolvedModule
+	program *shimcompiler.Program
+	// required keeps the answers for what the Program did not record.
+	required map[moduleRequest]resolvedModule
 }
 
 type moduleRequest struct {
-  folder    string
-  specifier string
+	folder    string
+	specifier string
 }
 
 // resolvedModule names the file of a resolved specifier, or "" for an installed
 // package.
 type resolvedModule struct {
-  file     shimtspath.RootedFilePath
-  resolved bool
+	file     shimtspath.RootedFilePath
+	resolved bool
 }
 
 // newRewriter returns the rewriter of prog, or nil if the config has no aliases
 // or no output folder. The plugin rewrites only what goes to such a folder.
 func newRewriter(prog *driver.Program) *rewriter {
-  program := prog.TSProgram
-  options := program.Options()
-  aliases := shimcompiler.PathMappingsOf(options)
-  if aliases == nil || options.OutDir == "" {
-    return nil
-  }
-  out := &rewriter{
-    checker:         prog.Checker,
-    program:         program,
-    aliases:         aliases,
-    basePath:        string(options.GetPathsBasePath(program.GetCurrentDirectory())),
-    caseSensitivity: program.CaseSensitivity(),
-    sourceFiles:     map[string]*shimast.SourceFile{},
-    resolvedSpecs:   map[string]resolvedSpec{},
-    resolvedOutputs: map[*shimast.SourceFile]string{},
-    modules:         &programModules{program: program, required: map[moduleRequest]resolvedModule{}},
-  }
-  for _, file := range prog.SourceFiles() {
-    // The compiler emits no source of an installed package, so an alias that
-    // names one has no output to point at (samchon/ttsc#2381).
-    if !program.IsSourceFileFromExternalLibrary(file) {
-      out.sourceFiles[out.sourceKey(string(file.FileName()))] = file
-    }
-  }
-  return out
+	program := prog.TSProgram
+	options := program.Options()
+	aliases := shimcompiler.PathMappingsOf(options)
+	if aliases == nil || options.OutDir == "" {
+		return nil
+	}
+	files := prog.SourceFiles()
+	out := &rewriter{
+		checker:         prog.Checker,
+		program:         program,
+		aliases:         aliases,
+		basePath:        string(options.GetPathsBasePath(program.GetCurrentDirectory())),
+		caseSensitivity: program.CaseSensitivity(),
+		sourceFiles:     make(map[string]*shimast.SourceFile, len(files)),
+		resolvedSpecs:   map[string]resolvedSpec{},
+		resolvedOutputs: make(map[*shimast.SourceFile]string, len(files)),
+		modules:         &programModules{program: program, required: map[moduleRequest]resolvedModule{}},
+	}
+	for _, file := range files {
+		// The compiler emits no source of an installed package, so an alias that
+		// names one has no output to point at (samchon/ttsc#2381).
+		if !program.IsSourceFileFromExternalLibrary(file) {
+			out.sourceFiles[out.sourceKey(string(file.FileName()))] = file
+		}
+	}
+	return out
 }
 
 // recorded returns the resolution that the Program holds for usage, a module name
@@ -324,133 +325,136 @@ func newRewriter(prog *driver.Program) *rewriter {
 // takes the mode from the syntax around the name: `import x = require()` is
 // CommonJS in an ES module, and `import()` is none in a CommonJS file.
 func (m *programModules) recorded(importer *shimast.SourceFile, usage *shimast.Node) resolvedModule {
-  mode := m.program.GetDefaultResolutionModeForFile(importer)
-  // A name that another plugin added has no syntax around it.
-  if usage.Parent != nil && usage.Parent.Parent != nil {
-    mode = m.program.GetModeForUsageLocation(importer, usage)
-  }
-  module := m.program.GetResolvedModule(importer, usage.Text(), mode)
-  answer := resolvedModule{resolved: module.IsResolved()}
-  if answer.resolved && !module.IsExternalLibraryImport {
-    answer.file = module.ResolvedFileName
-  }
-  return answer
+	mode := m.program.GetDefaultResolutionModeForFile(importer)
+	// A name that another plugin added has no syntax around it.
+	if usage.Parent != nil && usage.Parent.Parent != nil {
+		mode = m.program.GetModeForUsageLocation(importer, usage)
+	}
+	module := m.program.GetResolvedModule(importer, usage.Text(), mode)
+	answer := resolvedModule{resolved: module.IsResolved()}
+	if answer.resolved && !module.IsExternalLibraryImport {
+		answer.file = module.ResolvedFileName
+	}
+	return answer
 }
 
 // requires resolves specifier as a require call of importer does. The Program
 // records none in TypeScript.
 func (m *programModules) requires(importer *shimast.SourceFile, specifier string) resolvedModule {
-  request := moduleRequest{folder: shimtspath.GetDirectoryPath(string(importer.FileName())), specifier: specifier}
-  answer, asked := m.required[request]
-  if !asked {
-    module := shimcompiler.ResolveModuleName(m.program, specifier, importer.FileName(), shimcore.ResolutionModeCommonJS)
-    answer.resolved = module.IsResolved()
-    if answer.resolved && !module.IsExternalLibraryImport {
-      answer.file = module.ResolvedFileName
-    }
-    m.required[request] = answer
-  }
-  return answer
+	request := moduleRequest{folder: shimtspath.GetDirectoryPath(string(importer.FileName())), specifier: specifier}
+	answer, asked := m.required[request]
+	if !asked {
+		module := shimcompiler.ResolveModuleName(m.program, specifier, importer.FileName(), shimcore.ResolutionModeCommonJS)
+		answer.resolved = module.IsResolved()
+		if answer.resolved && !module.IsExternalLibraryImport {
+			answer.file = module.ResolvedFileName
+		}
+		m.required[request] = answer
+	}
+	return answer
 }
 
 // project returns held for this generation: held itself while every specifier
 // gets the text it got, and else file or a new tree with the new texts. The
 // parsed nodes are not modified.
 func (r *rewriter) project(file *shimast.SourceFile, held projection) projection {
-  var rewrites []string
-  if fromOut := r.outputPathForSource(file); fromOut != "" {
-    fromDir := shimtspath.GetDirectoryPath(fromOut)
-    for index, specifier := range held.specifiers {
-      text := specifier.literal.Text()
-      rewritten, ok := r.rewriteFromDir(fromDir, text, file, specifier.literal)
-      if !ok || rewritten == text || specifier.loader != nil && !isModuleLoader(r.checker, specifier.loader) {
-        continue
-      }
-      if rewrites == nil {
-        rewrites = make([]string, len(held.specifiers))
-      }
-      rewrites[index] = rewritten
-    }
-  }
-  if slices.Equal(rewrites, held.rewrites) {
-    return held
-  }
-  held.rewrites, held.tree = rewrites, file
-  if rewrites != nil {
-    replacements := map[*shimast.Node]string{}
-    for index, rewritten := range rewrites {
-      if rewritten != "" {
-        replacements[held.specifiers[index].literal] = rewritten
-      }
-    }
-    held.tree = replaceLiterals(file, replacements)
-  }
-  return held
+	var rewrites []string
+	if fromOut := r.outputPathForSource(file); fromOut != "" {
+		fromDir := shimtspath.GetDirectoryPath(fromOut)
+		for index, specifier := range held.specifiers {
+			if specifier.loader != nil && !isModuleLoader(r.checker, specifier.loader) {
+				continue
+			}
+			text := specifier.literal.Text()
+			rewritten, ok := r.rewriteFromDir(fromDir, text, file, specifier.literal)
+			if !ok || rewritten == text {
+				continue
+			}
+			if rewrites == nil {
+				rewrites = make([]string, len(held.specifiers))
+			}
+			rewrites[index] = rewritten
+		}
+	}
+	if slices.Equal(rewrites, held.rewrites) {
+		return held
+	}
+	held.rewrites, held.tree = rewrites, file
+	if rewrites != nil {
+		replacements := map[*shimast.Node]string{}
+		for index, rewritten := range rewrites {
+			if rewritten != "" {
+				replacements[held.specifiers[index].literal] = rewritten
+			}
+		}
+		held.tree = replaceLiterals(file, replacements)
+	}
+	return held
 }
 
 // replaceLiterals returns a copy of file with new texts for some literals. It
 // shares every node that holds none of them.
 func replaceLiterals(file *shimast.SourceFile, replacements map[*shimast.Node]string) *shimast.SourceFile {
-  factory := shimast.NewNodeFactory(shimast.NodeFactoryHooks{})
-  var visitor *shimast.NodeVisitor
-  visitor = shimast.NewNodeVisitor(func(node *shimast.Node) *shimast.Node {
-    if text, ok := replacements[node]; ok {
-      var created *shimast.Node
-      if node.Kind == shimast.KindNoSubstitutionTemplateLiteral {
-        created = factory.NewNoSubstitutionTemplateLiteral(text, shimast.TokenFlagsNone)
-      } else {
-        created = factory.NewStringLiteral(text, shimast.TokenFlagsNone)
-      }
-      created.Flags |= shimast.NodeFlagsSynthesized
-      created.Loc = shimcore.UndefinedTextRange()
-      return created
-    }
-    return visitor.VisitEachChild(node)
-  }, factory, shimast.NodeVisitorHooks{})
-  return visitor.VisitSourceFile(file)
+	factory := shimast.NewNodeFactory(shimast.NodeFactoryHooks{})
+	var visitor *shimast.NodeVisitor
+	visitor = shimast.NewNodeVisitor(func(node *shimast.Node) *shimast.Node {
+		if text, ok := replacements[node]; ok {
+			var created *shimast.Node
+			if node.Kind == shimast.KindNoSubstitutionTemplateLiteral {
+				created = factory.NewNoSubstitutionTemplateLiteral(text, shimast.TokenFlagsNone)
+			} else {
+				created = factory.NewStringLiteral(text, shimast.TokenFlagsNone)
+			}
+			created.Flags |= shimast.NodeFlagsSynthesized
+			created.Loc = shimcore.UndefinedTextRange()
+			return created
+		}
+		return visitor.VisitEachChild(node)
+	}, factory, shimast.NodeVisitorHooks{})
+	return visitor.VisitSourceFile(file)
 }
 
 // apply rewrites all module specifiers in file that match a tsconfig paths pattern.
 func (r *rewriter) apply(file *shimast.SourceFile) {
-  fromOut := r.outputPathForSource(file)
-  if fromOut == "" {
-    return
-  }
-  fromDir := shimtspath.GetDirectoryPath(fromOut)
-  visitModuleSpecifiers(file, r.checker, func(lit *shimast.Node) {
-    if !isStringLiteralLike(lit) {
-      return
-    }
-    spec := lit.Text()
-    rewritten, ok := r.rewriteFromDir(fromDir, spec, file, lit)
-    if ok && rewritten != spec {
-      if lit.Kind == shimast.KindNoSubstitutionTemplateLiteral {
-        // The printer prefers the raw text, which is still the alias.
-        template := lit.AsNoSubstitutionTemplateLiteral()
-        template.Text, template.RawText = rewritten, ""
-      } else {
-        lit.AsStringLiteral().Text = rewritten
-      }
-      lit.Flags |= shimast.NodeFlagsSynthesized
-      lit.Loc = shimcore.UndefinedTextRange()
-    }
-  })
+	fromOut := r.outputPathForSource(file)
+	if fromOut == "" {
+		return
+	}
+	fromDir := shimtspath.GetDirectoryPath(fromOut)
+	visitModuleSpecifiers(file, r.checker, func(lit *shimast.Node) {
+		if !isStringLiteralLike(lit) {
+			return
+		}
+		spec := lit.Text()
+		rewritten, ok := r.rewriteFromDir(fromDir, spec, file, lit)
+		if ok && rewritten != spec {
+			if lit.Kind == shimast.KindNoSubstitutionTemplateLiteral {
+				// The printer prefers the raw text, which is still the alias.
+				template := lit.AsNoSubstitutionTemplateLiteral()
+				template.Text, template.RawText = rewritten, ""
+			} else {
+				lit.AsStringLiteral().Text = rewritten
+			}
+			lit.Flags |= shimast.NodeFlagsSynthesized
+			lit.Loc = shimcore.UndefinedTextRange()
+		}
+	})
 }
 
 // isStringLiteralLike reports the two literals the compiler reads a module name
 // from: a string, and a template without substitutions, as in import(`@lib/x`).
 func isStringLiteralLike(node *shimast.Node) bool {
-  return node != nil && (node.Kind == shimast.KindStringLiteral || node.Kind == shimast.KindNoSubstitutionTemplateLiteral)
+	return node != nil && (node.Kind == shimast.KindStringLiteral || node.Kind == shimast.KindNoSubstitutionTemplateLiteral)
 }
 
 // visitModuleSpecifiers calls visit for every literal module reference of file.
 // The checker excludes the calls of a require that is not the module loader.
 func visitModuleSpecifiers(file *shimast.SourceFile, checker *shimchecker.Checker, visit func(*shimast.Node)) {
-  walkModuleSpecifiers(file, func(literal, loader *shimast.Node) {
-    if loader == nil || isModuleLoader(checker, loader) {
-      visit(literal)
-    }
-  })
+	walkModuleSpecifiers(file, func(literal, loader *shimast.Node) {
+		if loader == nil || isModuleLoader(checker, loader) {
+			visit(literal)
+		}
+	})
 }
 
 // walkModuleSpecifiers recursively walks file, calling report for every module
@@ -462,76 +466,76 @@ func visitModuleSpecifiers(file *shimast.SourceFile, checker *shimchecker.Checke
 // handing ForEachChild a fresh closure at every node would allocate once per
 // AST node across the whole program on every apply pass.
 func walkModuleSpecifiers(file *shimast.SourceFile, report func(literal, loader *shimast.Node)) {
-  visit := func(literal *shimast.Node) { report(literal, nil) }
-  if file == nil {
-    return
-  }
-  var walk func(node *shimast.Node) bool
-  walk = func(node *shimast.Node) bool {
-    switch node.Kind {
-    case shimast.KindImportDeclaration, shimast.KindJSImportDeclaration:
-      // The parser turns an @import tag of a JavaScript file into the second
-      // kind, and the declaration file prints it as an ordinary import.
-      visit(node.AsImportDeclaration().ModuleSpecifier)
-    case shimast.KindExportDeclaration:
-      visit(node.AsExportDeclaration().ModuleSpecifier)
-    case shimast.KindImportEqualsDeclaration:
-      ref := node.AsImportEqualsDeclaration().ModuleReference
-      if ref != nil && ref.Kind == shimast.KindExternalModuleReference {
-        visit(ref.AsExternalModuleReference().Expression)
-      }
-    case shimast.KindImportType:
-      arg := node.AsImportTypeNode().Argument
-      if arg != nil && arg.Kind == shimast.KindLiteralType {
-        visit(arg.AsLiteralTypeNode().Literal)
-      }
-    case shimast.KindModuleDeclaration:
-      decl := node.AsModuleDeclaration()
-      if file.ExternalModuleIndicator != nil && decl != nil {
-        visit(decl.Name())
-      }
-    case shimast.KindCallExpression:
-      call := node.AsCallExpression()
-      if loader, ok := moduleSpecifierCall(call); ok && call.Arguments != nil && len(call.Arguments.Nodes) > 0 {
-        report(call.Arguments.Nodes[0], loader)
-      }
-    }
-    node.ForEachChild(walk)
-    return false
-  }
-  walk(file.AsNode())
+	visit := func(literal *shimast.Node) { report(literal, nil) }
+	if file == nil {
+		return
+	}
+	var walk func(node *shimast.Node) bool
+	walk = func(node *shimast.Node) bool {
+		switch node.Kind {
+		case shimast.KindImportDeclaration, shimast.KindJSImportDeclaration:
+			// The parser turns an @import tag of a JavaScript file into the second
+			// kind, and the declaration file prints it as an ordinary import.
+			visit(node.AsImportDeclaration().ModuleSpecifier)
+		case shimast.KindExportDeclaration:
+			visit(node.AsExportDeclaration().ModuleSpecifier)
+		case shimast.KindImportEqualsDeclaration:
+			ref := node.AsImportEqualsDeclaration().ModuleReference
+			if ref != nil && ref.Kind == shimast.KindExternalModuleReference {
+				visit(ref.AsExternalModuleReference().Expression)
+			}
+		case shimast.KindImportType:
+			arg := node.AsImportTypeNode().Argument
+			if arg != nil && arg.Kind == shimast.KindLiteralType {
+				visit(arg.AsLiteralTypeNode().Literal)
+			}
+		case shimast.KindModuleDeclaration:
+			decl := node.AsModuleDeclaration()
+			if file.ExternalModuleIndicator != nil && decl != nil {
+				visit(decl.Name())
+			}
+		case shimast.KindCallExpression:
+			call := node.AsCallExpression()
+			if loader, ok := moduleSpecifierCall(call); ok && call.Arguments != nil && len(call.Arguments.Nodes) > 0 {
+				report(call.Arguments.Nodes[0], loader)
+			}
+		}
+		node.ForEachChild(walk)
+		return false
+	}
+	walk(file.AsNode())
 }
 
 // moduleSpecifierCall reports whether call is a dynamic import() or calls a name
 // require, which it returns for isModuleLoader to judge.
 func moduleSpecifierCall(call *shimast.CallExpression) (loader *shimast.Node, ok bool) {
-  if call == nil || call.Expression == nil {
-    return nil, false
-  }
-  switch call.Expression.Kind {
-  case shimast.KindImportKeyword:
-    return nil, true
-  case shimast.KindIdentifier:
-    return call.Expression, call.Expression.Text() == "require"
-  default:
-    return nil, false
-  }
+	if call == nil || call.Expression == nil {
+		return nil, false
+	}
+	switch call.Expression.Kind {
+	case shimast.KindImportKeyword:
+		return nil, true
+	case shimast.KindIdentifier:
+		return call.Expression, call.Expression.Text() == "require"
+	default:
+		return nil, false
+	}
 }
 
 // isModuleLoader reports whether expression names the CommonJS loader rather
 // than a parameter, local, or imported binding named require. An unresolved
 // bare require is the runtime CommonJS global; declared loaders are ambient.
 func isModuleLoader(checker *shimchecker.Checker, expression *shimast.Node) bool {
-  if checker == nil {
-    return false
-  }
-  symbol := checker.GetSymbolAtLocation(expression)
-  if symbol == nil {
-    return true
-  }
-  return shimast.SymbolFlagsOf(symbol)&shimast.SymbolFlagsAlias == 0 &&
-    shimast.SymbolValueDeclarationOf(symbol) != nil &&
-    shimast.SymbolValueDeclarationOf(symbol).Flags&shimast.NodeFlagsAmbient != 0
+	if checker == nil {
+		return false
+	}
+	symbol := checker.GetSymbolAtLocation(expression)
+	if symbol == nil {
+		return true
+	}
+	return shimast.SymbolFlagsOf(symbol)&shimast.SymbolFlagsAlias == 0 &&
+		shimast.SymbolValueDeclarationOf(symbol) != nil &&
+		shimast.SymbolValueDeclarationOf(symbol).Flags&shimast.NodeFlagsAmbient != 0
 }
 
 // rewriteFromDir resolves the specifier of usage, a literal in importer, through
@@ -541,23 +545,23 @@ func isModuleLoader(checker *shimchecker.Checker, expression *shimast.Node) bool
 // compiler, a pattern may cover any name that does not start with ./ or ../, so
 // "/@/*" and ".app/*" are aliases like any other.
 func (r *rewriter) rewriteFromDir(fromDir string, specifier string, importer *shimast.SourceFile, usage *shimast.Node) (string, bool) {
-  if specifier == "" || shimtspath.PathIsRelative(specifier) {
-    return specifier, false
-  }
-  source := r.resolveSource(specifier, importer, usage)
-  if source == nil {
-    return specifier, false
-  }
-  targetOut := r.outputPathForSource(source)
-  if targetOut == "" {
-    return specifier, false
-  }
-  rel := shimtspath.GetRelativePathFromDirectory(fromDir, targetOut, shimtspath.CaseSensitive)
-  // A name such as ".generated/client.js" starts with a dot and is not relative.
-  if !strings.HasPrefix(rel, "../") {
-    rel = "./" + rel
-  }
-  return rel, true
+	if specifier == "" || shimtspath.PathIsRelative(specifier) {
+		return specifier, false
+	}
+	source := r.resolveSource(specifier, importer, usage)
+	if source == nil {
+		return specifier, false
+	}
+	targetOut := r.outputPathForSource(source)
+	if targetOut == "" {
+		return specifier, false
+	}
+	rel := shimtspath.GetRelativePathFromDirectory(fromDir, targetOut, shimtspath.CaseSensitive)
+	// A name such as ".generated/client.js" starts with a dot and is not relative.
+	if !strings.HasPrefix(rel, "../") {
+		rel = "./" + rel
+	}
+	return rel, true
 }
 
 // resolveSource finds the source file that a tsconfig paths specifier
@@ -575,54 +579,54 @@ func (r *rewriter) rewriteFromDir(fromDir string, specifier string, importer *sh
 // only describes a module, so `["./types/*", "./src/*"]` goes on to the target
 // that implements it (samchon/ttsc#2830).
 func (r *rewriter) resolveSource(specifier string, importer *shimast.SourceFile, usage *shimast.Node) *shimast.SourceFile {
-  spec := r.resolveSpec(specifier)
-  if !spec.matched {
-    return nil
-  }
-  answer := r.modules.recorded(importer, usage)
-  if !answer.resolved && !spec.first {
-    answer = r.modules.requires(importer, specifier)
-  }
-  if answer.resolved && answer.file == "" {
-    return nil
-  }
-  if answer.resolved && !answer.file.IsDeclarationFile() {
-    return r.sourceFiles[r.sourceKey(string(answer.file))]
-  }
-  return spec.source
+	spec := r.resolveSpec(specifier)
+	if !spec.matched {
+		return nil
+	}
+	answer := r.modules.recorded(importer, usage)
+	if !answer.resolved && !spec.first {
+		answer = r.modules.requires(importer, specifier)
+	}
+	if answer.resolved && answer.file == "" {
+		return nil
+	}
+	if answer.resolved && !answer.file.IsDeclarationFile() {
+		return r.sourceFiles[r.sourceKey(string(answer.file))]
+	}
+	return spec.source
 }
 
 // resolveSpec answers a specifier from the paths table and the Program's file
 // names alone. A rooted target, such as one a `${configDir}` template expanded
 // to, replaces the base.
 func (r *rewriter) resolveSpec(specifier string) resolvedSpec {
-  if cached, ok := r.resolvedSpecs[specifier]; ok {
-    return cached
-  }
-  targets, matched := r.aliases.Targets(specifier)
-  spec := resolvedSpec{matched: matched}
-  for index, target := range targets {
-    source, sure := r.lookupSource(shimtspath.CombinePaths(r.basePath, target))
-    if source != nil {
-      // A module suffix puts another file before the one that the target names.
-      spec.source, spec.first = source, sure && index == 0 && len(r.program.Options().ModuleSuffixes) == 0
-      break
-    }
-  }
-  r.resolvedSpecs[specifier] = spec
-  return spec
+	if cached, ok := r.resolvedSpecs[specifier]; ok {
+		return cached
+	}
+	targets, matched := r.aliases.Targets(specifier)
+	spec := resolvedSpec{matched: matched}
+	for index, target := range targets {
+		source, sure := r.lookupSource(shimtspath.CombinePaths(r.basePath, target))
+		if source != nil {
+			// A module suffix puts another file before the one that the target names.
+			spec.source, spec.first = source, sure && index == 0 && len(r.program.Options().ModuleSuffixes) == 0
+			break
+		}
+	}
+	r.resolvedSpecs[specifier] = spec
+	return spec
 }
 
 // lookupSource returns the Program source that candidate names as a file or as a
 // directory's index, or nil. sure has the meaning of lookupFile.
 func (r *rewriter) lookupSource(candidate string) (source *shimast.SourceFile, sure bool) {
-  if source, sure := r.lookupFile(candidate); source != nil {
-    return source, sure
-  }
-  // The candidate itself is the directory name. Stripping its suffix here would
-  // search a different directory. Its package.json may name another file.
-  source, _ = r.lookupFile(strings.TrimSuffix(normalizePath(candidate), "/") + "/index")
-  return source, false
+	if source, sure := r.lookupFile(candidate); source != nil {
+		return source, sure
+	}
+	// The candidate itself is the directory name. Stripping its suffix here would
+	// search a different directory. Its package.json may name another file.
+	source, _ = r.lookupFile(strings.TrimSuffix(normalizePath(candidate), "/") + "/index")
+	return source, false
 }
 
 // lookupFile returns the Program source file that candidate names, or nil. sure
@@ -636,38 +640,40 @@ func (r *rewriter) lookupSource(candidate string) (source *shimast.SourceFile, s
 // `.cts`, so a source that has one comes last. A trailing separator names a
 // directory, never the file beside it.
 func (r *rewriter) lookupFile(candidate string) (source *shimast.SourceFile, sure bool) {
-  if strings.HasSuffix(candidate, "/") {
-    return nil, false
-  }
-  name := normalizePath(candidate)
-  if extension := shimtspath.TryGetExtensionFromPath(name); extension != "" {
-    script := strings.TrimSuffix(name, extension) + strings.Replace(strings.TrimPrefix(extension, ".d"), "ts", "js", 1)
-    for _, file := range slices.Concat(importnames.TypeScriptSources(script), importnames.JavaScriptSources(script)) {
-      if source := r.sourceFiles[r.sourceKey(file)]; source != nil {
-        // The compiler tries a name with a TypeScript extension itself first. A
-        // JavaScript one can be that of the config, which it tries first too, or
-        // that of the import, which stands for a TypeScript source.
-        return source, file == name && script != name
-      }
-    }
-  }
-  for _, extension := range [...]string{"", ".ts", ".tsx", ".js", ".jsx"} {
-    if source := r.sourceFiles[r.sourceKey(name+extension)]; source != nil {
-      return source, true
-    }
-  }
-  for _, extension := range [...]string{".mts", ".cts", ".mjs", ".cjs"} {
-    if source := r.sourceFiles[r.sourceKey(name+extension)]; source != nil {
-      return source, false
-    }
-  }
-  return nil, false
+	if strings.HasSuffix(candidate, "/") {
+		return nil, false
+	}
+	name := normalizePath(candidate)
+	if extension := shimtspath.TryGetExtensionFromPath(name); extension != "" {
+		script := strings.TrimSuffix(name, extension) + strings.Replace(strings.TrimPrefix(extension, ".d"), "ts", "js", 1)
+		for _, candidates := range [2][]string{importnames.TypeScriptSources(script), importnames.JavaScriptSources(script)} {
+			for _, file := range candidates {
+				if source := r.sourceFiles[r.sourceKey(file)]; source != nil {
+					// The compiler tries a name with a TypeScript extension itself first. A
+					// JavaScript one can be that of the config, which it tries first too, or
+					// that of the import, which stands for a TypeScript source.
+					return source, file == name && script != name
+				}
+			}
+		}
+	}
+	for _, extension := range [...]string{"", ".ts", ".tsx", ".js", ".jsx"} {
+		if source := r.sourceFiles[r.sourceKey(name+extension)]; source != nil {
+			return source, true
+		}
+	}
+	for _, extension := range [...]string{".mts", ".cts", ".mjs", ".cjs"} {
+		if source := r.sourceFiles[r.sourceKey(name+extension)]; source != nil {
+			return source, false
+		}
+	}
+	return nil, false
 }
 
 // sourceKey gives a normalized path the letter case by which the Program compares
 // file names.
 func (r *rewriter) sourceKey(normalized string) string {
-  return shimtspath.Canonicalize(r.caseSensitivity, normalized)
+	return shimtspath.Canonicalize(r.caseSensitivity, normalized)
 }
 
 // outputPathForSource returns the file that the compiler prints for source, or ""
@@ -679,27 +685,27 @@ func (r *rewriter) sourceKey(normalized string) string {
 // a JSON file that is its own output have none; their place below the output
 // folder answers.
 func (r *rewriter) outputPathForSource(source *shimast.SourceFile) string {
-  if cached, ok := r.resolvedOutputs[source]; ok {
-    return cached
-  }
-  out := shimtspath.RootedFilePath("")
-  if place, inside := r.caseSensitivity.RelativeFilePathFromDirectory(r.program.CommonSourceDirectory(), source.FileName()); inside {
-    options := r.program.Options()
-    out = shimcompiler.GetOutputPathsFor(source, options, r.program, shimcompiler.ForceEmitPaths{Js: true}).JsFilePath()
-    if out == "" {
-      out = options.OutDir.ResolveRelativeFile(place)
-    }
-  }
-  r.resolvedOutputs[source] = string(out)
-  return string(out)
+	if cached, ok := r.resolvedOutputs[source]; ok {
+		return cached
+	}
+	out := shimtspath.RootedFilePath("")
+	if place, inside := r.caseSensitivity.RelativeFilePathFromDirectory(r.program.CommonSourceDirectory(), source.FileName()); inside {
+		options := r.program.Options()
+		out = shimcompiler.GetOutputPathsFor(source, options, r.program, shimcompiler.ForceEmitPaths{Js: true}).JsFilePath()
+		if out == "" {
+			out = options.OutDir.ResolveRelativeFile(place)
+		}
+	}
+	r.resolvedOutputs[source] = string(out)
+	return string(out)
 }
 
 // normalizePath resolves the dots of a path and spells it as TypeScript-Go does:
 // with forward slashes, and with a trailing one only on a root.
 func normalizePath(value string) string {
-  normalized := shimtspath.NormalizePath(value)
-  if shimtspath.GetRootLength(normalized) == len(normalized) {
-    return normalized
-  }
-  return shimtspath.RemoveTrailingDirectorySeparator(normalized)
+	normalized := shimtspath.NormalizePath(value)
+	if shimtspath.GetRootLength(normalized) == len(normalized) {
+		return normalized
+	}
+	return shimtspath.RemoveTrailingDirectorySeparator(normalized)
 }
