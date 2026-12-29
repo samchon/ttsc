@@ -85,6 +85,13 @@ func TestRuleCodeAllocatorIsOrderIndependentAndAppendOnly(t *testing.T) {
   if err != nil {
     t.Fatalf("allocate reference mapping: %v", err)
   }
+  withDuplicates, err := rulecode.Allocate(frozen, append([]string{left, right}, names...))
+  if err != nil {
+    t.Fatalf("allocate with duplicate names: %v", err)
+  }
+  if !reflect.DeepEqual(withDuplicates, want) {
+    t.Fatalf("duplicate names changed allocation")
+  }
   for seed := int64(0); seed < 32; seed++ {
     shuffled := append([]string(nil), names...)
     rand.New(rand.NewSource(seed)).Shuffle(len(shuffled), func(i, j int) {

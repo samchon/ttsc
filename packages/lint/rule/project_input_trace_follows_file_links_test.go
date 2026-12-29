@@ -1,10 +1,13 @@
 package rule
 
 import (
+  "errors"
+  "io/fs"
   "os"
   "path/filepath"
   "runtime"
   "testing"
+  "time"
 
   "github.com/samchon/ttsc/packages/ttsc/driver/windowsjunction"
 )
@@ -77,4 +80,54 @@ func TestProjectInputTraceFollowsFileLinks(t *testing.T) {
   if through.Stands(nil) {
     t.Fatal("lost a change to the new target")
   }
+
+  // Missing child inside a linked directory resolves its parent directory link,
+  // while a missing file in an unrelated directory reports false.
+  dirLink := filepath.Join(root, "dir-link")
+  targetDir := filepath.Join(root, "first")
+  if runtime.GOOS == "windows" {
+    if err := windowsjunction.Create(dirLink, targetDir); err != nil {
+      t.Fatal(err)
+    }
+  } else if err := os.Symlink(targetDir, dirLink); err != nil {
+    t.Fatal(err)
+  }
+  listed := NewProjectInputTrace(nil)
+  if _, err := listed.ReadDir(targetDir); err != nil {
+    t.Fatal(err)
+  }
+  if !listed.Touches(filepath.Join(dirLink, "missing-child.ts")) {
+    t.Error("missed missing child under linked directory")
+  }
+  if listed.Touches(filepath.Join(root, "second", "missing-unrelated.ts")) {
+    t.Error("claimed missing child under unrelated directory")
+  }
+
+  // WalkProjectInputs honors fs.SkipDir returned by visit on a ReadDir failure.
+  if err := WalkProjectInputs(unreadableDirReader{}, "/virtual-unreadable", func(_ string, _ fs.DirEntry, walkErr error) error {
+    if walkErr != nil {
+      return fs.SkipDir
+    }
+    return nil
+  }); err != nil {
+    t.Errorf("WalkProjectInputs did not honor SkipDir on ReadDir error: %v", err)
+  }
 }
+
+type unreadableDirReader struct {
+  ProjectInputReader
+}
+
+func (unreadableDirReader) Lstat(string) (os.FileInfo, error) { return fakeDirInfo{}, nil }
+func (unreadableDirReader) ReadDir(string) ([]os.DirEntry, error) {
+  return nil, errors.New("read dir denied")
+}
+
+type fakeDirInfo struct{}
+
+func (fakeDirInfo) Name() string       { return "dir" }
+func (fakeDirInfo) Size() int64        { return 0 }
+func (fakeDirInfo) Mode() fs.FileMode  { return fs.ModeDir | 0o755 }
+func (fakeDirInfo) ModTime() time.Time { return time.Time{} }
+func (fakeDirInfo) IsDir() bool        { return true }
+func (fakeDirInfo) Sys() any           { return nil }

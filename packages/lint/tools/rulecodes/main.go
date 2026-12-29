@@ -27,10 +27,8 @@ func updateLedger(root string, names []string) {
   if err != nil {
     panic(err)
   }
-  content, err := json.MarshalIndent(assigned, "", "  ")
-  if err != nil {
-    panic(err)
-  }
+  // assigned is map[string]int32, which encoding/json marshals unconditionally.
+  content, _ := json.MarshalIndent(assigned, "", "  ")
   content = append(content, '\n')
   writeFile(ledgerPath, content)
 }
