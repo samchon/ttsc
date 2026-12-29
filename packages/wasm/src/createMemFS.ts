@@ -504,8 +504,13 @@ export function createMemFS(): IMemFSHost {
     // pre-existing `dest` node is replaced by the reinsert.
     for (let i = moves.length - 1; i >= 0; --i) deleteNode(moves[i]![0]);
     if (nodes.has(dest)) deleteNode(dest);
-    for (const [, key, node] of moves) setNode(key, node);
+    const movedNodes = new Set<INode>();
+    for (const [, key, node] of moves) {
+      setNode(key, node);
+      movedNodes.add(node);
+    }
     for (const entry of fdTable.values()) {
+      if (!movedNodes.has(entry.node)) continue;
       if (entry.path === src) entry.path = dest;
       else if (entry.path.startsWith(srcPrefix))
         entry.path = dest + "/" + entry.path.slice(srcPrefix.length);

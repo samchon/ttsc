@@ -146,11 +146,13 @@ function createInputIdentity({
   for (const directory of inputDirectories) addDirectory(files, directory);
 
   const inputs = [...files]
-    .sort((a, b) =>
-      normalizedPath(a, cwd).localeCompare(normalizedPath(b, cwd)),
-    )
     .map((file) => ({
+      file,
       path: normalizedPath(file, cwd),
+    }))
+    .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
+    .map(({ file, path: entryPath }) => ({
+      path: entryPath,
       sha256: fileDigest(file),
     }));
   const payload = {
@@ -200,12 +202,10 @@ function directoryDigest(directory) {
   addDirectory(files, directory);
   return digest(
     stableJson(
-      [...files]
-        .sort()
-        .map((file) => ({
-          path: path.relative(directory, file).replaceAll(path.sep, "/"),
-          sha256: fileDigest(file),
-        })),
+      [...files].sort().map((file) => ({
+        path: path.relative(directory, file).replaceAll(path.sep, "/"),
+        sha256: fileDigest(file),
+      })),
     ),
   );
 }
@@ -266,10 +266,16 @@ function snapshotPath(entry) {
   return {
     path: target,
     type: "directory",
-    files: [...files].sort().map((file) => ({
-      path: path.relative(target, file),
-      sha256: fileDigest(file),
-    })),
+    files: [...files]
+      .map((file) => ({
+        file,
+        path: path.relative(target, file).replaceAll(path.sep, "/"),
+      }))
+      .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
+      .map(({ file, path: entryPath }) => ({
+        path: entryPath,
+        sha256: fileDigest(file),
+      })),
   };
 }
 
@@ -315,9 +321,17 @@ function readRecord(cachePath) {
 function writeAtomically(destination, content) {
   fs.mkdirSync(path.dirname(destination), { recursive: true });
   const temporary = `${destination}.${process.pid}.${Date.now()}.tmp`;
-  fs.writeFileSync(temporary, content);
-  fs.rmSync(destination, { force: true });
-  fs.renameSync(temporary, destination);
+  try {
+    fs.writeFileSync(temporary, content);
+    fs.renameSync(temporary, destination);
+  } catch (error) {
+    try {
+      fs.rmSync(temporary, { force: true });
+    } catch {
+      // Preserve the original write or rename error.
+    }
+    throw error;
+  }
 }
 
 function normalizedPath(file, cwd) {
