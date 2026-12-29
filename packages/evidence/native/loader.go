@@ -41,6 +41,7 @@ type typeScriptFiles struct {
   // modules records what the loaders took from the Program.
   modules           *loadedModules
   inputs            evidenceInputReader
+  projectKey        string
   root              string
   identityRoot      string
   identityRootReady bool
@@ -69,10 +70,12 @@ func newTypeScriptLoaderWithSources(
   sources []*shimast.SourceFile,
   inputs evidenceInputReader,
 ) *typeScriptLoader {
+  normalizedRoot := strings.ReplaceAll(root, "\\", "/")
   files := &typeScriptFiles{
     modules:          &loadedModules{},
     inputs:           inputs,
-    root:             strings.ReplaceAll(root, "\\", "/"),
+    projectKey:       normalizedRoot,
+    root:             normalizedRoot,
     rawProgram:       program,
     rawSources:       sources,
     program:          map[string]*artifactInventory{},
@@ -137,7 +140,7 @@ func (loader *typeScriptLoader) ensureProgramIndexed() {
     location := loader.projectPath(inventory.Path)
     identity, _ := loader.moduleIdentity(location)
     if inventory.Address != identity && inventory.Source != nil {
-      inventory = typeScriptInventories.scanForProject(loader.root, typeScriptModuleAddress(location, identity), inventory.Source)
+      inventory = typeScriptInventories.scanForProject(loader.projectKey, typeScriptModuleAddress(location, identity), inventory.Source)
     }
     current := loader.program[location]
     if current == nil ||
@@ -280,7 +283,7 @@ func (loader *typeScriptLoader) findProgramInventory(module string) *artifactInv
   }
   if file := loader.programSources[module]; file != nil {
     identity, _ := loader.moduleIdentity(module)
-    inventory := typeScriptInventories.scanForProject(loader.root, typeScriptModuleAddress(module, identity), file)
+    inventory := typeScriptInventories.scanForProject(loader.projectKey, typeScriptModuleAddress(module, identity), file)
     loader.program[module] = inventory
     if loader.programIDs[identity] == nil || module == identity {
       loader.programIDs[identity] = inventory
@@ -293,7 +296,7 @@ func (loader *typeScriptLoader) findProgramInventory(module string) *artifactInv
         return inventory
       }
       if file := loader.programSourceIDs[identity]; file != nil {
-        inventory := typeScriptInventories.scanForProject(loader.root, typeScriptModuleAddress(module, identity), file)
+        inventory := typeScriptInventories.scanForProject(loader.projectKey, typeScriptModuleAddress(module, identity), file)
         loader.programIDs[identity] = inventory
         return inventory
       }

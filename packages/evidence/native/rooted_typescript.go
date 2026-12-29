@@ -67,10 +67,7 @@ type rootedPopulation struct {
 // rootedEntries lists a root once for every reference that selects it alike.
 // from is the physical directory of base.
 func (loader *typeScriptLoader) rootedEntries(base populationBase, from string, files globSet) *rootedPopulation {
-  key := base.Absolute
-  for _, pattern := range files.Patterns {
-    key += "\x00" + pattern.Raw
-  }
+  key := base.Absolute + "\x00" + files.key()
   if known := loader.rooted[key]; known != nil {
     return known
   }

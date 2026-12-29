@@ -57,6 +57,7 @@ func (cache *swaggerCache) lookup(digest string) (swaggerDocumentOutcome, bool) 
   // Copied out because the caller builds units from it while another cycle
   // may be reading the same entry.
   outcome.Operations = append([]swaggerOperation(nil), outcome.Operations...)
+  outcome.References = append([]swaggerReference(nil), outcome.References...)
   return outcome, true
 }
 
@@ -65,6 +66,7 @@ func (cache *swaggerCache) store(digest string, outcome swaggerDocumentOutcome) 
     return
   }
   outcome.Operations = append([]swaggerOperation(nil), outcome.Operations...)
+  outcome.References = append([]swaggerReference(nil), outcome.References...)
   // An outcome read from other documents is replaced once one of them changed.
   cache.put(digest, outcome)
 }
@@ -233,7 +235,8 @@ func (memory evidenceMemory) lookupSwaggerDocument(
       inputs.unrepeatable()
       continue
     }
-    if current, _ := readSwaggerSource("", reference.Location, inputs); current != reference.Digest {
+    current, refusal := readSwaggerSource("", reference.Location, inputs)
+    if current != reference.Digest || (reference.Digest == "" && refusal != reference.Refusal) {
       return swaggerDocumentOutcome{}, false
     }
   }

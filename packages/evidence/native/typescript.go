@@ -18,7 +18,7 @@ import (
 // declarations in a single-Program workspace) stay unscanned unless a loader
 // traversal reaches them lazily.
 func extendTypeScriptInventoriesMatched(
-  root string,
+  project string,
   sources []*shimast.SourceFile,
   config graphConfig,
   inventories map[string]*artifactInventory,
@@ -46,7 +46,7 @@ func extendTypeScriptInventoriesMatched(
       if inventories[address.Key] != nil {
         continue
       }
-      inventories[address.Key] = typeScriptInventories.scanForProject(root, address, file)
+      inventories[address.Key] = typeScriptInventories.scanForProject(project, address, file)
     }
   }
 }

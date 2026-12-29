@@ -607,7 +607,13 @@ func loadMarkdownBase(
   // consumed remain part of this Check's snapshot even if that later walk no
   // longer sees them. Reproject their original inventory and failures only
   // where this phase selects the same address.
-  for relative, captured := range capture.inventories[base.Absolute] {
+  capturedRelatives := make([]string, 0, len(capture.inventories[base.Absolute]))
+  for relative := range capture.inventories[base.Absolute] {
+    capturedRelatives = append(capturedRelatives, relative)
+  }
+  sort.Strings(capturedRelatives)
+  for _, relative := range capturedRelatives {
+    captured := capture.inventories[base.Absolute][relative]
     if _, seen := inventories[base.address(relative)]; !seen && globs.matches(relative) {
       project(relative, captured.inventory, captured.err)
     }

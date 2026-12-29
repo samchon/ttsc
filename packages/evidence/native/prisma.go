@@ -419,6 +419,7 @@ func distinctPrismaSources(root string, addresses []artifactAddress, inputs evid
     spellings []string
   }
   files := []*physicalSchema{}
+  bySize := map[int64][]*physicalSchema{}
   seen := map[string]bool{}
   for _, address := range addresses {
     if seen[address.Display] {
@@ -428,8 +429,8 @@ func distinctPrismaSources(root string, addresses []artifactAddress, inputs evid
     identity, err := inputs.Stat(resolveProjectPath(root, address.Display))
     var host *physicalSchema
     if err == nil {
-      for _, file := range files {
-        if file.identity != nil && os.SameFile(file.identity, identity) {
+      for _, file := range bySize[identity.Size()] {
+        if os.SameFile(file.identity, identity) {
           host = file
           break
         }
@@ -439,6 +440,7 @@ func distinctPrismaSources(root string, addresses []artifactAddress, inputs evid
       host = &physicalSchema{}
       if err == nil {
         host.identity = identity
+        bySize[identity.Size()] = append(bySize[identity.Size()], host)
       }
       files = append(files, host)
     }

@@ -332,7 +332,7 @@ func newGraphEvaluationProof(trace *rule.ProjectInputTrace, modules *loadedModul
 
 // stands reports whether the evaluation would consume the same again, and keeps
 // the inventories of the sources it consumed in the project's live generation.
-func (proof *graphEvaluationProof) stands(root string, ctx *rule.ProjectContext, inputs rule.ProjectInputReader) bool {
+func (proof *graphEvaluationProof) stands(project string, ctx *rule.ProjectContext, inputs rule.ProjectInputReader) bool {
   var live []*shimast.SourceFile
   if proof.indexed {
     if programModulesFingerprint(ctx.Sources, ctx.PhysicalSource) != proof.modules {
@@ -359,7 +359,7 @@ func (proof *graphEvaluationProof) stands(root string, ctx *rule.ProjectContext,
     return false
   }
   for _, source := range live {
-    typeScriptInventories.scanForProject(root, proof.consumed[weak.Make(source)], source)
+    typeScriptInventories.scanForProject(project, proof.consumed[weak.Make(source)], source)
   }
   return true
 }

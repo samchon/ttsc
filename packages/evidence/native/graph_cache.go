@@ -81,8 +81,9 @@ func graphEvaluationDigest(
   writeHashString(hasher, root)
   writeHashInt(hasher, int(severity))
   writeHashBytes(hasher, rawOptions)
-  writeHashInt(hasher, len(preDiagnostics))
-  for _, diagnostic := range preDiagnostics {
+  canonicalDiagnostics := preDiagnostics.canonical()
+  writeHashInt(hasher, len(canonicalDiagnostics))
+  for _, diagnostic := range canonicalDiagnostics {
     writeHashInt(hasher, int(diagnostic.Severity))
     writeHashString(hasher, diagnostic.Message)
   }

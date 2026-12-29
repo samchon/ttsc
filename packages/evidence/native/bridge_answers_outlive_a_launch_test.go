@@ -192,6 +192,8 @@ func TestBridgeAnswersOutliveALaunch(t *testing.T) {
     kept  bool
   }{
     {"--max-old-space-size=4096 --no-warnings", true},
+    {"--max_old_space_size=4096 --no_warnings", true},
+    {"--max-old-space-size=", false},
     {"--import=./setup.mjs", false},
     {"--no-warnings -r ./setup.cjs", false},
     {"--max-old-space-size 4096", false},

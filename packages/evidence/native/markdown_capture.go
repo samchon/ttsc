@@ -1,6 +1,9 @@
 package evidence
 
-import "io/fs"
+import (
+  "io/fs"
+  "sort"
+)
 
 // markdownCapture owns the first Markdown observations of one Check. Its
 // inventories retain the first consumed bytes' interpretation and address;
@@ -121,10 +124,15 @@ func (capture *markdownCapture) walk(base populationBase, from string, globs pop
   // it through the new phase's relevance, severity and population-health gate.
   // None of them ends the walk: a failure of the base itself returned above.
   if observation.err == nil {
-    for path, err := range capture.walkErrors[base.Absolute] {
-      if observedErrors[path] {
-        continue
+    failedPaths := make([]string, 0, len(capture.walkErrors[base.Absolute]))
+    for path := range capture.walkErrors[base.Absolute] {
+      if !observedErrors[path] {
+        failedPaths = append(failedPaths, path)
       }
+    }
+    sort.Strings(failedPaths)
+    for _, path := range failedPaths {
+      err := capture.walkErrors[base.Absolute][path]
       observation.entries = append(observation.entries, markdownWalkObservation{path: path, err: err})
       _ = visit(path, nil, err)
     }

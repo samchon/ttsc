@@ -74,8 +74,9 @@ func (graph graphRule) Check(ctx *rule.ProjectContext) {
     ctx.Report("Evidence graph project root '" + root + "' is not a readable directory. Fix the ttsc project identity before evaluating evidence globs.")
     return
   }
-  evidenceRounds.begin(root + "\x00" + ctx.Identity.PhysicalConfigPath)
-  typeScriptInventories.beginProjectCycle(root)
+  projectKey := evidenceProjectKey(root, ctx.Identity)
+  evidenceRounds.begin(projectKey)
+  typeScriptInventories.beginProjectCycle(projectKey)
   diagnostics := graphDiagnostics{}
   // Every population is anchored before anything is read, so a loader, a
   // diagnostic, and the corpus the editor receives all speak of one resolved
@@ -93,7 +94,7 @@ func (graph graphRule) Check(ctx *rule.ProjectContext) {
   tsClaimConfig := claimPopulationConfig(config, artifactTypeScript)
   cycle.Dependencies.include(tsClaimConfig, sourcePaths)
   extendTypeScriptInventoriesMatched(
-    root,
+    projectKey,
     ctx.Sources,
     tsClaimConfig,
     typescript,
@@ -145,7 +146,7 @@ func (graph graphRule) Check(ctx *rule.ProjectContext) {
   cycle.Pending = pendingGraphInputs(declared, config)
   if tsRefConfig := localTypeScriptReferenceConfig(config); len(tsRefConfig.Claims) != 0 {
     cycle.Dependencies.include(tsRefConfig, sourcePaths)
-    extendTypeScriptInventoriesMatched(root, ctx.Sources, tsRefConfig, typescript, governed, sourcePaths)
+    extendTypeScriptInventoriesMatched(projectKey, ctx.Sources, tsRefConfig, typescript, governed, sourcePaths)
   }
   markdown, markdownProblems := loadMarkdownInventories(config, markdownSnapshot)
   if !samePrismaPopulations(prismaConfig, config) {
@@ -163,10 +164,11 @@ func (graph graphRule) Check(ctx *rule.ProjectContext) {
   inventories := graphInventories{Markdown: markdown, Prisma: prisma, Swagger: swagger, TypeScript: typescript}
   evalDigest := graphEvaluationDigest(root, ctx.Severity, ctx.Options, diagnostics, inventories)
   inputs.base.keepFiles()
-  evalDiagnostics, proof, hit := graphEvaluations.lookup(root, evalDigest)
-  if !hit || !proof.stands(root, ctx, inputs.base) {
+  evalDiagnostics, proof, hit := graphEvaluations.lookup(projectKey, evalDigest)
+  if !hit || !proof.stands(projectKey, ctx, inputs.base) {
     graphEvaluations.count()
     loader := newTypeScriptLoaderWithSources(root, typescript, ctx.Sources, session.inputs)
+    loader.projectKey = projectKey
     loader.physical = ctx.PhysicalSource
     loader.target = ctx.ResolvedModule
     evalDiagnostics = nil
@@ -176,7 +178,7 @@ func (graph graphRule) Check(ctx *rule.ProjectContext) {
       evalDiagnostics = append(evalDiagnostics, evaluateEvidenceGraph(states, loader)...)
     })
     proof = newGraphEvaluationProof(trace, loader.modules, ctx)
-    graphEvaluations.store(root, evalDigest, evalDiagnostics, proof)
+    graphEvaluations.store(projectKey, evalDigest, evalDiagnostics, proof)
   }
   cycle.Dependencies.modules = &loadedModules{indexed: proof.indexed, names: proof.names}
   cycle.Dependencies.unknown = cycle.Dependencies.unknown || inputs.unrepeatable
@@ -197,6 +199,13 @@ func (graph graphRule) Check(ctx *rule.ProjectContext) {
 
 func init() {
   rule.RegisterProject(graphRule{bridge: nativeEvidenceBridgeEdge(), memory: newEvidenceMemory()})
+}
+
+func evidenceProjectKey(root string, identity rule.ProjectIdentity) string {
+  if identity.PhysicalConfigPath == "" {
+    return root
+  }
+  return root + "\x00" + identity.PhysicalConfigPath
 }
 
 func evidenceProjectRoot(identity rule.ProjectIdentity) string {

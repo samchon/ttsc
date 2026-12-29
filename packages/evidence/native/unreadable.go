@@ -1,6 +1,7 @@
 package evidence
 
 import (
+  "sort"
   "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
@@ -151,7 +152,13 @@ func unreadableTypeScriptTags(
   config graphConfig,
 ) graphDiagnostics {
   reported := graphDiagnostics{}
-  for address, inventory := range inventories {
+  addresses := make([]string, 0, len(inventories))
+  for address := range inventories {
+    addresses = append(addresses, address)
+  }
+  sort.Strings(addresses)
+  for _, address := range addresses {
+    inventory := inventories[address]
     if inventory == nil || len(inventory.Unreadable) == 0 || !governed[address] {
       continue
     }

@@ -62,7 +62,13 @@ func (problems graphDiagnostics) add(severity rule.Severity, messages ...string)
   return problems
 }
 
-func (problems graphDiagnostics) report(ctx *rule.ProjectContext) {
+// canonical deduplicates diagnostics by message (keeping the highest severity)
+// and orders them deterministically so both reporting and cache digests observe
+// one canonical sequence regardless of map iteration order.
+func (problems graphDiagnostics) canonical() graphDiagnostics {
+  if len(problems) == 0 {
+    return nil
+  }
   levels := map[string]rule.Severity{}
   for _, problem := range problems {
     levels[problem.Message] = max(levels[problem.Message], problem.Severity)
@@ -72,8 +78,16 @@ func (problems graphDiagnostics) report(ctx *rule.ProjectContext) {
     messages = append(messages, message)
   }
   sort.Strings(messages)
-  for _, message := range messages {
-    ctx.ReportSeverity(levels[message], message)
+  ordered := make(graphDiagnostics, len(messages))
+  for index, message := range messages {
+    ordered[index] = graphDiagnostic{Message: message, Severity: levels[message]}
+  }
+  return ordered
+}
+
+func (problems graphDiagnostics) report(ctx *rule.ProjectContext) {
+  for _, problem := range problems.canonical() {
+    ctx.ReportSeverity(problem.Severity, problem.Message)
   }
 }
 

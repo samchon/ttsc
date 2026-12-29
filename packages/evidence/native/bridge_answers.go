@@ -174,8 +174,16 @@ func (answers *bridgeAnswers) keep(observed bridgeObservation, outcomes map[stri
   if entry, err := os.Lstat(answers.directory); err != nil || !entry.IsDir() {
     return
   }
+  encodedObserved, err := json.Marshal(observed)
+  if err != nil {
+    return
+  }
+  type keptBridgeAnswer struct {
+    Observed json.RawMessage `json:"observed"`
+    Outcome  any             `json:"outcome"`
+  }
   for documents, outcome := range outcomes {
-    body, err := json.Marshal(map[string]any{"observed": observed, "outcome": outcome})
+    body, err := json.Marshal(keptBridgeAnswer{Observed: encodedObserved, Outcome: outcome})
     if err != nil {
       return
     }
@@ -265,12 +273,21 @@ func nodeSettings(environment []string, goos string) (settings []string, inert b
       continue
     }
     for _, option := range strings.Fields(value) {
-      inert = inert && slices.ContainsFunc(inertNodeOptions, func(known string) bool {
-        return option == known && !strings.HasSuffix(known, "=") ||
-          strings.HasSuffix(known, "=") && strings.HasPrefix(option, known)
-      })
+      inert = inert && isInertNodeOption(option)
     }
   }
   slices.Sort(settings)
   return settings, inert
+}
+
+// isInertNodeOption matches Node.js's underscore/hyphen flag canonicalization
+// and requires a non-empty value after `=` for value-bearing options, matching
+// TrustedPreloadGraph.ts.
+func isInertNodeOption(option string) bool {
+  flag, value, hasValue := strings.Cut(option, "=")
+  canonicalFlag := strings.ReplaceAll(flag, "_", "-")
+  if hasValue {
+    return value != "" && slices.Contains(inertNodeOptions, canonicalFlag+"=")
+  }
+  return slices.Contains(inertNodeOptions, canonicalFlag)
 }

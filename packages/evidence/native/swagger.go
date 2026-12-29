@@ -61,6 +61,10 @@ type swaggerDocumentInventory struct {
 type swaggerReference struct {
   Location string `json:"location"`
   Digest   string `json:"digest"`
+  // Refusal records the native read error when a local reference could not be
+  // read at caching time, so a different failure kind invalidates the entry
+  // while an unchanged refusal continues to hit.
+  Refusal string `json:"refusal,omitempty"`
 }
 
 // swaggerDocumentProblem is one source the normalizer refused. Digest carries
@@ -204,7 +208,7 @@ func loadSwaggerInventories(
     standing = append(standing, digest, locatedSwaggerDigest(root, source, digest))
   }
   kept().keep(result.Observed, lastingSwaggerOutcomes(root, result), standing...)
-  return inventories, append(problems, settleSwaggerAnswer(root, config, session.memory, inventories, pending, result)...)
+  return inventories, append(problems, settleSwaggerAnswer(root, config, session, inventories, pending, result)...)
 }
 
 // settleSwaggerAnswer files one normalizer answer under the sources that were
@@ -217,7 +221,7 @@ func loadSwaggerInventories(
 func settleSwaggerAnswer(
   root string,
   config graphConfig,
-  memory evidenceMemory,
+  session evidenceSession,
   inventories map[string]*artifactInventory,
   pending []string,
   result swaggerNormalizationResult,
@@ -250,7 +254,7 @@ func settleSwaggerAnswer(
       swaggerSeverity(config, document.Source),
       swaggerUnitsFromOutcome(document.Source, inventory, outcome)...,
     )
-    memory.rememberSwaggerDocument(root, document.Source, document.Digest, outcome)
+    session.memory.rememberSwaggerDocument(root, document.Source, document.Digest, outcome)
   }
   for _, problem := range result.Problems {
     inventory := inventories[problem.Source]
@@ -262,16 +266,22 @@ func settleSwaggerAnswer(
       continue
     }
     seen[problem.Source] = true
+    references := append([]swaggerReference(nil), problem.References...)
+    for index, reference := range references {
+      if reference.Digest == "" && !isRemoteSwaggerSource(reference.Location) {
+        _, references[index].Refusal = readSwaggerSource("", reference.Location, session.inputs)
+      }
+    }
     outcome := swaggerDocumentOutcome{
       Rejected:   true,
       Problem:    problem.Message,
-      References: problem.References,
+      References: references,
     }
     problems = problems.add(
       swaggerSeverity(config, problem.Source),
       swaggerUnitsFromOutcome(problem.Source, inventory, outcome)...,
     )
-    memory.rememberSwaggerDocument(root, problem.Source, problem.Digest, outcome)
+    session.memory.rememberSwaggerDocument(root, problem.Source, problem.Digest, outcome)
   }
   for _, source := range pending {
     if seen[source] {
@@ -418,13 +428,13 @@ func displaySwaggerSource(source string) string {
   return base
 }
 
-// redactSwaggerError sanitizes remote diagnostic presentation, including every
-// repeated or foreign URL reflected by an external error. Exact source lookup
-// and cache state retain their raw keys. Local filesystem causes stay intact.
+// redactSwaggerError sanitizes diagnostic presentation for every reflected URL,
+// including remote `$ref` URLs surfaced while normalizing a local Swagger file.
+// Exact source lookup and cache state retain their raw keys; local filesystem
+// paths stay intact.
 func redactSwaggerError(source string, message string) string {
-  if displaySwaggerSource(source) == source && !isRemoteSwaggerSource(source) {
-    return message
+  if display := displaySwaggerSource(source); display != source {
+    message = strings.ReplaceAll(message, source, display)
   }
-  message = strings.ReplaceAll(message, source, displaySwaggerSource(source))
   return swaggerErrorURL.ReplaceAllStringFunc(message, displaySwaggerSource)
 }
