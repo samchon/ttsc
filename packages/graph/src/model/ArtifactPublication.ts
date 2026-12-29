@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import {
@@ -513,41 +513,90 @@ function assemble<
   // The parent is the temp directory the shared selector qualifies against the
   // project (#1888): a TEMP inside the user's repository would leave the file
   // there as an untracked change.
-  const file = path.join(
-    exchangeDirectory(options.host.temporary(options.cwd), options.host),
-    `${projectKey(options)}.json`,
+  const directory = exchangeDirectory(
+    options.host.temporary(options.cwd),
+    options.host,
   );
-  fs.writeFileSync(file, JSON.stringify(published));
+  const file = path.join(directory, `${projectKey(options)}.json`);
+  const staging = path.join(directory, `.${randomUUID()}.tmp`);
+  try {
+    fs.writeFileSync(staging, JSON.stringify(published));
+    fs.renameSync(staging, file);
+  } catch (error) {
+    try {
+      fs.rmSync(staging, { force: true });
+    } catch {
+      // Best-effort cleanup of failed staging write.
+    }
+    throw error;
+  }
   return { file, fingerprint, inputs, discovery };
 }
 
-/** This process's exchange directory below each temporary directory. */
-const EXCHANGES = new Map<string, string>();
+/** Maximum live exchange directories retained per host before evicting oldest. */
+const MAX_EXCHANGE_DIRECTORIES = 32;
+
+interface IExchangePool {
+  readonly directories: Map<string, string>;
+  readonly created: Set<string>;
+}
 
 /**
- * The directory this process publishes into, removed when it exits. Its name
- * holds the owner, so a later process collects what a killed one left. A sweep
- * of the temporary directory can take it during a session, so it is made again
- * when it is gone.
+ * Per-host bounded exchange directories; released by one atExit listener per
+ * host.
+ */
+const EXCHANGE_POOLS = new WeakMap<Pick<IGraphHost, "atExit">, IExchangePool>();
+
+/**
+ * The directory this host publishes into, removed when the process exits. Its
+ * name holds the owner, so a later process collects what a killed one left. A
+ * sweep of the temporary directory can take it during a session, so it is made
+ * again when it is gone. One `atExit` listener is registered per host.
  */
 function exchangeDirectory(
   temporary: string,
   host: Pick<IGraphHost, "atExit">,
 ): string {
-  const known = EXCHANGES.get(temporary);
-  if (known !== undefined && fs.existsSync(known)) return known;
+  let pool = EXCHANGE_POOLS.get(host);
+  if (pool === undefined) {
+    const createdPool: IExchangePool = {
+      directories: new Map(),
+      created: new Set(),
+    };
+    pool = createdPool;
+    EXCHANGE_POOLS.set(host, createdPool);
+    host.atExit(() => {
+      for (const directory of createdPool.created) {
+        try {
+          fs.rmSync(directory, { force: true, recursive: true });
+        } catch {
+          // A producer may still read it; a later process collects it.
+        }
+      }
+      createdPool.directories.clear();
+      createdPool.created.clear();
+    });
+  }
+  const known = pool.directories.get(temporary);
+  if (known !== undefined && fs.existsSync(known)) {
+    pool.directories.delete(temporary);
+    pool.directories.set(temporary, known);
+    return known;
+  }
+  if (known !== undefined) {
+    pool.directories.delete(temporary);
+    pool.created.delete(known);
+  }
+  if (pool.directories.size >= MAX_EXCHANGE_DIRECTORIES) {
+    const oldest = pool.directories.keys().next().value;
+    if (oldest !== undefined) pool.directories.delete(oldest);
+  }
   const directory = OwnedTempDirectory.create(
     `ttsc-graph-artifacts-${String(process.pid)}-`,
     temporary,
   );
-  EXCHANGES.set(temporary, directory);
-  host.atExit(() => {
-    try {
-      fs.rmSync(directory, { force: true, recursive: true });
-    } catch {
-      // A producer may still read it; a later process collects it.
-    }
-  });
+  pool.directories.set(temporary, directory);
+  pool.created.add(directory);
   return directory;
 }
 

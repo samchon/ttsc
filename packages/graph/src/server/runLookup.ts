@@ -1,4 +1,5 @@
 import { TtscGraphMemory, documentationTarget } from "../model/TtscGraphMemory";
+import { TtscGraphOrder } from "../model/TtscGraphOrder";
 import { TtscGraphReadonly } from "../model/TtscGraphReadonly";
 import { ITtscGraphLookup } from "../structures/ITtscGraphLookup";
 import { ITtscGraphNode as NodeShape } from "../structures/ITtscGraphNode";
@@ -104,7 +105,9 @@ export function runLookup(
     );
     if (score > 0) scored.push({ node, score: Math.round(score) });
   }
-  scored.sort((a, b) => b.score - a.score);
+  scored.sort(
+    (a, b) => b.score - a.score || TtscGraphOrder.text(a.node.id, b.node.id),
+  );
 
   // A query naming a documentation target is the reverse citation question, and
   // it is the one an index has to answer: the declarations implementing one

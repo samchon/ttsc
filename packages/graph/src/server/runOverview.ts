@@ -1,4 +1,5 @@
 import { TtscGraphMemory } from "../model/TtscGraphMemory";
+import { TtscGraphOrder } from "../model/TtscGraphOrder";
 import { TtscGraphReadonly } from "../model/TtscGraphReadonly";
 import { ITtscGraphNode as NodeShape } from "../structures/ITtscGraphNode";
 import { ITtscGraphOverview } from "../structures/ITtscGraphOverview";
@@ -87,7 +88,7 @@ function layers(graph: TtscGraphMemory): ITtscGraphOverview.ILayer[] {
       files: entry.files.size,
       exported: entry.exported,
     }))
-    .sort((a, b) => b.files - a.files)
+    .sort((a, b) => b.files - a.files || TtscGraphOrder.text(a.dir, b.dir))
     .slice(0, 10);
 }
 
@@ -117,7 +118,11 @@ function hotspots(graph: TtscGraphMemory): ITtscGraphOverview.IHotspot[] {
       fanOut: real(node.id, "out"),
     }))
     .filter((h) => h.fanIn + h.fanOut > 0)
-    .sort((a, b) => b.fanIn + b.fanOut - (a.fanIn + a.fanOut))
+    .sort(
+      (a, b) =>
+        b.fanIn + b.fanOut - (a.fanIn + a.fanOut) ||
+        TtscGraphOrder.text(a.id, b.id),
+    )
     .slice(0, 10);
 }
 
@@ -160,7 +165,10 @@ function publicApi(graph: TtscGraphMemory): ITtscGraphOverview.IPublicApi[] {
       node: nodeOf(node),
       degree: degree(node.id),
     }))
-    .sort((a, b) => b.degree - a.degree)
+    .sort(
+      (a, b) =>
+        b.degree - a.degree || TtscGraphOrder.text(a.node.id, b.node.id),
+    )
     .slice(0, 15)
     .map((ranked) => ranked.node);
 }

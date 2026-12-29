@@ -1,4 +1,5 @@
 import { TtscGraphMemory } from "../model/TtscGraphMemory";
+import { TtscGraphOrder } from "../model/TtscGraphOrder";
 import { TtscGraphReadonly } from "../model/TtscGraphReadonly";
 import { ITtscGraphDetails } from "../structures/ITtscGraphDetails";
 import { ITtscGraphEdge } from "../structures/ITtscGraphEdge";
@@ -577,7 +578,9 @@ function rankTourSeedItems(
     score *= broadTourDamping(node);
     if (score > 0) items.push({ node, score, matchedTerms: matched });
   }
-  items.sort((a, b) => b.score - a.score);
+  items.sort(
+    (a, b) => b.score - a.score || TtscGraphOrder.text(a.node.id, b.node.id),
+  );
   return items;
 }
 
@@ -1278,6 +1281,7 @@ function testAnchorsOf(
     const subject = graph.node(id);
     const near: Array<{
       proximity: number;
+      id: string;
       anchors: ITtscGraphTour.IAnchor[];
     }> = [];
     for (const edge of graph.incoming(id)) {
@@ -1285,6 +1289,7 @@ function testAnchorsOf(
       if (node === undefined || !isTestPath(node.file)) continue;
       near.push({
         proximity: sharedPathDepth(subject?.file ?? "", node.file),
+        id: node.id,
         anchors: [
           ...anchorFromNode("test coverage", graphNodeOf(graph, node)),
           ...anchorFromEvidence(
@@ -1295,7 +1300,9 @@ function testAnchorsOf(
         ],
       });
     }
-    near.sort((a, b) => b.proximity - a.proximity);
+    near.sort(
+      (a, b) => b.proximity - a.proximity || TtscGraphOrder.text(a.id, b.id),
+    );
     for (const item of near) anchors.push(...item.anchors);
     const impact = runTrace(graph, {
       type: "trace",

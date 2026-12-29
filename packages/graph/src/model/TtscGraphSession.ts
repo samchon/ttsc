@@ -58,6 +58,7 @@ export class TtscGraphSession {
 
   /** Names the files only this session writes, and only its server reads. */
   private readonly exchange = randomUUID();
+  private exchangeGeneration = 0;
   private readonly resolver: ReturnType<IGraphHost["resolver"]>;
 
   /**
@@ -248,7 +249,7 @@ export class TtscGraphSession {
           cwd: this.cwd,
           tsconfig: this.tsconfig,
           runExternalCode: this.runExternalCode,
-          exchange: this.exchange,
+          exchange: `${this.exchange}-${String(++this.exchangeGeneration)}`,
           signal: active,
         },
         (plugin, environment) => {

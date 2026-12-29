@@ -219,6 +219,7 @@ export class TtscGraphSessionState {
                 this.replaceSources(project, dump.provenance);
               else {
                 this.provenance = dump.provenance;
+                this.hasProvenance = true;
                 this.changes.push({
                   project,
                   complete: false,
@@ -247,25 +248,35 @@ export class TtscGraphSessionState {
     return this.current!;
   }
 
+  /** Whether a previous generation's source list has already been observed. */
+  private hasProvenance = false;
+
   /**
    * Record the sources of a complete generation, and apart from them the ones
-   * it lost: it names no deleted source, and the peer that would have reported
-   * the deletion may be gone.
+   * it gained or lost: it names no deleted source, and a newly included file
+   * with an older timestamp would be skipped by a timestamp-only check.
    */
   private replaceSources(project: string, provenance: SourceList): void {
     const files = provenance.sources.map((source) => source.file);
     this.changes.push({ project, complete: true, sources: files });
     const kept = new Set(files);
-    const lost = this.provenance.sources.filter(
-      (source) => !kept.has(source.file),
+    const previous = new Set(
+      this.provenance.sources.map((source) => source.file),
     );
-    if (lost.length !== 0)
+    const concrete: string[] = [];
+    if (this.hasProvenance) {
+      for (const file of files) if (!previous.has(file)) concrete.push(file);
+    }
+    for (const source of this.provenance.sources)
+      if (!kept.has(source.file)) concrete.push(source.file);
+    if (concrete.length !== 0)
       this.changes.push({
         project,
         complete: false,
-        sources: lost.map((source) => source.file),
+        sources: concrete,
       });
     this.provenance = provenance;
+    this.hasProvenance = true;
   }
 
   private assertResponseSemantics(response: ITtscGraphSnapshot): void {

@@ -1,4 +1,5 @@
 import { TtscGraphMemory } from "../model/TtscGraphMemory";
+import { TtscGraphOrder } from "../model/TtscGraphOrder";
 import { TtscGraphReadonly } from "../model/TtscGraphReadonly";
 import { ITtscGraphEdge } from "../structures/ITtscGraphEdge";
 import { ITtscGraphEvidence } from "../structures/ITtscGraphEvidence";
@@ -455,7 +456,10 @@ function junctionsBetween(
   // A shared leaf helper is noise; a shared emitter, store, or registry is the
   // seam. What both ends hold onto rather than merely call is the thing standing
   // between them, so state comes first.
-  out.sort((a, b) => junctionRank(b) - junctionRank(a));
+  out.sort(
+    (a, b) =>
+      junctionRank(b) - junctionRank(a) || TtscGraphOrder.text(a.id, b.id),
+  );
   return out.slice(0, MAX_JUNCTIONS);
 }
 

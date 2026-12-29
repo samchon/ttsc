@@ -8,9 +8,9 @@ import {
   CapabilityPluginResolver,
   resolveCapabilityPluginResolution,
 } from "ttsc";
+import { SharedE2ETrace } from "ttsc/internal/e2e-trace";
 import { systemTempOutsideProject } from "ttsc/internal/system-temp";
 
-import { GraphProcessTrace } from "./GraphProcessTrace";
 import type { IGraphHost } from "./IGraphHost";
 
 /**
@@ -73,9 +73,11 @@ export namespace GraphHost {
     exit: (code) => edge.process.exit(code),
   });
 
+  const nativeSpawns = SharedE2ETrace.observeSpawns();
+
   export const NATIVE: IGraphHost = over({
     process,
-    spawn: GraphProcessTrace.spawn,
-    spawnSync: GraphProcessTrace.spawnSync,
+    spawn: nativeSpawns.spawn,
+    spawnSync: nativeSpawns.spawnSync,
   });
 }

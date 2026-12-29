@@ -8,9 +8,9 @@ import {
   CapabilityPluginResolver,
   resolveCapabilityPluginResolution,
 } from "ttsc";
+import { SharedE2ETrace } from "ttsc/internal/e2e-trace";
 
 import { GraphHost } from "../../../../packages/graph/src/internal/GraphHost";
-import { GraphProcessTrace } from "../../../../packages/graph/src/internal/GraphProcessTrace";
 import { TestProject } from "../../../utils/src/TestProject";
 import { SuppliedChild } from "./internal/suppliedGraphHost";
 
@@ -100,21 +100,21 @@ export async function test_graph_native_host_is_this_process(): Promise<void> {
     const excess = path.join(project, "excess");
     fs.mkdirSync(excess);
     const result = { pid: 7, status: 0, signal: null };
-    const { spawnSync: observed } = GraphProcessTrace.over({
+    const { spawnSync: observed } = SharedE2ETrace.observeSpawns({
       spawn: undefined!,
       spawnSync: (() => result) as unknown as typeof spawnSync,
       root: () => excess,
     });
     assert.equal(observed("producer", ["a".repeat(64 * 1024 * 1024)]), result);
-    const [kept, noted, ...others] = fs.readdirSync(excess).sort();
-    assert.deepEqual([noted, others], [`${kept}.integrity`, []]);
+    const [kept, ...others] = fs.readdirSync(excess).sort();
+    assert.deepEqual(others, []);
     assert.deepEqual(
       fs
         .readFileSync(path.join(excess, kept!), "utf8")
         .trim()
         .split("\n")
         .map((line) => JSON.parse(line).event),
-      ["process-result"],
+      ["trace-integrity-failure", "process-result"],
     );
   } finally {
     fs.rmSync(project, { recursive: true, force: true });
@@ -143,7 +143,7 @@ function forwardsEverything(root: string | undefined): void {
     asked.push(args);
     return answer();
   };
-  const observed = GraphProcessTrace.over({
+  const observed = SharedE2ETrace.observeSpawns({
     spawn: start as unknown as typeof spawn,
     spawnSync: start as unknown as typeof spawnSync,
     root: () => root,
