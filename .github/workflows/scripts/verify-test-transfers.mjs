@@ -84,7 +84,13 @@ export function verifyTestTransfers(
 
   const typescript = new Map();
   const traceRoot = path.join(root, "test-unit-traces");
-  for (const file of fs.readdirSync(traceRoot, { throwIfNoEntry: false }) ?? []) {
+  let traceFiles = [];
+  if (fs.existsSync(traceRoot)) {
+    traceFiles = fs.readdirSync(traceRoot);
+  } else if (expected.typescript.length > 0) {
+    failures.push(`Missing runner output ${traceRoot}`);
+  }
+  for (const file of traceFiles) {
     if (file.endsWith(".jsonl.integrity"))
       failures.push(`Incomplete trace ${file}`);
     if (!file.endsWith(".jsonl")) continue;

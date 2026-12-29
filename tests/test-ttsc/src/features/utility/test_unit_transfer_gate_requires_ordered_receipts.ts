@@ -110,4 +110,24 @@ export async function test_unit_transfer_gate_requires_ordered_receipts(): Promi
     "tests/test_reversed.ts",
     "tests/test_skipped.ts",
   ]);
+
+  // A missing trace folder must report failures instead of throwing ENOENT.
+  const emptyRoot = TestProject.tmpdir("ttsc-unit-transfer-missing-traces-");
+  const missingReport = verifyTestTransfers(
+    emptyRoot,
+    { go: {}, typescript: ["tests/test_ordinary.ts"] },
+    {},
+  );
+  assert.ok(
+    missingReport.failures.some((failure) =>
+      failure.startsWith("Missing runner output "),
+    ),
+    missingReport.failures.join("\n"),
+  );
+  assert.ok(
+    missingReport.failures.some((failure) =>
+      failure.startsWith("tests/test_ordinary.ts:"),
+    ),
+    missingReport.failures.join("\n"),
+  );
 }

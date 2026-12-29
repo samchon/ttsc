@@ -113,20 +113,20 @@ async function runFile(
         data: { ...data, outcome, assertionCoverageCertified: false },
       });
     enter(name);
-    const started = Date.now();
+    const started = host.now();
     try {
       const skipped = (await run()) === false;
       recordResult(skipped ? "skipped" : "returned");
       results.push({
         name,
         status: skipped ? "skipped" : "returned",
-        milliseconds: Date.now() - started,
+        milliseconds: host.now() - started,
       });
     } catch (error) {
       recordResult("threw");
       results.push({
         ...fail(host, name, `Test failed: ${name} (${file})`, error),
-        milliseconds: Date.now() - started,
+        milliseconds: host.now() - started,
       });
     }
   }
@@ -200,7 +200,7 @@ interface IHost {
   write(bytes: Buffer): number;
   /** Receives each failure and each slow import as text. */
   print(text: string): void;
-  /** Milliseconds of a clock, to measure imports. */
+  /** Milliseconds of a clock, to measure imports and cases. */
   now(): number;
   /**
    * Open a case for the unit guard. `onRefused` receives each deed refused to

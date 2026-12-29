@@ -41,6 +41,7 @@ jobs:
           pnpm --filter "./packages/*" --filter "!./packages/ttsc-*" --filter "!./packages/graph-*" --filter "!@ttsc/metro" -r --no-bail exec tsc
           pnpm --filter @ttsc/unplugin exec node scripts/emit-dual-declarations.mjs
           pnpm --filter @ttsc/metro exec tsc
+          pnpm --filter @ttsc/config exec tsc --noEmit -p tsconfig.json
           pnpm --filter "./tests/*" -r --no-bail exec tsc --noEmit -p tsconfig.json
       # One failed check must not hide what the next one finds.
       - run: pnpm run evidence

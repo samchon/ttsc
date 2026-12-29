@@ -1,14 +1,15 @@
 import { spawnSync } from "node:child_process";
-import fs from "node:fs";
-import path from "node:path";
+import { fileURLToPath } from "node:url";
 
+import {
+  NEXT_VERSION_PATTERN,
+  assertWorkspaceVersions,
+  resolvePnpmCommand,
+} from "./release-version.cjs";
+
+const root = fileURLToPath(new URL("../", import.meta.url));
 const version = process.argv[2];
-if (
-  process.argv.length !== 3 ||
-  !/^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)-next\.(?:0|[1-9]\d*)$/.test(
-    version,
-  )
-)
+if (process.argv.length !== 3 || !NEXT_VERSION_PATTERN.test(version))
   throw new Error("Usage: pnpm release:next <major.minor.patch-next.number>");
 
 const run = (command, args) => {
@@ -52,11 +53,13 @@ if (existingTag.status === 0)
 if (existingTag.status !== 1)
   throw new Error("Could not check the release tag.");
 
-const pnpm = process.env.npm_execpath;
-if (!pnpm) throw new Error("Run this script through pnpm release:next.");
-const pnpmScript = /\.[cm]?js$/i.test(pnpm);
-run(pnpmScript ? process.execPath : pnpm, [
-  ...(pnpmScript ? [pnpm] : []),
+const { command: pnpmCommand, prefixArgs: pnpmPrefixArgs } = resolvePnpmCommand(
+  process.env,
+  process.execPath,
+  "Run this script through pnpm release:next.",
+);
+run(pnpmCommand, [
+  ...pnpmPrefixArgs,
   "exec",
   "bumpp",
   version,
@@ -69,22 +72,7 @@ run(pnpmScript ? process.execPath : pnpm, [
   "v%s",
 ]);
 
-const manifests = [
-  "package.json",
-  "config/package.json",
-  "website/package.json",
-];
-for (const group of ["benchmarks", "packages", "tests"])
-  for (const directory of fs.readdirSync(group)) {
-    const file = path.join(group, directory, "package.json");
-    if (fs.existsSync(file)) manifests.push(file);
-  }
-manifests.push("packages/lint/test/lint-contributor-demo/package.json");
-for (const file of manifests) {
-  const manifest = JSON.parse(fs.readFileSync(file, "utf8"));
-  if (manifest.version !== version)
-    throw new Error(`${file}: expected ${version}, got ${manifest.version}`);
-}
+assertWorkspaceVersions(root, version);
 if (
   run("git", ["rev-parse", `${tag}^{commit}`]) !==
   run("git", ["rev-parse", "HEAD"])
