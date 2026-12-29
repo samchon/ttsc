@@ -18,7 +18,11 @@ const environment = Object.fromEntries(
   Object.entries(process.env).filter(
     ([name]) =>
       ![
-        "PATH", "GOROOT", "TTSC_NODE_BINARY", "TTSC_GO_COVERAGE", "GOCOVERDIR",
+        "PATH",
+        "GOROOT",
+        "TTSC_NODE_BINARY",
+        "TTSC_GO_COVERAGE",
+        "GOCOVERDIR",
       ].includes(name.toUpperCase()),
   ),
 );
@@ -46,14 +50,30 @@ const child = spawn(process.argv[2], words, {
   },
   stdio: "inherit",
 });
-// Go asks a test that exceeds its limit for its goroutines with this signal.
-if (process.platform !== "win32")
-  process.on("SIGQUIT", () => child.kill("SIGQUIT"));
+// Forward termination signals so the child binary exits and its temp folder is
+// cleaned up; Go also uses SIGQUIT on POSIX to dump goroutines on timeout.
+const signals =
+  process.platform === "win32"
+    ? ["SIGINT", "SIGTERM"]
+    : ["SIGINT", "SIGTERM", "SIGQUIT"];
+const listeners = signals.map((signal) => {
+  const listener = () => {
+    if (child.exitCode === null && child.signalCode === null)
+      child.kill(signal);
+  };
+  process.on(signal, listener);
+  return [signal, listener];
+});
+const detachSignals = () => {
+  for (const [signal, listener] of listeners) process.off(signal, listener);
+};
 child.once("error", (error) => {
+  detachSignals();
   console.error(error);
   process.exitCode = 1;
 });
 child.once("close", (code) => {
+  detachSignals();
   if (assigned !== -1) shareCounts();
   fs.rmSync(folder, { force: true, maxRetries: 10, recursive: true });
   process.exitCode = code ?? 1;

@@ -37,4 +37,34 @@ export function test_go_units_name_a_test_that_no_command_runs(): void {
     ],
   );
   assert.deepEqual(unlistedGoTests([], patterns), []);
+
+  // A recursive pattern stops at nested go.mod module boundaries.
+  assert.deepEqual(
+    unlistedGoTests(
+      [
+        "packages/ttsc/driver/a_test.go",
+        "packages/ttsc/shim/ast/b_test.go",
+        "packages/ttsc/shim/checker/c_test.go",
+        "packages/ttsc/shim/checker/deep/d_test.go",
+        "packages/unplugin/test/fixtures/native-transform-producer/e_test.go",
+        "packages/unplugin/test/fixtures/native-transform-producer/sub/f_test.go",
+      ],
+      [
+        "./packages/ttsc/...",
+        "./packages/ttsc/shim/ast/...",
+        "./packages/unplugin/test/fixtures/native-transform-producer",
+      ],
+      [
+        "packages/ttsc",
+        "packages/ttsc/shim/ast",
+        "packages/ttsc/shim/checker",
+        "packages/unplugin/test/fixtures/native-transform-producer",
+      ],
+    ),
+    [
+      "packages/ttsc/shim/checker/c_test.go",
+      "packages/ttsc/shim/checker/deep/d_test.go",
+      "packages/unplugin/test/fixtures/native-transform-producer/sub/f_test.go",
+    ],
+  );
 }
