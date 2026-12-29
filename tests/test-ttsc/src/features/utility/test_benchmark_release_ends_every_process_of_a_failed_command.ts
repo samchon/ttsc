@@ -73,4 +73,34 @@ export function test_benchmark_release_ends_every_process_of_a_failed_command():
     deeds: ["taskkill /PID 10 /T /F", "command SIGKILL"],
     killed: true,
   });
+
+  // A cyclic or self-parented process table must terminate and kill each
+  // unique descendant once instead of looping forever.
+  const cyclicDeeds: string[] = [];
+  const cyclicKilled = Tree.end(
+    {
+      pid: 10,
+      kill: (signal) => {
+        cyclicDeeds.push(`command ${signal}`);
+        return true;
+      },
+    },
+    {
+      platform: "linux",
+      run: () => ({
+        status: 0,
+        stdout: "10 10\n20 10\n30 20\n20 30\n21 21\n21 10\n",
+      }),
+      kill: (pid) => {
+        cyclicDeeds.push(`kill ${pid}`);
+      },
+    },
+  );
+  assert.deepEqual(
+    { deeds: cyclicDeeds, killed: cyclicKilled },
+    {
+      deeds: ["command SIGKILL", "kill 20", "kill 21", "kill 30"],
+      killed: true,
+    },
+  );
 }

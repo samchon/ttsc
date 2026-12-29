@@ -36,9 +36,11 @@ function sampleTree(root) {
   }
   const processes = [];
   let totalKiB = 0;
+  const visited = new Set();
   for (const queue = [root]; queue.length !== 0; ) {
     const pid = queue.pop();
-    if (!parents.has(pid)) continue;
+    if (visited.has(pid) || !parents.has(pid)) continue;
+    visited.add(pid);
     queue.push(...(children.get(pid) ?? []));
     let rssKiB = 0;
     let command = parents.get(pid).comm;

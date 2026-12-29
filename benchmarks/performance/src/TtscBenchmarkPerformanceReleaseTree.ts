@@ -59,13 +59,22 @@ export class TtscBenchmarkPerformanceReleaseTree {
     const children = new Map<number, number[]>();
     for (const line of (table ?? "").split("\n")) {
       const [pid, parent] = line.trim().split(/\s+/).map(Number);
-      if (!pid || parent === undefined) continue;
+      if (!pid || parent === undefined || pid === parent) continue;
       const siblings: number[] | undefined = children.get(parent);
       if (siblings === undefined) children.set(parent, [pid]);
       else siblings.push(pid);
     }
-    const found: number[] = [...(children.get(root) ?? [])];
-    for (const pid of found) found.push(...(children.get(pid) ?? []));
+    const visited = new Set<number>([root]);
+    const found: number[] = [];
+    const enqueue = (parent: number): void => {
+      for (const pid of children.get(parent) ?? []) {
+        if (visited.has(pid)) continue;
+        visited.add(pid);
+        found.push(pid);
+      }
+    };
+    enqueue(root);
+    for (const pid of found) enqueue(pid);
     return found;
   }
 }
