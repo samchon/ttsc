@@ -37,22 +37,22 @@ export async function test_cycle3_coverage_runtime_cache_and_admission(): Promis
     {
       // 1a. Complete unstopped drain removes the empty .trash directory (line 167).
       const parentA = path.join(root, "trash-complete");
-      const treeA = path.join(parentA, RuntimeTrash.DIRNAME, "0001-a");
+      const trashA = path.join(parentA, RuntimeTrash.DIRNAME);
+      const treeA = path.join(trashA, "0001-a");
       fs.mkdirSync(treeA, { recursive: true });
       fs.writeFileSync(path.join(treeA, "f.txt"), "x");
-      const stopA = RuntimeTrash.drain(parentA);
-      const deadline = Date.now() + 2_000;
-      while (
-        fs.existsSync(path.join(parentA, RuntimeTrash.DIRNAME)) &&
-        Date.now() < deadline
-      ) {
-        await new Promise((resolve) => setImmediate(resolve));
-      }
-      assert.equal(
-        fs.existsSync(path.join(parentA, RuntimeTrash.DIRNAME)),
-        false,
-      );
+      let trashChecks = 0;
+      let reachedRmdir!: () => void;
+      const rmdirReady = new Promise<void>((resolve) => {
+        reachedRmdir = resolve;
+      });
+      const stopA = RuntimeTrash.drain(parentA, (dir) => {
+        if (dir === trashA && ++trashChecks === 2) reachedRmdir();
+        return true;
+      });
+      await rmdirReady;
       await stopA();
+      assert.equal(fs.existsSync(trashA), false);
 
       // 1b. >8 files with canChange denying on 2nd batch (line 134).
       const parentB = path.join(root, "trash-batch");
