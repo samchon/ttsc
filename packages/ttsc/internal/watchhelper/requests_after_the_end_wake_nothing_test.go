@@ -28,18 +28,23 @@ import (
 // @evidence contracts/testing.md#execution-ownership The unit calls the real reader over authored text and the waker over kernel pipes that it owns. The Linux run executes it.
 func TestRequestsAfterTheEndWakeNothing(t *testing.T) {
   const input = "broken\n{\"op\":\"sync\",\"id\":7}\n"
-  requests, wakes := make(chan Request, 2), 0
-  readRequests(strings.NewReader(input), requests, make(chan struct{}), func() { wakes++ })
+  requests, scanErr, wakes := make(chan Request, 2), make(chan error, 1), 0
+  readRequests(strings.NewReader(input), requests, scanErr, make(chan struct{}), func() { wakes++ })
   if first, open := <-requests; !open || first != (Request{Op: "sync", ID: 7}) || wakes != 2 {
     t.Errorf("the request arrived as %+v after %d wake-ups", first, wakes)
   }
   if extra, open := <-requests; open {
     t.Errorf("a broken line arrived as %+v", extra)
   }
+  select {
+  case err := <-scanErr:
+    t.Errorf("clean EOF reported scan error: %v", err)
+  default:
+  }
   ended := make(chan struct{})
   close(ended)
-  requests, wakes = make(chan Request), 0
-  readRequests(strings.NewReader(input), requests, ended, func() { wakes++ })
+  requests, scanErr, wakes = make(chan Request), make(chan error, 1), 0
+  readRequests(strings.NewReader(input), requests, scanErr, ended, func() { wakes++ })
   if _, open := <-requests; open || wakes != 1 {
     t.Errorf("a late request arrived, or woke the loop %d times", wakes)
   }
