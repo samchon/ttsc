@@ -143,11 +143,68 @@ export function transformProjectInWorker(
   });
 }
 
+/**
+ * Create an idle-worker pool bounded to `maxIdle` warm workers.
+ *
+ * Parked workers are unreferenced and carry an error/exit retirement listener
+ * so a worker that dies while idle is removed from the pool instead of hanging
+ * the next caller or raising an unhandled error. Excess workers above `maxIdle`
+ * are terminated immediately.
+ *
+ * @param maxIdle Maximum number of idle workers retained.
+ * @param create Factory for a fresh worker when the pool is empty.
+ * @evidence contracts/common.md#principled-implementation Idle workers detach retirement listeners on checkout and drop themselves on error or exit so dead workers are never checked out.
+ * @evidence contracts/common.md#clear-and-simple-design One factory serves the module singleton pool and unit verification with identical pooling behavior.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts No test-only hooks or global overrides; excess workers terminate through the same quiet path.
+ * @evidence contracts/common.md#meaningful-documentation States idle-bound, retirement listeners and excess termination.
+ * @evidenceExclude contracts/portability.md#os-neutral-implementation Operates on Node Worker event interfaces uniformly.
+ * @evidence contracts/performance.md#efficient-algorithms O(1) push/pop checkout and O(maxIdle) removal only on unexpected idle death.
+ * @evidence contracts/performance.md#reuse-equivalent-work Warm workers are reused LIFO across sequential transforms.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Retains at most `maxIdle` unreferenced workers; excess and dead workers are released immediately.
+ */
+export function createTransformWorkerPool(
+  maxIdle: number,
+  create: () => Worker,
+): { park(worker: Worker): void; take(): Worker } {
+  const idle: Worker[] = [];
+  const retirements = new WeakMap<Worker, () => void>();
+  return {
+    park(worker: Worker): void {
+      if (idle.length >= maxIdle) {
+        terminateQuietly(worker);
+        return;
+      }
+      const retire = (): void => {
+        worker.off("error", retire);
+        worker.off("exit", retire);
+        retirements.delete(worker);
+        const index = idle.indexOf(worker);
+        if (index !== -1) idle.splice(index, 1);
+      };
+      worker.on("error", retire);
+      worker.on("exit", retire);
+      retirements.set(worker, retire);
+      worker.unref();
+      idle.push(worker);
+    },
+    take(): Worker {
+      const worker = idle.pop();
+      if (worker === undefined) return create();
+      const retire = retirements.get(worker);
+      if (retire !== undefined) {
+        worker.off("error", retire);
+        worker.off("exit", retire);
+        retirements.delete(worker);
+      }
+      return worker;
+    },
+  };
+}
+
 /** The worker threads of this thread: an idle one, or else a new one. */
-const POOL = {
-  park: parkIdleWorker,
-  take: (): Worker =>
-    takeIdleWorker() ??
+const POOL = createTransformWorkerPool(
+  availableParallelism(),
+  () =>
     new Worker(
       workerModuleUrl(
         path.join(
@@ -156,62 +213,9 @@ const POOL = {
         ),
       ),
     ),
-};
-
-/** Worker threads that finished their last transform, ready for the next. */
-const IDLE_WORKERS: Worker[] = [];
-
-/** Keep at most the host's CPU budget in warm, otherwise idle threads. */
-const MAX_IDLE_WORKERS = availableParallelism();
-
-/**
- * The listener each idle worker carries while it waits in {@link IDLE_WORKERS},
- * which takes it out of the pool if it fails or exits there.
- */
-const IDLE_RETIREMENTS = new WeakMap<Worker, () => void>();
-
-/**
- * Return a worker to the idle pool, with a listener that retires it if it fails
- * or exits while it waits there.
- *
- * An idle worker has no transform listening to it. Without that listener, an
- * error it raised would be unhandled and crash the host, and a worker that
- * exited would stay pooled, so the next transform would post to a dead thread
- * and wait forever.
- */
-function parkIdleWorker(worker: Worker): void {
-  if (IDLE_WORKERS.length >= MAX_IDLE_WORKERS) {
-    terminateQuietly(worker);
-    return;
-  }
-  const retire = (): void => {
-    worker.off("error", retire);
-    worker.off("exit", retire);
-    IDLE_RETIREMENTS.delete(worker);
-    const index = IDLE_WORKERS.indexOf(worker);
-    if (index !== -1) IDLE_WORKERS.splice(index, 1);
-  };
-  worker.on("error", retire);
-  worker.on("exit", retire);
-  IDLE_RETIREMENTS.set(worker, retire);
-  worker.unref();
-  IDLE_WORKERS.push(worker);
-}
+);
 
 /** Terminate a worker without leaving an unhandled termination rejection. */
 function terminateQuietly(worker: Worker): void {
   void Promise.resolve(worker.terminate()).catch(() => undefined);
-}
-
-/** Take a worker out of the idle pool, detaching its idle-time listener. */
-function takeIdleWorker(): Worker | undefined {
-  const worker = IDLE_WORKERS.pop();
-  if (worker === undefined) return undefined;
-  const retire = IDLE_RETIREMENTS.get(worker);
-  if (retire !== undefined) {
-    worker.off("error", retire);
-    worker.off("exit", retire);
-    IDLE_RETIREMENTS.delete(worker);
-  }
-  return worker;
 }

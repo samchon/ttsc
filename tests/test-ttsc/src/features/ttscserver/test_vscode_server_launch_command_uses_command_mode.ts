@@ -129,6 +129,9 @@ export function test_vscode_server_launch_command_uses_command_mode() {
   const kinds: [string, NodeJS.Platform, NodeJS.ProcessEnv, string][] = [
     ["server.cjs", "linux", {}, process.execPath],
     ["server.mjs", "win32", {}, process.execPath],
+    ["SERVER.JS", "win32", {}, process.execPath],
+    ["SERVER.CJS", "linux", {}, process.execPath],
+    ["SERVER.MJS", "darwin", {}, process.execPath],
     ["server.bat", "win32", {}, "cmd.exe"],
     ["SERVER.CMD", "win32", { ComSpec: "D:\\cmd.exe" }, "D:\\cmd.exe"],
     ["server.cmd", "linux", {}, "server.cmd"],
@@ -147,10 +150,13 @@ export function test_vscode_server_launch_command_uses_command_mode() {
   );
 
   // The working directory of a drive ends in a backslash, which would escape
-  // the closing quote.
+  // the closing quote, and caller env must be forwarded into executable options.
   const drive = { cwd: "C:\\", resolveFrom: "C:\\" };
-  const shim = mod.createServerExecutable("server.cmd", drive, "win32", {});
+  const shim = mod.createServerExecutable("server.cmd", drive, "win32", {
+    CUSTOM_FLAG: "kept",
+  });
   assert.equal(shim.options?.windowsVerbatimArguments, true);
+  assert.equal(shim.options?.env?.CUSTOM_FLAG, "kept");
   assert.deepEqual(
     Object.fromEntries(
       Object.entries(shim.options!.env!).filter(([name]) =>
