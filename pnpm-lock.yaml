@@ -466,10 +466,13 @@ importers:
         version: 25.9.1
       '@wrtnlabs/evidence':
         specifier: catalog:samchon
-        version: 0.5.1(ttsc@0.41.0(typescript@7.1.2))(typescript@7.1.2)
+        version: 0.5.1(ttsc@packages+ttsc)(typescript@7.1.2)
       rimraf:
         specifier: catalog:utils
         version: 6.1.3
+      ttsc:
+        specifier: workspace:*
+        version: link:../ttsc
       typescript:
         specifier: catalog:typescript
         version: 7.1.2
