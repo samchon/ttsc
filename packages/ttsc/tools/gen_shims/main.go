@@ -170,6 +170,20 @@ func writeFilesTo(outputs []generatedFile, stdout io.Writer) error {
 // generate renders every shim of the target rooted at shimRoot without writing
 // it, so -check and a regeneration share one output.
 func generate(shimRoot, internalPrefix string) ([]generatedFile, error) {
+  return generateWith(shimRoot, internalPrefix, loadShimPackages)
+}
+
+func loadShimPackages(dir string, fullNames []string) ([]*packages.Package, error) {
+  return packages.Load(&packages.Config{
+    Dir:  dir, // any shim module works as anchor; they all require the compiler
+    Mode: packages.LoadSyntax,
+  }, fullNames...)
+}
+
+func generateWith(
+  shimRoot, internalPrefix string,
+  load func(dir string, fullNames []string) ([]*packages.Package, error),
+) ([]generatedFile, error) {
   if internalPrefix == "" {
     internalPrefix = defaultInternalPrefix
   }
@@ -178,10 +192,7 @@ func generate(shimRoot, internalPrefix string) ([]generatedFile, error) {
     fullNames[i] = internalPrefix + pkg
   }
 
-  loaded, err := packages.Load(&packages.Config{
-    Dir:  path.Join(shimRoot, "ast"), // any shim module works as anchor; they all require the compiler
-    Mode: packages.LoadSyntax,
-  }, fullNames...)
+  loaded, err := load(path.Join(shimRoot, "ast"), fullNames)
   if err != nil {
     return nil, fmt.Errorf("packages.Load: %w", err)
   }
