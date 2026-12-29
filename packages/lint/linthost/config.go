@@ -1267,7 +1267,8 @@ func (s *ConfigStore) ResolveProjectRules(names []string) (map[string]ProjectRul
     if entry.IgnoreOnly {
       continue
     }
-    for configuredName, severity := range entry.Rules {
+    for _, configuredName := range slices.Sorted(maps.Keys(entry.Rules)) {
+      severity := entry.Rules[configuredName]
       name, projectRule := wanted[normalizeBuiltinRuleName(configuredName)]
       if !projectRule {
         continue

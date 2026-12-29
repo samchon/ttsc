@@ -336,7 +336,8 @@ func expandSortImportsBlock(v any) (map[string]any, bool, error) {
     return map[string]any{}, sv, nil
   case map[string]any:
     opts := map[string]any{}
-    for key, val := range sv {
+    for _, key := range slices.Sorted(maps.Keys(sv)) {
+      val := sv[key]
       switch key {
       case "order":
         order, err := asStringSlice("format.sortImports.order", val)
@@ -384,7 +385,8 @@ func expandSortExportsBlock(v any) (map[string]any, bool, error) {
     return map[string]any{}, sv, nil
   case map[string]any:
     opts := map[string]any{}
-    for key, val := range sv {
+    for _, key := range slices.Sorted(maps.Keys(sv)) {
+      val := sv[key]
       switch key {
       case "order":
         order, err := asStringSlice("format.sortExports.order", val)

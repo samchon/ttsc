@@ -5,6 +5,7 @@ import (
   "fmt"
   "maps"
   "path/filepath"
+  "slices"
   "sort"
   "strings"
 
@@ -193,17 +194,16 @@ func (p *program) attachRulePredicates(observations map[string]inputledger.Obser
   }
   if reader := p.inputReader; reader != nil {
     reader.mu.Lock()
-    for name, predicate := range reader.nativeInputs {
-      attach(name, predicate)
+    for _, name := range slices.Sorted(maps.Keys(reader.nativeInputs)) {
+      attach(name, reader.nativeInputs[name])
     }
-    for name, predicate := range reader.directoryInputs {
-      attach(name, predicate)
+    for _, name := range slices.Sorted(maps.Keys(reader.directoryInputs)) {
+      attach(name, reader.directoryInputs[name])
     }
     reader.mu.Unlock()
   }
-  paths := make([]string, 0, len(touched))
-  for key := range touched {
-    paths = append(paths, key)
+  paths := slices.Sorted(maps.Keys(touched))
+  for _, key := range paths {
     observation := observations[key]
     unique := map[string]inputledger.NativePredicate{}
     byKind := map[string]inputledger.NativePredicate{}

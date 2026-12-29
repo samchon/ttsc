@@ -22,6 +22,10 @@ import (
   "github.com/samchon/ttsc/packages/ttsc/driver/globalinputs"
 )
 
+// Format 7 includes resolved rule policy (entries, options, ignores, and
+// selectors) in ConfigHash and resolves unknown directive rules against the
+// engine's registry rather than only the process-wide built-in registry.
+//
 // Format 6 names the package of each declaration that a type finding rests on,
 // for the reason of format 5 (#3807).
 //
@@ -30,7 +34,7 @@ import (
 // naming it, and would pass for one that stands (#3794). Since format 4 the
 // private build information of a state proves the binding of each ambiguous name
 // (#3225).
-const lintIncrementalStateFormat = 6
+const lintIncrementalStateFormat = 7
 
 // persistedLintState holds the findings of one check. The files a later check
 // must lint again are those that moved since its build information, so the
@@ -456,7 +460,7 @@ func (s *incrementalCheckSession) finish() {
       HasObservedRules:      entry.hasObservedRules,
       HasUncacheableRules:   entry.hasUncacheableRules,
       ObservedUnwatched:     entry.hasObservedRules && entry.observedUnwatched,
-      UnknownDirectiveRules: extractUnknownDirectiveRules(entry.directives),
+      UnknownDirectiveRules: extractUnknownDirectiveRules(s.engine.registry, entry.directives),
     }
     if entry.hasObservedRules && !entry.observedUnwatched {
       saved.ObservedModules = entry.observedModules
@@ -563,11 +567,12 @@ func lintIncrementalConfigHash(opts *subcommandOpts, prog *program, rules RuleRe
     Enabled                 map[string]Severity           `json:"enabled"`
     Unknown                 []string                      `json:"unknown"`
     ProjectSettings         map[string]ProjectRuleSetting `json:"projectSettings"`
+    ResolverPolicy          any                           `json:"resolverPolicy"`
     HasContributorFileRules bool                          `json:"hasContributorFileRules"`
     HasActiveProjectRules   bool                          `json:"hasActiveProjectRules"`
     CompilerOptions         *shimcore.CompilerOptions     `json:"compilerOptions"`
   }{
-    Version:                 "ttsc-lint-incremental-v1",
+    Version:                 "ttsc-lint-incremental-v2",
     Cwd:                     opts.cwd,
     Tsconfig:                opts.tsconfig,
     WorkspaceProjects:       opts.workspaceProjects,
@@ -579,6 +584,7 @@ func lintIncrementalConfigHash(opts *subcommandOpts, prog *program, rules RuleRe
     Enabled:                 engine.enabled,
     Unknown:                 engine.unknown,
     ProjectSettings:         engine.projectSettings,
+    ResolverPolicy:          resolverPolicySnapshot(rules),
     HasContributorFileRules: engine.hasContributorFileRules,
     HasActiveProjectRules:   engine.hasActiveProjectRules,
     CompilerOptions:         compilerOpts,
@@ -637,9 +643,12 @@ func hydrateFindings(file *shimast.SourceFile, in []persistedFinding) []*Finding
   return out
 }
 
-func extractUnknownDirectiveRules(directives *lintInlineDirectives) []string {
+func extractUnknownDirectiveRules(registry *ruleRegistry, directives *lintInlineDirectives) []string {
   if directives == nil || len(directives.records) == 0 {
     return nil
+  }
+  if registry == nil {
+    registry = registered
   }
   seen := map[string]struct{}{}
   var out []string
@@ -649,7 +658,7 @@ func extractUnknownDirectiveRules(directives *lintInlineDirectives) []string {
       if name == "" {
         continue
       }
-      if _, ok := registered.rules[name]; ok {
+      if _, ok := registry.rules[name]; ok {
         continue
       }
       if _, ok := seen[name]; !ok {
@@ -660,6 +669,89 @@ func extractUnknownDirectiveRules(directives *lintInlineDirectives) []string {
   }
   sort.Strings(out)
   return out
+}
+
+type incrementalPolicyEntry struct {
+  BaseDir          string            `json:"baseDir,omitempty"`
+  Files            []string          `json:"files,omitempty"`
+  HasFilesSelector bool              `json:"hasFilesSelector,omitempty"`
+  Ignores          []string          `json:"ignores,omitempty"`
+  IgnoreOnly       bool              `json:"ignoreOnly,omitempty"`
+  Rules            RuleConfig        `json:"rules,omitempty"`
+  Options          map[string]string `json:"options,omitempty"`
+}
+
+// resolverPolicySnapshot extracts the canonical per-entry rule severities,
+// options, ignores, and file selectors from rules so lintIncrementalConfigHash
+// invalidates whenever effective policy changes even if top-level dependencies
+// or active rule names are unchanged.
+func resolverPolicySnapshot(rules RuleResolver) any {
+  for {
+    bound, ok := rules.(boundProjectRuleResolver)
+    if !ok {
+      break
+    }
+    rules = bound.RuleResolver
+  }
+  if rules == nil {
+    return nil
+  }
+  rawOptionsMap := func(opts RuleOptionsMap) map[string]string {
+    if len(opts) == 0 {
+      return nil
+    }
+    out := make(map[string]string, len(opts))
+    for k, v := range opts {
+      out[k] = string(v)
+    }
+    return out
+  }
+  switch r := rules.(type) {
+  case *ConfigStore:
+    if r == nil {
+      return nil
+    }
+    entries := make([]incrementalPolicyEntry, len(r.entries))
+    for i, entry := range r.entries {
+      entries[i] = incrementalPolicyEntry{
+        BaseDir:          entry.BaseDir,
+        Files:            entry.Files,
+        HasFilesSelector: entry.HasFilesSelector,
+        Ignores:          entry.Ignores,
+        IgnoreOnly:       entry.IgnoreOnly,
+        Rules:            entry.Rules,
+        Options:          rawOptionsMap(entry.Options),
+      }
+    }
+    return struct {
+      Kind    string                   `json:"kind"`
+      Entries []incrementalPolicyEntry `json:"entries"`
+    }{Kind: "store", Entries: entries}
+  case InlineRuleResolver:
+    return struct {
+      Kind    string            `json:"kind"`
+      Rules   RuleConfig        `json:"rules,omitempty"`
+      Options map[string]string `json:"options,omitempty"`
+    }{Kind: "inline", Rules: r.Rules, Options: rawOptionsMap(r.Options)}
+  case RuleConfig:
+    return struct {
+      Kind  string     `json:"kind"`
+      Rules RuleConfig `json:"rules,omitempty"`
+    }{Kind: "flat", Rules: r}
+  default:
+    enabled := rules.EnabledRuleConfig()
+    opts := make(map[string]string)
+    for _, name := range rules.ActiveRuleNames() {
+      if raw := rules.RuleOptions(name); len(raw) > 0 {
+        opts[name] = string(raw)
+      }
+    }
+    return struct {
+      Kind    string            `json:"kind"`
+      Rules   RuleConfig        `json:"rules,omitempty"`
+      Options map[string]string `json:"options,omitempty"`
+    }{Kind: "custom", Rules: enabled, Options: opts}
+  }
 }
 
 func digestIncrementalFile(data []byte) string {
