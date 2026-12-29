@@ -1,13 +1,15 @@
 import path from "node:path";
-import { resolveCompilerOptionPath } from "ttsc/tsconfig";
+import {
+  CONFIG_DIR_TEMPLATE_LIST_OPTIONS,
+  CONFIG_DIR_TEMPLATE_SCALAR_OPTIONS,
+  resolveCompilerOptionPath,
+  startsWithConfigDirTemplate,
+} from "ttsc/tsconfig";
 
-import { CONFIG_DIR_TEMPLATE_LIST_OPTIONS } from "./CONFIG_DIR_TEMPLATE_LIST_OPTIONS";
-import { CONFIG_DIR_TEMPLATE_SCALAR_OPTIONS } from "./CONFIG_DIR_TEMPLATE_SCALAR_OPTIONS";
 import { TsconfigReadTransaction } from "./TsconfigReadTransaction";
 import { absolutizePathsTarget } from "./absolutizePathsTarget";
 import { findDeclaredCompilerOption } from "./findDeclaredCompilerOption";
 import { findDeclaredPaths } from "./findDeclaredPaths";
-import { startsWithConfigDirTemplate } from "./startsWithConfigDirTemplate";
 
 /**
  * Materialize inherited compiler paths whose `${configDir}` owner would move

@@ -1,7 +1,8 @@
+import type { ChildProcess, SpawnOptions } from "node:child_process";
 import readline from "node:readline";
 import { resolveBinary } from "ttsc/binary";
+import { SharedE2ETrace } from "ttsc/internal/e2e-trace";
 
-import { traceProcessSpawn } from "../../../tracing/traceProcessSpawn";
 import { stopWatchHelper } from "../stopWatchHelper";
 import { WATCH_BROKER } from "./WATCH_BROKER";
 import type { WatchBroker } from "./WatchBroker";
@@ -77,6 +78,8 @@ import { watchBrokerSource } from "./watchBrokerSource";
  *   clears maps/releases drains; callback exceptions can interrupt it. This
  *   accessor owns no independent cancellation or child-exit deadline.
  */
+const tracedSpawn = SharedE2ETrace.observeSpawns().spawn;
+
 export function getWatchBroker(
   /** The system the broker starts on; this one when omitted. */
   host: {
@@ -84,14 +87,18 @@ export function getWatchBroker(
     fseventsBinding: () => string | null;
     platform: NodeJS.Platform;
     resolveBinary: () => string | null;
-    spawn: typeof traceProcessSpawn;
+    spawn: (
+      command: string,
+      args: string[],
+      options: SpawnOptions,
+    ) => ChildProcess;
     warnMissingBinding: () => void;
   } = {
     execPath: process.execPath,
     fseventsBinding: fseventsBindingPath,
     platform: process.platform,
     resolveBinary,
-    spawn: traceProcessSpawn,
+    spawn: tracedSpawn,
     warnMissingBinding: warnMissingFseventsBinding,
   },
 ): WatchBroker {

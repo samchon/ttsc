@@ -1,7 +1,7 @@
 import path from "node:path";
+import { SharedE2ETrace } from "ttsc/internal/e2e-trace";
 
 import type { ResolvedTtscUnpluginOptions } from "../../options/ResolvedTtscUnpluginOptions";
-import { traceInvocation } from "../../tracing/traceInvocation";
 import type { TtscCachedProjectTransform } from "../cache/TtscCachedProjectTransform";
 import { disposeCachedTransform } from "../cache/disposeCachedTransform";
 import type { TtscTransformFilesystemOperations } from "../filesystem/TtscTransformFilesystemOperations";
@@ -185,7 +185,7 @@ export async function transformProject(props: {
   /** The owner that leases the resident host, for a session that goes on. */
   lease?: object;
 }): Promise<TtscCachedProjectTransform> {
-  const attemptTrace = traceInvocation();
+  const attemptTrace = SharedE2ETrace.open();
   const attempts: TtscGenerationProofFailures[] = [];
   let rejected: string | undefined;
   let moved = 0;

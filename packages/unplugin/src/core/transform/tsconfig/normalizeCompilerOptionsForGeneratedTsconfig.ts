@@ -1,11 +1,11 @@
 import path from "node:path";
 import {
+  CONFIG_DIR_TEMPLATE_LIST_OPTIONS,
+  CONFIG_DIR_TEMPLATE_SCALAR_OPTIONS,
   isRelativePluginSpecifier,
   resolveCompilerOptionPath,
 } from "ttsc/tsconfig";
 
-import { CONFIG_DIR_TEMPLATE_LIST_OPTIONS } from "../../tsconfig/CONFIG_DIR_TEMPLATE_LIST_OPTIONS";
-import { CONFIG_DIR_TEMPLATE_SCALAR_OPTIONS } from "../../tsconfig/CONFIG_DIR_TEMPLATE_SCALAR_OPTIONS";
 import { absolutizePathsTarget } from "../../tsconfig/absolutizePathsTarget";
 import { readPaths } from "../alias/readPaths";
 

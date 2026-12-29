@@ -13,6 +13,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import path from "node:path";
 import {
   EnvironmentInputDigests,
+  nativeEnvironmentName,
   windowsEnvironmentNames,
 } from "ttsc/internal/compiler-input";
 
@@ -132,13 +133,6 @@ type CaptureOptions = NonNullable<
 >;
 
 const slots = new AsyncLocalStorage<EvidenceSlot>();
-
-function nativeEnvironmentName(
-  name: string,
-  platform: NodeJS.Platform = process.platform,
-): string {
-  return platform === "win32" ? name.toUpperCase() : name;
-}
 
 function environmentDigests(
   environmentInputs: Readonly<Record<string, string | null>> | undefined,

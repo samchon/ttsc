@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import { traceNativeIncarnation } from "ttsc/internal/e2e-trace";
 
-import { traceNativeIncarnation } from "../../../../packages/unplugin/src/core/tracing/traceNativeIncarnation";
 import { TestProject } from "../../../utils/src/TestProject";
 
 /**

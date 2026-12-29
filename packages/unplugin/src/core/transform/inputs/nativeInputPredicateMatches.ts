@@ -1,8 +1,8 @@
 import type { ITtscCompilerTransformation } from "ttsc";
 import { nativeInputPredicateState } from "ttsc/internal/compiler-input";
+import { SharedE2ETrace } from "ttsc/internal/e2e-trace";
 import type { FilesystemPathIdentityContext } from "ttsc/path-identity";
 
-import { traceInvocation } from "../../tracing/traceInvocation";
 import type { TtscTransformFilesystemOperations } from "../filesystem/TtscTransformFilesystemOperations";
 import { sameHostInputRealpath } from "./sameHostInputRealpath";
 
@@ -47,7 +47,11 @@ export function nativeInputPredicateMatches(
   const refuse = (refusalStage: string, error?: unknown): false => {
     if (predicate.kind === "directory") {
       try {
-        traceInvocation(environment)?.("native-directory-replay-refused", {
+        SharedE2ETrace.open(
+          environment === undefined
+            ? process.env.TTSC_E2E_TRACE
+            : environment.TTSC_E2E_TRACE,
+        )?.("native-directory-replay-refused", {
           data: {
             file,
             version: predicate.version,

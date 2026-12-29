@@ -1,8 +1,9 @@
+import type { ChildProcess, SpawnOptions } from "node:child_process";
 import readline from "node:readline";
 import { resolveBinary } from "ttsc/binary";
+import { SharedE2ETrace } from "ttsc/internal/e2e-trace";
 import { StartedChild } from "ttsc/internal/process";
 
-import { traceProcessSpawn } from "../../../tracing/traceProcessSpawn";
 import { stopWatchHelper } from "../stopWatchHelper";
 import { LINUX_WATCH_HELPER } from "./LINUX_WATCH_HELPER";
 import type { LinuxWatchHelper } from "./LinuxWatchHelper";
@@ -58,12 +59,18 @@ import { routeLinuxWatchHelperLine } from "./routeLinuxWatchHelperLine";
  *   Stdio and line assembly belong to that process lifetime; a partial output
  *   line retains its received text until framing completes or the stream ends.
  */
+const tracedSpawn = SharedE2ETrace.observeSpawns().spawn;
+
 export function getLinuxWatchHelper(
   /** How the host finds and starts the binary; its own ways when omitted. */
   host: {
     resolveBinary: () => string | null;
-    spawn: typeof traceProcessSpawn;
-  } = { resolveBinary, spawn: traceProcessSpawn },
+    spawn: (
+      command: string,
+      args: string[],
+      options: SpawnOptions,
+    ) => ChildProcess;
+  } = { resolveBinary, spawn: tracedSpawn },
 ): LinuxWatchHelper | undefined {
   if (LINUX_WATCH_HELPER.current !== undefined) {
     return LINUX_WATCH_HELPER.current;

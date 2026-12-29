@@ -4,10 +4,10 @@ import {
   type ITtscCompilerTransformation,
   TtscCompiler,
 } from "ttsc";
+import { SharedE2ETrace } from "ttsc/internal/e2e-trace";
 import { compilerUsesCaseSensitiveFileNames } from "ttsc/tsconfig";
 
 import type { ResolvedTtscUnpluginOptions } from "../../options/ResolvedTtscUnpluginOptions";
-import { traceInvocation } from "../../tracing/traceInvocation";
 import type { ITtscProjectMembershipPolicy } from "../../tsconfig/ITtscProjectMembershipPolicy";
 import { mergeMembershipPolicyOverlay } from "../../tsconfig/mergeMembershipPolicyOverlay";
 import { readTsconfigSourceSnapshot } from "../../tsconfig/readTsconfigSourceSnapshot";
@@ -267,7 +267,7 @@ export async function captureTransformGeneration(props: {
     | undefined;
   let captured!: TtscCachedProjectTransform;
   let captureFailed = false;
-  const compileTrace = traceInvocation();
+  const compileTrace = SharedE2ETrace.open();
   try {
     if (props.retainProjectMembership) {
       try {
