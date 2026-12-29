@@ -57,7 +57,7 @@ func (p *Program) AuthoredSourceMap(file *ast.SourceFile, sourceMap string) (aut
     if target == nil {
       return nil
     }
-    return newAuthoredRegion(string(target.FileName()), target.Text(), p.SourcePreamble)
+    return newAuthoredRegionLazy(string(target.FileName()), target.Text(), p.SourcePreamble)
   })
   return authored, corrected, ok
 }
@@ -133,7 +133,7 @@ func (p *Program) NewSourceMapCorrector() func(fileName, text string) (string, e
     }
     region, found := regions[target]
     if !found {
-      region = newAuthoredRegion(string(target.FileName()), target.Text(), preamble)
+      region = newAuthoredRegionLazy(string(target.FileName()), target.Text(), preamble)
       regions[target] = region
     }
     return region
@@ -261,10 +261,20 @@ type authoredRegion struct {
 }
 
 // newAuthoredRegion locates preamble in the parsed text of fileName, or
+// returns nil when the preamble was never injected into it, and populates text.
+func newAuthoredRegion(fileName, text, preamble string) *authoredRegion {
+  region := newAuthoredRegionLazy(fileName, text, preamble)
+  if region != nil {
+    region.authoredText()
+  }
+  return region
+}
+
+// newAuthoredRegionLazy locates preamble in the parsed text of fileName, or
 // returns nil when the preamble was never injected into it. Authored text is
 // materialized lazily by authoredText so maps without sourcesContent pay zero
 // source-copy cost.
-func newAuthoredRegion(fileName, text, preamble string) *authoredRegion {
+func newAuthoredRegionLazy(fileName, text, preamble string) *authoredRegion {
   start, length, found := sourcePreambleRegion(fileName, text, preamble)
   if !found {
     return nil
