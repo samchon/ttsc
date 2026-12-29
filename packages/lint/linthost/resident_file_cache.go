@@ -165,6 +165,7 @@ func (c *residentFileLintCache) invalidateAffectedTypeFindings(affected affected
     for file := range affected.files {
       if entry, ok := c.entries[file]; ok && entry.typeFindingsValid {
         entry.typeFindings = nil
+        entry.typePackages = nil
         entry.typeFindingsValid = false
         c.entries[file] = entry
       }
@@ -174,6 +175,7 @@ func (c *residentFileLintCache) invalidateAffectedTypeFindings(affected affected
   for file, entry := range c.entries {
     if entry.typeFindingsValid {
       entry.typeFindings = nil
+      entry.typePackages = nil
       entry.typeFindingsValid = false
       c.entries[file] = entry
     }

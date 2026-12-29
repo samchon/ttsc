@@ -228,7 +228,7 @@ func loadCachedConfigEvaluationAs(
     })
     return evaluated, err
   }
-  content, err := os.ReadFile(location)
+  content, err := readRegularFile(location)
   if err != nil {
     return evaluatedConfigFile{}, fmt.Errorf("@ttsc/lint: read config file %s: %w", location, err)
   }
@@ -236,9 +236,11 @@ func loadCachedConfigEvaluationAs(
   if resolved, absErr := filepath.Abs(location); absErr == nil {
     abs = resolved
   }
+  entrySum := sha256.Sum256(content)
+  entryDigest := hex.EncodeToString(entrySum[:])
   key := configCacheKey(kind, abs, content)
   return proofs.loadOnce(key, func() (evaluatedConfigFile, error) {
-    return loadKeptConfigEvaluation(proofs, location, abs, kind, key, eval)
+    return loadKeptConfigEvaluation(proofs, location, abs, kind, key, entryDigest, eval)
   })
 }
 
@@ -248,20 +250,20 @@ func loadCachedConfigEvaluationAs(
 // asked about the files alone.
 func loadKeptConfigEvaluation(
   proofs *configProofs,
-  location, abs, kind, key string,
+  location, abs, kind, key, entryDigest string,
   eval func(string) (evaluatedConfigFile, error),
 ) (evaluatedConfigFile, error) {
   config := kind + "\x00" + abs
   kept := proofs.evaluations()
   cached, ok := kept.find(config, key)
-  if ok && proofs.current(cached.Dependencies) {
+  if ok && proofs.currentForEntry(cached.Dependencies, abs, entryDigest) {
     newLintTraceInvocation().record("config-cache-outcome", map[string]any{
       "location": location, "key": key, "outcome": "memory-hit",
       "dependencies": cached.Dependencies, "dependenciesTracked": cached.DependenciesTracked,
     })
     return evaluatedConfigFileFromCache(cached), nil
   }
-  if disk, hit := kept.readDisk(abs, key); hit && proofs.current(disk.Dependencies) {
+  if disk, hit := kept.readDisk(abs, key); hit && proofs.currentForEntry(disk.Dependencies, abs, entryDigest) {
     kept.keep(config, key, disk)
     newLintTraceInvocation().record("config-cache-outcome", map[string]any{
       "location": location, "key": key, "outcome": "disk-hit", "value": disk.Value,
@@ -382,20 +384,46 @@ func configDependencyDigest(
   }
   if dependency.Kind == configDependencyOptionalFile {
     observed := []byte("missing\x00")
-    if info, err := os.Stat(dependency.Path); err == nil && info.Mode().IsRegular() {
-      if body, err := os.ReadFile(dependency.Path); err == nil {
-        observed = append([]byte("file\x00"), body...)
-      }
+    if body, err := readRegularFile(dependency.Path); err == nil {
+      observed = append([]byte("file\x00"), body...)
     }
     digest := sha256.Sum256(observed)
     return hex.EncodeToString(digest[:]), nil
   }
-  body, err := os.ReadFile(dependency.Path)
+  body, err := readRegularFile(dependency.Path)
   if err != nil {
     return "", err
   }
   digest := sha256.Sum256(body)
   return hex.EncodeToString(digest[:]), nil
+}
+
+// readRegularFile refuses non-regular entries (such as directories or POSIX
+// FIFOs) before reading bytes so cache checks never block on special files.
+func readRegularFile(location string) ([]byte, error) {
+  info, err := os.Stat(location)
+  if err != nil {
+    return nil, err
+  }
+  if !info.Mode().IsRegular() {
+    return nil, fmt.Errorf("%s is not a regular file", location)
+  }
+  return os.ReadFile(location)
+}
+
+// isLowercaseSHA256Hex reports whether value is a 64-character lowercase hex
+// SHA-256 digest matching the JS configCache contract.
+func isLowercaseSHA256Hex(value string) bool {
+  if len(value) != sha256.Size*2 {
+    return false
+  }
+  for index := 0; index < len(value); index++ {
+    ch := value[index]
+    if (ch < '0' || ch > '9') && (ch < 'a' || ch > 'f') {
+      return false
+    }
+  }
+  return true
 }
 
 // configEntryDigest observes one path's own existence and link topology.
@@ -765,17 +793,13 @@ func normalizeConfigDependencyFingerprints(
   for _, dependency := range input {
     if !filepath.IsAbs(dependency.Path) ||
       (dependency.Realpath != nil && !filepath.IsAbs(*dependency.Realpath)) ||
-      (dependency.Digest != "" && len(dependency.Digest) != sha256.Size*2) ||
-      strings.ToLower(dependency.Digest) != dependency.Digest ||
+      (dependency.Digest != "" && !isLowercaseSHA256Hex(dependency.Digest)) ||
       (dependency.Kind != configDependencyFile &&
         dependency.Kind != configDependencyDir &&
         dependency.Kind != configDependencyEntry &&
         dependency.Kind != configDependencyOptionalFile) ||
       (dependency.Scope != configDependencyCache &&
         dependency.Scope != configDependencyWatch) {
-      return nil, false
-    }
-    if _, err := hex.DecodeString(dependency.Digest); err != nil {
       return nil, false
     }
     if !validConfigDependencyEntries(dependency) {
@@ -809,13 +833,20 @@ func normalizeConfigDependencyFingerprints(
     normalized[index].Realpath = hostRealpath(normalized[index].Path, normalized[index].Realpath, configDependencyRealpath, configevaluations.PhysicalPathWitness)
   }
   sort.Slice(normalized, func(left, right int) bool {
-    return normalized[left].Path < normalized[right].Path
+    if normalized[left].Path != normalized[right].Path {
+      return normalized[left].Path < normalized[right].Path
+    }
+    if normalized[left].Kind != normalized[right].Kind {
+      return normalized[left].Kind < normalized[right].Kind
+    }
+    return normalized[left].Scope < normalized[right].Scope
   })
   return normalized, true
 }
 
 // validConfigDependencyEntries admits single names of one directory with
-// complete digests; a path among them would observe another directory.
+// complete lowercase hex SHA-256 digests; a path among them would observe
+// another directory.
 func validConfigDependencyEntries(dependency configDependencyFingerprint) bool {
   if dependency.Entries == nil {
     return true
@@ -825,7 +856,7 @@ func validConfigDependencyEntries(dependency configDependencyFingerprint) bool {
   }
   for name, digest := range dependency.Entries {
     if name == "" || name == "." || name == ".." ||
-      name != filepath.Base(name) || len(digest) != sha256.Size*2 {
+      name != filepath.Base(name) || !isLowercaseSHA256Hex(digest) {
       return false
     }
   }

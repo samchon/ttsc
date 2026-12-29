@@ -139,6 +139,21 @@ func (p *configProofs) statOnce(stat func(string) (os.FileInfo, error)) func(str
 
 // current reports whether every recorded input is as the evaluation read it.
 func (p *configProofs) current(dependencies []configDependencyFingerprint) bool {
+  return p.currentForEntry(dependencies, "", "")
+}
+
+// currentForEntry reports whether every recorded input matches the disk while
+// reusing the already-read regular entry file's SHA-256 digest instead of
+// re-reading and re-hashing entryPath from disk.
+func (p *configProofs) currentForEntry(
+  dependencies []configDependencyFingerprint,
+  entryPath string,
+  entryDigest string,
+) bool {
+  cleanEntry := ""
+  if entryPath != "" && entryDigest != "" {
+    cleanEntry = filepath.Clean(entryPath)
+  }
   for _, dependency := range dependencies {
     if !dependency.IdentityStable || !sameConfigDependencyRealpath(dependency.Realpath, p.realpath(dependency.Path)) {
       return false
@@ -149,6 +164,14 @@ func (p *configProofs) current(dependencies []configDependencyFingerprint) bool 
     }
     if dependency.Entries != nil {
       if !p.entriesAreCurrent(configEntryQuestion, dependency) {
+        return false
+      }
+      continue
+    }
+    if cleanEntry != "" &&
+      dependency.Kind == configDependencyFile &&
+      filepath.Clean(dependency.Path) == cleanEntry {
+      if entryDigest != dependency.Digest {
         return false
       }
       continue
