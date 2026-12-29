@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { OwnedTempDirectory } from "../../../internal/OwnedTempDirectory";
 import { createProjectTempDirectory } from "../../../internal/createProjectTempDirectory";
 
 /**
@@ -57,9 +58,12 @@ export class WatchBuildInfo {
     name: WatchBuildInfo.Name,
   ): string | undefined {
     if (!this.stands()) {
+      if (this.owned !== undefined)
+        OwnedTempDirectory.forget(this.owned.directory);
       this.owned = undefined;
+      let directory: string | undefined;
       try {
-        const directory = createProjectTempDirectory(
+        directory = createProjectTempDirectory(
           "ttsc-watch-check-",
           projectRoot,
           additionalProjectRoots,
@@ -74,6 +78,7 @@ export class WatchBuildInfo {
             `[ttsc:debug] incremental check state ${JSON.stringify(directory)}\n`,
           );
       } catch {
+        if (directory !== undefined) OwnedTempDirectory.release(directory);
         return undefined;
       }
     }
@@ -114,6 +119,7 @@ export class WatchBuildInfo {
     if (owned === undefined || (name === "emit.tsbuildinfo" && !owned.emit))
       return;
     if (!this.stands()) {
+      OwnedTempDirectory.forget(owned.directory);
       this.owned = undefined;
       return;
     }
@@ -134,14 +140,12 @@ export class WatchBuildInfo {
    * @evidence contracts/performance.md#bound-retention-and-release-resources Ownership ends with the call, whether or not the directory still stands.
    */
   public release(): void {
-    const owned = this.stands() ? this.owned : undefined;
+    const previous = this.owned;
+    const owned = this.stands() ? previous : undefined;
     this.owned = undefined;
+    if (previous !== undefined) OwnedTempDirectory.forget(previous.directory);
     if (owned === undefined) return;
-    try {
-      fs.rmSync(owned.directory, { recursive: true, force: true });
-    } catch {
-      // A later process collects what could not be removed.
-    }
+    OwnedTempDirectory.release(owned.directory);
   }
 }
 

@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
+import { OwnedTempDirectory } from "../../internal/OwnedTempDirectory";
 import { createProjectTempDirectory } from "../../internal/createProjectTempDirectory";
 import { createFilesystemPathIdentityContext } from "../../internal/pathIdentity/createFilesystemPathIdentityContext";
 import type { TtscSingleFileEmitOptions } from "../../structures/internal/TtscSingleFileEmitOptions";
@@ -239,6 +240,7 @@ export namespace runSingleFileEmit {
       failure = error;
       throw error;
     } finally {
+      OwnedTempDirectory.forget(outDir);
       try {
         if (options.edges?.remove !== undefined) options.edges.remove(outDir);
         else fs.rmSync(outDir, { recursive: true, force: true });

@@ -4,6 +4,7 @@ import path from "node:path";
 
 import { SidecarEnvironment } from "../../../compiler/internal/sharedHost/SidecarEnvironment";
 import { OwnedSynchronousProcess } from "../../../internal/OwnedSynchronousProcess";
+import { OwnedTempDirectory } from "../../../internal/OwnedTempDirectory";
 import { SourceNativeRetirement } from "../../../internal/SourceNativeRetirement";
 import { createProjectTempDirectory } from "../../../internal/createProjectTempDirectory";
 import { nativeRealpath } from "../../../internal/pathIdentity/nativeRealpath";
@@ -467,6 +468,7 @@ export namespace NativeSourcePackages {
       taskFailure = { error };
       throw error;
     } finally {
+      OwnedTempDirectory.forget(scratch);
       SourceNativeRetirement.release(
         () => fs.rmSync(scratch, { recursive: true, force: true }),
         taskFailure,

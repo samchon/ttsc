@@ -5,6 +5,7 @@ import { isDeepStrictEqual } from "node:util";
 import { SidecarEnvironment } from "../../../compiler/internal/sharedHost/SidecarEnvironment";
 import { E2ETrace } from "../../../internal/E2ETrace";
 import { OwnedSynchronousProcess } from "../../../internal/OwnedSynchronousProcess";
+import { OwnedTempDirectory } from "../../../internal/OwnedTempDirectory";
 import { SourceNativeRetirement } from "../../../internal/SourceNativeRetirement";
 import { createProjectTempDirectory } from "../../../internal/createProjectTempDirectory";
 import { nativeRealpath } from "../../../internal/pathIdentity/nativeRealpath";
@@ -1273,6 +1274,7 @@ function releaseSourceWorkspace(
   scratchDir: string,
   taskFailure?: { error: unknown },
 ): void {
+  OwnedTempDirectory.forget(scratchDir);
   SourceNativeRetirement.release(
     () =>
       fs.rmSync(scratchDir, {

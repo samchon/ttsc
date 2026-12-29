@@ -3,6 +3,7 @@ import path from "node:path";
 
 import { RuntimeEmitBundle } from "../../../compiler/internal/build/RuntimeEmitBundle";
 import { SidecarEnvironment } from "../../../compiler/internal/sharedHost/SidecarEnvironment";
+import { OwnedTempDirectory } from "../../../internal/OwnedTempDirectory";
 import { createProjectTempDirectory } from "../../../internal/createProjectTempDirectory";
 import { systemTempOutsideProject } from "../../../internal/systemTempOutsideProject";
 import { SourceBuildCacheLayout } from "../../../plugin/internal/source/SourceBuildCacheLayout";
@@ -75,7 +76,7 @@ export function dependencyCacheRoot(
  * @evidence contracts/portability.md#os-neutral-implementation Native lstat, lossless realpath and access checks qualify the directory on every platform.
  * @evidence contracts/performance.md#efficient-algorithms Qualification walks ancestry without enumeration.
  * @evidence contracts/performance.md#reuse-equivalent-work A directory that still qualifies serves every later project of the process.
- * @evidence contracts/performance.md#bound-retention-and-release-resources Each allocated directory has one exit listener that removes it, and the shared collection covers a kill.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources One exit listener per process releases every private root and its renewal claim, and the shared collection covers a kill.
  */
 export namespace dependencyCacheRoot {
   /**
@@ -83,17 +84,27 @@ export namespace dependencyCacheRoot {
    * the run's is refused. It is created on first use and removed on exit.
    */
   export function privateRoot(projectRoot: string): string {
-    const owned = acquire(projectRoot, processRoot);
-    if (owned === processRoot) return owned;
-    process.once("exit", () => {
-      try {
-        // The builds below were served through descriptors this process holds.
-        RuntimeEmitBundle.release();
-        fs.rmSync(owned, { force: true, recursive: true });
-      } catch {
-        // Best effort: a later process collects what remains.
-      }
-    });
+    const previous = processRoot;
+    const owned = acquire(projectRoot, previous);
+    if (owned === previous) return owned;
+    if (previous !== undefined && !fs.existsSync(previous)) {
+      OwnedTempDirectory.forget(previous);
+      ownedRoots.delete(previous);
+    }
+    ownedRoots.add(owned);
+    if (!exitRegistered) {
+      exitRegistered = true;
+      process.once("exit", () => {
+        try {
+          // The builds below were served through descriptors this process holds.
+          RuntimeEmitBundle.release();
+        } catch {
+          // Best effort: proceed to release owned directories.
+        }
+        for (const root of ownedRoots) OwnedTempDirectory.release(root);
+        ownedRoots.clear();
+      });
+    }
     processRoot = owned;
     return owned;
   }
@@ -124,6 +135,8 @@ export namespace dependencyCacheRoot {
 }
 
 let processRoot: string | undefined;
+const ownedRoots = new Set<string>();
+let exitRegistered = false;
 
 /** Whether the directory is still there, usable and outside the project. */
 function serves(directory: string, projectRoot: string): boolean {

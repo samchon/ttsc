@@ -2309,7 +2309,7 @@ function loadCommonJsDescriptor(
     rememberFailedReads(descriptorCache, request, out, inputsOut);
     throw error;
   } finally {
-    removeEvaluationTempDir(dir);
+    OwnedTempDirectory.release(dir);
   }
 }
 
@@ -2655,7 +2655,7 @@ ${reason}`);
     rememberFailedReads(descriptorCache, request, out, inputsOut);
     throw error;
   } finally {
-    removeEvaluationTempDir(dir);
+    OwnedTempDirectory.release(dir);
   }
 }
 
@@ -3051,20 +3051,4 @@ function createTypedEvaluationTempDir(
       `ttsc: no existing system temporary directory outside ${cache.projectRoot}`,
     );
   return directory;
-}
-
-/**
- * Remove an evaluation temp directory without letting cleanup replace a result.
- *
- * This runs from a `finally`, so a throw here would surface instead of the
- * evaluation's own outcome — and on Windows a grandchild that inherited a
- * handle, or a scanner holding the file, can make removal fail. Leaving bytes
- * in the system temp directory is by far the lesser outcome.
- */
-function removeEvaluationTempDir(directory: string): void {
-  try {
-    fs.rmSync(directory, { force: true, recursive: true });
-  } catch {
-    // Best effort.
-  }
 }

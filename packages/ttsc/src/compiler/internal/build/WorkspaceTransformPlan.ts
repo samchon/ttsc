@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
+import { OwnedTempDirectory } from "../../../internal/OwnedTempDirectory";
 import { appendItems } from "../../../internal/appendItems";
 import { createProjectTempDirectory } from "../../../internal/createProjectTempDirectory";
 import { keepDrive } from "../../../internal/pathIdentity/keepDrive";
@@ -537,6 +538,7 @@ export namespace WorkspaceTransformPlan {
         if (inputs) recordHostInputs(inputs, result);
         return result;
       } finally {
+        OwnedTempDirectory.forget(directory);
         fs.rmSync(directory, { force: true, recursive: true });
       }
     }
