@@ -1,6 +1,6 @@
 # ttsc graph benchmark runner
 
-AI-agent cost benchmark for `@ttsc/graph` against an empty-MCP baseline and the `codegraph`, `codebase-memory`, and `serena` comparators, plus the deterministic structural and cold-index axes that surround it.
+AI-agent cost benchmark for `@ttsc/graph` against an empty-MCP baseline and the `codegraph`, `codebase-memory`, `serena`, and [Loom](#loom-with-codex) comparators, plus the deterministic structural and cold-index axes that surround it.
 
 This README is the runner reference. For published numbers and result interpretation, see https://ttsc.dev/benchmark (source: `website/src/content/docs/benchmark/graph.mdx`).
 
@@ -77,6 +77,43 @@ Comparator setup is measured, not skipped. The `codegraph` arm runs `codegraph i
 The prompt is tool-neutral. No graph-specific guidance is appended to the user prompt; tool guidance belongs in the MCP server descriptions so both arms pose the same question and the token comparison stays honest. Each sample captures the final answer for manual inspection, but the benchmark itself measures runtime behavior only: tokens, tool calls, and wall time. A graph-arm sample that completes without an MCP tool call is invalid and is retried before publication. Shell source reads and searches remain measured behavior in `shell`, `sourceTouches`, and `shellSource`; the trace audit reports that fallback instead of silently discarding the sample. If an arm has samples but no valid sample, `src/executable/index.ts` leaves the report/audit on disk and fails instead of publishing that cell.
 
 `src/executable/index-time.ts` measures what _readiness_ costs before a tool can answer its first question: per (tool × fixture) it deletes the tool's index, runs its build step once cold, and records wall time: `ttscgraph dump` for `ttsc-graph` (the MCP launcher runs exactly this at startup), `codegraph init`, `codebase-memory-mcp cli index_repository`, and `serena project index` after the untimed project-creation interview. Each fixture also gets a scale block (tracked non-`.d.ts` TypeScript/TSX files and lines via `git ls-files`) and the run records the host, because a wall-clock number without the machine it ran on is not a measurement. One run per cell, sequential, on a quiet host, never beside the agent benchmark, whose parallel cells would corrupt every number. Results are upserted under the top-level `index` key of `website/public/benchmark/graph.json` without disturbing `structural` or `agent`; `--no-website` keeps the run local, `--reset-index` discards prior index cells instead of merging.
+
+### Loom with Codex
+
+Use the [measured Loom build](https://github.com/ClickHouse/loom/tree/22e0612489a4c96438d6851d087fa984af2c30cc) for the common onboarding question. Follow its [repository setup](https://github.com/ClickHouse/loom/tree/22e0612489a4c96438d6851d087fa984af2c30cc/docs/features/code-index/repositories.md) on a private local server. Register the fixture's `graph` checkout under organization `local` and namespace `code-$repo`. The measurements used the fast index, local embeddings (`local:bge-small`), no background workers and no server-side model synthesis (`LOOM_LLM_PROVIDER=none`).
+
+| Fixture            | Indexed commit                             |
+| ------------------ | ------------------------------------------ |
+| `excalidraw`       | `ba90075f942236335793dc272b3da87b85e516d4` |
+| `nestjs`           | `c0d5b2f9d7a3a037bf6d4c7c9368de8a5cc9f200` |
+| `rxjs`             | `01046c2b1e4f94cdca838709f8e1b7cd30c4be95` |
+| `shopping-backend` | `f800868783c70c73ceff65ff5b2c25346dbd87d6` |
+| `typeorm`          | `ddaac84477de15b88a66311978c29fe03359027a` |
+| `vscode`           | `57d01fda714a2bb52c6a2929e95d2f97e7635f49` |
+| `vue`              | `dfc68ed08c9ca8d659139d90002f3dab4acba358` |
+| `zod`              | `91611731d3eb1cb3d6c7778c03af29eac960b6f6` |
+
+Set `repo` and `sha` from the table, `checkout` to a clean copy of that revision on `graph` and `out` to a fresh directory outside the checkout. Time the initial backfill with an empty namespace. Record its elapsed milliseconds as `setup_ms`, including embedding work. Verify that the indexed head and `git -C "$checkout" rev-parse HEAD` both equal `$sha` before running the agent.
+
+```sh
+loom code backfill --org local --namespace "code-$repo" --commit "$sha" --workers 3
+```
+
+Run from `benchmarks/graph` with the local server listening on the port in the URL. The runner sets `X-Loom-Code-Scope` to `local/code-$repo`. Codex can still use shell tools. It uses an isolated home so that personal skills do not enter the prompt.
+
+```sh
+TTSC_BENCH_CONCURRENCY=1 node --experimental-strip-types \
+  --import ../../config/register-typescript-loader.mjs src/executable/agent-ab-codex.ts \
+  --repo="$repo" --repo-dir="$checkout" --fixture-branch=graph --runs=1 \
+  --model=gpt-5.6-terra --prompt-family=common --arm=graph --no-install=1 \
+  --max-run-retries=0 --tool-setup-ms="$setup_ms" \
+  --loom-url='http://127.0.0.1:27797/mcp?toolset=coding&schema_profile=graph' \
+  --report="$out/agent-ab-codex-report.json"
+node --experimental-strip-types --import ../../config/register-typescript-loader.mjs \
+  src/executable/publish.ts --from "$out"
+```
+
+Use a separate directory for each fixture. Supply multiple `--from` arguments to publish several reports together. The agent token counts include cached input and exclude the separate setup time. The index can serve subsequent questions.
 
 ## Prompt corpus
 

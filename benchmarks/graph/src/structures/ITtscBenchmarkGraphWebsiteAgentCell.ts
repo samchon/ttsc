@@ -35,6 +35,7 @@ export namespace ITtscBenchmarkGraphWebsiteAgentCell {
     | "baseline"
     | "codebase-memory"
     | "codegraph"
+    | "loom"
     | "serena"
     | "ttsc-graph";
 
@@ -55,6 +56,7 @@ export namespace ITtscBenchmarkGraphWebsiteAgentCell {
       input === "baseline" ||
       input === "codebase-memory" ||
       input === "codegraph" ||
+      input === "loom" ||
       input === "serena" ||
       input === "ttsc-graph"
     );
