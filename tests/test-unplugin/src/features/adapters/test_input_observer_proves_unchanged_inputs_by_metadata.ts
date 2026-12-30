@@ -7,6 +7,7 @@ import { openWatchPoller } from "../../../../../packages/unplugin/src/core/obser
 import { wallClockMovedBack } from "../../../../../packages/unplugin/src/core/observer/wallClockMovedBack";
 import { DEFAULT_FILESYSTEM_OPERATIONS } from "../../../../../packages/unplugin/src/core/transform/filesystem/DEFAULT_FILESYSTEM_OPERATIONS";
 import type { TtscTransformFilesystemOperations } from "../../../../../packages/unplugin/src/core/transform/filesystem/TtscTransformFilesystemOperations";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { nextFilesystemTick } from "../../../../utils/src/internal/nextFilesystemTick";
 import { observerWaves } from "../../internal/observerWaves";
@@ -180,14 +181,18 @@ export async function test_input_observer_proves_unchanged_inputs_by_metadata():
     watch: undefined,
   });
   try {
+    const tickLedger = new TestFailureLedger();
     for (let index = 0; index < 3; index++) {
-      recorded.length = 0;
-      inseparable.tick();
-      assert.ok(
-        recorded.includes(input),
-        `tick ${index}: an inseparable stamp is read`,
-      );
+      tickLedger.row(`inseparable tick ${index}`, () => {
+        recorded.length = 0;
+        inseparable.tick();
+        assert.ok(
+          recorded.includes(input),
+          `tick ${index}: an inseparable stamp is read`,
+        );
+      });
     }
+    tickLedger.throwIfFailed("inseparable stamp tick rows failed");
   } finally {
     await inseparable.observer.dispose();
   }
@@ -195,21 +200,28 @@ export async function test_input_observer_proves_unchanged_inputs_by_metadata():
   // 4. The defaults of both seams, on supplied clocks and timers.
   const now = { monotonic: 10, wall: 1_000_000 };
   const moved = wallClockMovedBack(() => ({ ...now }));
-  for (const [monotonic, wall, expected] of [
-    [0, 0, true],
-    [0, 0, false],
-    [500, 500, false],
-    [500, 60_000, false],
-    [500.5, 499, false],
-    [500, 498, true],
-    [500, 500, false],
-    [0, -2, true],
-    [3_600_000, 0, true],
-  ] as const) {
+  const clockLedger = new TestFailureLedger();
+  for (const [index, [monotonic, wall, expected]] of (
+    [
+      [0, 0, true],
+      [0, 0, false],
+      [500, 500, false],
+      [500, 60_000, false],
+      [500.5, 499, false],
+      [500, 498, true],
+      [500, 500, false],
+      [0, -2, true],
+      [3_600_000, 0, true],
+    ] as const
+  ).entries()) {
     now.monotonic += monotonic;
     now.wall += wall;
-    assert.equal(moved(), expected, `${monotonic} ms passed, ${wall} shown`);
+    const label = `step ${index}: ${monotonic} ms passed, ${wall} shown`;
+    clockLedger.row(label, () => {
+      assert.equal(moved(), expected, label);
+    });
   }
+  clockLedger.throwIfFailed("wallClockMovedBack rows failed");
   assert.equal(wallClockMovedBack()(), true, "nothing vouches for the past");
 
   const steps: string[] = [];

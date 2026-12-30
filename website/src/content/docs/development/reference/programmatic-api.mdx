@@ -162,13 +162,33 @@ A caller-provided `GOCACHE` remains protected in both explicit and default clean
 
 For the default workspace-local `node_modules/.cache/ttsc`, or a root resolved from `TTSC_CACHE_DIR`, it removes only the ttsc-owned pieces:
 
-1. the compiled plugin binaries (`<cache-root>/plugins`);
-2. the descriptor, capability, and orphan-lowering caches (`<cache-root>/descriptors`, `<cache-root>/capabilities`, `<cache-root>/ttsx-orphan`);
-3. the runtime directories of `ttsx` and `ttsc/register` runs that have ended (`<cache-root>/ttsx`), keeping the directory of a run still in progress;
-4. the ttsc-owned Go object cache (`<cache-root>/go-build` when the root is the default or its basename is `ttsc`, plus an explicit `TTSC_GO_CACHE_DIR` when it points elsewhere);
-5. the legacy project-local caches (`node_modules/.ttsc`, `.ttsc`).
+- `<cache-root>/plugins`: the compiled plugin binaries;
+- `<cache-root>/descriptors`: the evaluated plugin descriptors;
+- `<cache-root>/capabilities`: the capability answers of the binaries;
+- `<cache-root>/identities`: the recorded content identities;
+- `<cache-root>/answers`: the recorded plugin load answers;
+- `<cache-root>/ttsx-orphan`: the lowered sources that no tsconfig owns;
+- `<cache-root>/runtime-builds`: the stored project emits of `ttsx`;
+- `<cache-root>/ttsx-configs`: the compiler configs kept for those emits;
+- `<cache-root>/ttsx`: the directories of `ttsx` and `ttsc/register` runs that ended;
+- `<cache-root>/go-build`: the Go objects, under a root that ttsc owns;
+- `<cache-root>/package-artifacts`: the publisher packages, under such a root;
+- an explicit `TTSC_GO_CACHE_DIR`;
+- the legacy project-local caches `node_modules/.ttsc` and `.ttsc`.
 
-In that case the parent cache root itself is never removed (it may be shared with other tools), and a user-provided `GOCACHE` is treated as external and left untouched. An installation's `node_modules/.cache/ttsc/temp` also stays: like the system temporary directory, it holds the private state of running processes. Only the recorded answers in it, `ttsc-evidence-answers`, `ttsc-formats`, `ttsc-graphs` and `ttsc-lint-config-cache`, are removed, in both modes. Both modes also remove the project's `@ttsc/metro` snapshots, `node_modules/.cache/ttsc/metro` and the `node_modules/.cache/ttsc-metro` folder of earlier versions. The project records of `@ttsc/unplugin` stay. Before deleting anything, `clean()` rejects every resolved target that equals or contains the project or a filesystem root, including physical aliases selected through a symlink or junction.
+ttsc owns the default root and a root whose basename is `ttsc`. The parent cache root itself is never removed, because other tools may share it.
+
+Both modes also remove what ttsc keeps for the project outside the selected cache:
+
+- `node_modules/.cache/ttsc/ttsx-configs` of the project's config directory;
+- the `@ttsc/metro` snapshots, also those of earlier versions;
+- the project records and signals of `@ttsc/unplugin`;
+- the project's stored compiles, which a restarted bundler would adopt;
+- the recorded answers in the installation's `node_modules/.cache/ttsc/temp`.
+
+The recorded answers are `ttsc-evidence-answers`, `ttsc-formats`, `ttsc-graphs` and `ttsc-lint-config-cache`. The rest of that `temp` directory stays. Like the system temporary directory, it holds the private state of running processes.
+
+Before deleting anything, `clean()` rejects every resolved target that equals or contains the project or a filesystem root, including physical aliases selected through a symlink or junction. It also refuses a cache in which a process of this machine is building a plugin.
 
 Runtime cleanup and a new run's owner publication use one filesystem lock. A run with an unreadable or absent owner record is kept because its owner cannot be proved gone; an unreadable run index makes cleanup fail without removing the runtime directory.
 
@@ -208,7 +228,7 @@ Pass `{ signal }` as the optional final argument to `transformFile`, `updateFile
 
 `TtscService` runs through the linked-plugin host, the only host that serves resident requests, so the project must declare at least one transform-stage plugin. It is source-to-source: it returns TypeScript, never JS or `.d.ts` (use [`compile()`](#compile) for emit).
 
-The service is resident within one process. It does not share a host across separate worker processes (for example a Metro worker pool); each process that constructs a `TtscService` runs its own host. A shared cross-process daemon is tracked in [#255](https://github.com/samchon/ttsc/issues/255).
+The service is resident within one process. It does not share a host across separate worker processes (for example a Metro worker pool); each process that constructs a `TtscService` runs its own host.
 
 ## Context options
 
@@ -327,6 +347,7 @@ const stale = Object.entries(t.pluginSources ?? {}).some(
   This returns the environment digest used by `pluginSourceState`. Compare the digest even when source watchers report no change. They cannot detect toolchain changes outside the source directory. Set `refresh` to read the environment again. If the stored flags query fails, the next call retries automatically.
 
   Hosts using `PluginBuildEnvironmentReadings.prepare` pass the same project root as the third argument to `cached` and `cachedAll`. Pass `undefined` as the second argument to use the process environment.
+
 - `pluginBuildVersions(projectRoot)` returns `build`, the label of the running ttsc, `tsgo`, the version of the `typescript` package the project resolves, and `ttsc`, the plain ttsc version. Every plugin build is keyed on `build` and `tsgo`. `build` equals the ttsc version, followed by a digest of the edited files when the installed JavaScript of ttsc was patched. A host that keeps output beyond the process that produced it names the output by these labels, as `@ttsc/unplugin`'s shared compile store does.
 - `collectPluginSourceFiles(directory)` returns the files the state's sources part reads, as absolute paths in sorted order, and `pluginSourceDigest(directory)` their digest. A host that proves a source on every delivery may keep a digest while the metadata of exactly these files holds still, provided each stamp had provably left its clock tick before the read, and hand it to `pluginSourceStateHolds`. `pluginSourceFilesSignature(directory, evidence)` takes that metadata: it signs exactly these files, each by its relative path and the signature `evidence` gives it, and tells whether every stamp is separable, which only the host can judge, since the host owns the clock reference. A host that can also state a directory's stamps passes `{ directory, known }` as a third argument: `directory` returns a directory's metadata signature, or `undefined` when its stamps cannot vouch for its entries, and the call then returns the walk's `listing`. Handed back as `known`, a listing is replayed while every listed directory keeps its signature, so the population is signed from the listed files' metadata without listing any directory. `@ttsc/unplugin` keeps a digest this way, so a source its watch cannot vouch for costs a metadata pass rather than a read of every file, and so does `resolveCapabilityPlugins`' cache across processes. That cache records each descriptor input with the proof the plugin load took while the descriptors evaluated, not a later reading, and records no answer with an input the load could not prove, so the next call walks again.
 - `prunesPluginSourceDirectory(name)` tells whether the state passes over a directory of that name. A host watching a plugin source as a subtree skips such a directory, rather than watching a nested package tree or a repository's object store.

@@ -3,8 +3,6 @@ package linthost
 import (
   "path/filepath"
   "reflect"
-  "regexp"
-  "strconv"
   "testing"
 )
 
@@ -24,20 +22,7 @@ func assertMigratedTypedRuleCase(
   writeFile(t, filepath.Join(root, "package.json"), packageConfig)
   seedLintConfig(t, root, map[string]any{"rules": map[string]any{rule: setting}})
   code, stdout, stderr := runCommand(t, []string{"check", "--cwd", root, "--plugins-json", lintManifest(t)})
-  rendered := ansiControlSequencePattern.ReplaceAllString(stderr, "")
-  pattern := regexp.MustCompile(`(?m)main\.ts:(\d+):\d+\s+-\s+(error|warning)\s+TS\d+:\s*\[([@\w/-]+)\]`)
-  actual := []ruleExpectation{}
-  for _, match := range pattern.FindAllStringSubmatch(rendered, -1) {
-    line, err := strconv.Atoi(match[1])
-    if err != nil {
-      t.Fatal(err)
-    }
-    severity := SeverityError
-    if match[2] == "warning" {
-      severity = SeverityWarn
-    }
-    actual = append(actual, ruleExpectation{Rule: match[3], Severity: severity, Line: line})
-  }
+  actual := renderedRuleFindings(t, stderr, "main.ts")
   if code != 2 || stdout != "" || !reflect.DeepEqual(actual, expected) {
     t.Fatalf("%s: code=%d stdout=%q\nwant=%+v\ngot=%+v\nstderr=%s", rule, code, stdout, expected, actual, stderr)
   }

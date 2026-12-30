@@ -61,17 +61,6 @@ var writeKinds = []shimast.Kind{
   shimast.KindForOfStatement,
 }
 
-// functionLikeKinds are the kinds isFunctionLikeKind accepts.
-var functionLikeKinds = []shimast.Kind{
-  shimast.KindFunctionDeclaration,
-  shimast.KindFunctionExpression,
-  shimast.KindArrowFunction,
-  shimast.KindMethodDeclaration,
-  shimast.KindGetAccessor,
-  shimast.KindSetAccessor,
-  shimast.KindConstructor,
-}
-
 func newFileNodes(file *shimast.SourceFile) *fileNodes {
   // The parser counted what it made, so the two lists do not grow.
   nodes := &fileNodes{

@@ -2,20 +2,32 @@ package linthost
 
 import "strings"
 
-// Rule documentation lives in one of two places, and which one is decided by
-// the rule's family alone — no per-rule table is maintained here.
+// Rule documentation lives in one of two places, and the rule's family decides
+// which one. ruleDocsPages lists the few rules whose page lies elsewhere.
 //
 // Families ported from a plugin that publishes its own rule reference keep
 // pointing at that upstream reference, because those pages are the behavioral
 // specification `@ttsc/lint` ports against and the one the rule sources already
 // cite in their header comments. Every other family is documented only by the
 // ttsc website's rule catalog, so its rules link there.
+//
+// The Unicorn base names a release, because the main branch of the plugin
+// renames and removes pages of rules that `@ttsc/lint` keeps.
 const (
   eslintRuleDocsBaseURL     = "https://eslint.org/docs/latest/rules/"
-  unicornRuleDocsBaseURL    = "https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/"
+  unicornRuleDocsBaseURL    = "https://github.com/sindresorhus/eslint-plugin-unicorn/blob/v64.0.0/docs/rules/"
   typescriptRuleDocsBaseURL = "https://typescript-eslint.io/rules/"
   websiteRuleDocsBaseURL    = "https://ttsc.dev/docs/lint/rules/"
 )
+
+// ruleDocsPages holds the page of each rule whose name does not lead to it: a
+// rule named like a core ESLint rule that comes from a plugin, and a rule of
+// the `typescript` family that typescript-eslint does not have.
+var ruleDocsPages = map[string]string{
+  "no-empty-named-blocks":        "https://github.com/import-js/eslint-plugin-import/blob/main/docs/rules/no-empty-named-blocks.md",
+  "prefer-for-of":                typescriptRuleDocsBaseURL + "prefer-for-of",
+  "typescript/no-array-for-each": unicornRuleDocsBaseURL + "no-array-for-each.md",
+}
 
 // websiteDocumentedRuleFamilies lists the families whose whole rule set is
 // catalogued on the ttsc website, as one level-3 heading per rule (the rule
@@ -73,9 +85,12 @@ func (r *ruleRegistry) documentationURL(name string) string {
   if _, builtIn := builtInRuleCodes[name]; !builtIn {
     return ""
   }
+  if page, elsewhere := ruleDocsPages[name]; elsewhere {
+    return page
+  }
   family, bare, prefixed := strings.Cut(name, "/")
   if !prefixed {
-    // An unprefixed built-in name is a core ESLint rule id verbatim.
+    // Any other unprefixed built-in name is a core ESLint rule id verbatim.
     return eslintRuleDocsBaseURL + name
   }
   switch family {

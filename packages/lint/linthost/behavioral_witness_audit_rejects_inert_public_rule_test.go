@@ -22,8 +22,8 @@ func TestBehavioralWitnessAuditRejectsInertPublicRule(t *testing.T) {
   inert := inertBehavioralWitnessRule{}
   file := parseTS(t, "const value = 1;\nvoid value;\n")
   engine := fixtureRegistry(inert).newEngine(RuleConfig{inert.Name(): SeverityError}, false)
-  if err := engine.ConfigError(); err != nil || engine.EnabledRules()[inert.Name()] != SeverityError {
-    t.Fatalf("the inert rule is not enabled: %v / %v", err, engine.EnabledRules())
+  if err := engine.ConfigError(); err != nil || engine.enabled[inert.Name()] != SeverityError {
+    t.Fatalf("the inert rule is not enabled: %v / %v", err, engine.enabled)
   }
   findings := engine.Run(
     []*shimast.SourceFile{file},

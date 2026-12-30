@@ -37,26 +37,28 @@ func TestChangedSourcesRespectManifestAliases(t *testing.T) {
     {"a package.json link to the imported document", manifest, data},
     {"an imported link to package.json", data, manifest},
   } {
-    p, diags, err := loadMemoryProgram(t, root, files, loadProgramOptions{forceNoEmit: true})
-    if err != nil || p == nil || len(diags) != 0 {
-      t.Fatalf("load: %v %+v", err, diags)
-    }
-    t.Cleanup(p.close)
-    if p.sourceFileByPath(data) == nil || p.sourceFileByPath(path("src/a.ts")) == nil || p.sourceFileByPath(path("src/b.ts")) != nil {
-      t.Fatal("expected the JSON source and only the initial #left target")
-    }
-    disk := configAliasDisk{p.sourceDisk().(memoryProjectFS), tspath.RootedPath(link.alias), tspath.RootedPath(link.target)}
-    p.sourceFS = disk
-    generation := p.tsProgram
-    if _, _, ok := p.applyChangedSources([]string{data}, nil); !ok || p.tsProgram != generation {
-      t.Fatalf("%s forced a reload for unchanged content", link.description)
-    }
-    disk.Set(data, edited)
-    disk.Set(manifest, edited)
-    updates, loads, ok := p.applyChangedSources([]string{data}, nil)
-    if ok || updates != 0 || loads != 0 || p.tsProgram != generation {
-      t.Fatalf("%s allowed an in-place update: updates=%d loads=%d", link.description, updates, loads)
-    }
+    t.Run(link.description, func(t *testing.T) {
+      p, diags, err := loadMemoryProgram(t, root, files, loadProgramOptions{forceNoEmit: true})
+      if err != nil || p == nil || len(diags) != 0 {
+        t.Fatalf("load: %v %+v", err, diags)
+      }
+      t.Cleanup(p.close)
+      if p.sourceFileByPath(data) == nil || p.sourceFileByPath(path("src/a.ts")) == nil || p.sourceFileByPath(path("src/b.ts")) != nil {
+        t.Fatal("expected the JSON source and only the initial #left target")
+      }
+      disk := configAliasDisk{p.sourceDisk().(memoryProjectFS), tspath.RootedPath(link.alias), tspath.RootedPath(link.target)}
+      p.sourceFS = disk
+      generation := p.tsProgram
+      if _, _, ok := p.applyChangedSources([]string{data}, nil); !ok || p.tsProgram != generation {
+        t.Fatal("unchanged content forced a reload")
+      }
+      disk.Set(data, edited)
+      disk.Set(manifest, edited)
+      updates, loads, ok := p.applyChangedSources([]string{data}, nil)
+      if ok || updates != 0 || loads != 0 || p.tsProgram != generation {
+        t.Errorf("allowed an in-place update: updates=%d loads=%d", updates, loads)
+      }
+    })
   }
   files["src/data.json"], files["package.json"] = edited, edited
   cold, diags, err := loadMemoryProgram(t, root, files, loadProgramOptions{forceNoEmit: true})

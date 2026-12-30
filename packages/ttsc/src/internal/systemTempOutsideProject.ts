@@ -157,7 +157,7 @@ export namespace systemTempOutsideProject {
    * @param platform The system whose places are named; the host by default.
    */
   export function environmentTemporaries(
-    platform: NodeJS.Platform = process.platform,
+    platform: string = process.platform,
   ): string[] {
     return platform === "win32"
       ? [os.tmpdir(), path.join(os.homedir(), "AppData", "Local", "Temp")]

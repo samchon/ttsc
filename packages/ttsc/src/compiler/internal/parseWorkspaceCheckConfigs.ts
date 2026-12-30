@@ -1,3 +1,4 @@
+import { keepDrive } from "../../internal/pathIdentity/keepDrive";
 import { isAbsoluteLocalProjectInputPath } from "./build/isAbsoluteLocalProjectInputPath";
 
 /**
@@ -58,7 +59,9 @@ function parseWorkspaceInputs(value: unknown): {
         ))
     )
       throw new Error("invalid workspace input observation");
-    inputs[file] = observation;
+    inputs[file] = observation.startsWith("realpath:")
+      ? "realpath:" + keepDrive(file, observation.slice("realpath:".length))
+      : observation;
   }
   return { workspaceInputs: inputs };
 }

@@ -3,6 +3,7 @@ package main
 
 import (
   "encoding/json"
+  "io"
   "os"
   "unicode"
 
@@ -26,9 +27,14 @@ type option struct {
 
 // Read exported declarations from the same pinned module as ParseCommandLine.
 func main() {
-  options := []option{}
-  declarations := append(append([]*tsoptions.CommandLineOption{}, tsoptions.OptionsDeclarations...), watchOptionDeclarations()...)
-  for _, declaration := range declarations {
+  if err := writeOptions(os.Stdout); err != nil {
+    panic(err)
+  }
+}
+
+func writeOptions(out io.Writer) error {
+  options := make([]option, 0, len(tsoptions.OptionsDeclarations))
+  for _, declaration := range tsoptions.OptionsDeclarations {
     entry := option{Name: declaration.Name, Alias: declaration.ShortName, Kind: string(declaration.Kind), ConfigOnly: declaration.IsTSConfigOnly, FilePath: declaration.IsFilePath, CommandLineOnly: declaration.IsCommandLineOnly}
     if declaration.Kind == "list" {
       entry.Element = string(declaration.Elements().Kind)
@@ -54,7 +60,5 @@ func main() {
     AsciiFolds     map[string]string `json:"asciiFolds"`
     EnumWhitespace []string          `json:"enumWhitespace"`
   }{options, folds, enumWhitespace}
-  if err := json.NewEncoder(os.Stdout).Encode(result); err != nil {
-    panic(err)
-  }
+  return json.NewEncoder(out).Encode(result)
 }

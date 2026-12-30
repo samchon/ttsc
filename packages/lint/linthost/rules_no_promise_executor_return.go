@@ -36,7 +36,7 @@ func (noPromiseExecutorReturn) Check(ctx *Context, node *shimast.Node) {
   }
 
   executor := stripParens(expression.Arguments.Nodes[0])
-  if executor == nil || (executor.Kind != shimast.KindArrowFunction && executor.Kind != shimast.KindFunctionExpression) {
+  if !isFunctionExpression(executor) {
     return
   }
   body := executor.Body()

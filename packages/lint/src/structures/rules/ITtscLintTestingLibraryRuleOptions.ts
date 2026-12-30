@@ -18,9 +18,11 @@ export interface ITtscLintTestingLibraryConsistentDataTestIdRuleOptions {
   /**
    * Go regular expression (RE2) applied to nonempty JSX string-literal values
    * of the configured attributes. Expression-valued attributes are not checked.
+   * An empty pattern produces no findings, and an invalid one is a
+   * configuration error.
+   *
    * `{fileName}` stands for the text of the basename before its first
-   * non-leading dot. An empty pattern produces no findings, and an invalid one
-   * is a configuration error.
+   * non-leading dot, also in an `index` file.
    */
   testIdPattern: string;
 

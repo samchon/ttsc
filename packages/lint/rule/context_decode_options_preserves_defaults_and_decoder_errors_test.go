@@ -52,35 +52,35 @@ func TestContextDecodeOptionsPreservesDefaultsAndDecoderErrors(t *testing.T) {
       for _, decode := range []func(interface{}) error{context.absent, context.decode(nil), context.decode(json.RawMessage{})} {
         out := options{Mode: "default", Count: 7}
         if err := decode(&out); err != nil || out != (options{Mode: "default", Count: 7}) {
-          t.Fatalf("absence changed defaults: out=%#v error=%v", out, err)
+          t.Errorf("absence changed defaults: out=%#v error=%v", out, err)
         }
         if err := decode(nil); err != nil {
-          t.Fatalf("absence decoded an invalid destination: %v", err)
+          t.Errorf("absence decoded an invalid destination: %v", err)
         }
       }
       decode := context.decode(json.RawMessage(`{"mode":"loud","unknown":true}`))
       for _, count := range []int{7, 11} {
         out := options{Mode: "default", Count: count}
         if err := decode(&out); err != nil || out != (options{Mode: "loud", Count: count}) {
-          t.Fatalf("partial decode lost destination defaults: out=%#v error=%v", out, err)
+          t.Errorf("partial decode lost destination defaults: out=%#v error=%v", out, err)
         }
       }
       out := options{Mode: "default", Count: 7}
       var syntaxError *json.SyntaxError
       if err := context.decode(json.RawMessage(`{"mode":`))(&out); !errors.As(err, &syntaxError) || out != (options{Mode: "default", Count: 7}) {
-        t.Fatalf("syntax error was swallowed or changed destination: out=%#v error=%v", out, err)
+        t.Errorf("syntax error was swallowed or changed destination: out=%#v error=%v", out, err)
       }
       var typeError *json.UnmarshalTypeError
       if err := context.decode(json.RawMessage(`{"count":"wrong"}`))(&out); !errors.As(err, &typeError) {
-        t.Fatalf("field type error was not returned: %v", err)
+        t.Errorf("field type error was not returned: %v", err)
       }
       var destinationError *json.InvalidUnmarshalError
       if err := decode(nil); !errors.As(err, &destinationError) {
-        t.Fatalf("present options accepted nil destination: %v", err)
+        t.Errorf("present options accepted nil destination: %v", err)
       }
       scalar := 23
       if err := context.decode(json.RawMessage(`null`))(&scalar); err != nil || scalar != 23 {
-        t.Fatalf("JSON null changed scalar default: value=%d error=%v", scalar, err)
+        t.Errorf("JSON null changed scalar default: value=%d error=%v", scalar, err)
       }
     })
   }

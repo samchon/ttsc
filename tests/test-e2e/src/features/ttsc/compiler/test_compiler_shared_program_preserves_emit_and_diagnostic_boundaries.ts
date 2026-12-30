@@ -1999,8 +1999,8 @@ export async function test_compiler_shared_program_preserves_emit_and_diagnostic
                 resolve({ code, signal });
               });
             });
-            const onChunk = (chunk: Buffer): void => {
-              transcript += chunk.toString("utf8");
+            const onText = (text: string): void => {
+              transcript += text;
               if (
                 !requested &&
                 /TS2322/.test(transcript) &&
@@ -2010,8 +2010,8 @@ export async function test_compiler_shared_program_preserves_emit_and_diagnostic
                 child.kill("SIGTERM");
               }
             };
-            child.stdout?.on("data", onChunk);
-            child.stderr?.on("data", onChunk);
+            child.stdout?.setEncoding("utf8").on("data", onText);
+            child.stderr?.setEncoding("utf8").on("data", onText);
             const result = await exit;
             // This plugin-free project's synchronous native compile has already
             // exited before the failed marker. Handled SIGTERM and actual stdio

@@ -8,9 +8,9 @@
 // AST-only: visit each `ClassDeclaration` / `ClassExpression`. Match
 // the `extends <Identifier>` clause against the eight built-in Error
 // constructors. When a constructor exists, fire if its body contains
-// no `super(...)` call — the conservative MVP. Anything subtler (does
-// the super call forward `message`? is `this.name` ever assigned?) is
-// out of scope for the AST-only port.
+// no `super(...)` call. Whether that call forwards `message` and whether
+// `this.name` is assigned is not checked: a base class or a helper may do both,
+// and one file does not show it.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/custom-error-definition.md
 package linthost
 
@@ -55,81 +55,20 @@ func (unicornCustomErrorDefinition) Check(ctx *Context, node *shimast.Node) {
   }
 }
 
-// unicornCustomErrorDefinitionExtendsError reports whether `class` has
-// an `extends <Identifier>` heritage clause whose target identifier is
+// unicornCustomErrorDefinitionExtendsError reports whether the base of class is
 // one of the built-in Error constructors.
 func unicornCustomErrorDefinitionExtendsError(ctx *Context, class *shimast.Node) bool {
-  var clauses []*shimast.Node
-  switch class.Kind {
-  case shimast.KindClassDeclaration:
-    decl := class.AsClassDeclaration()
-    if decl == nil || decl.HeritageClauses == nil {
-      return false
-    }
-    clauses = decl.HeritageClauses.Nodes
-  case shimast.KindClassExpression:
-    expr := class.AsClassExpression()
-    if expr == nil || expr.HeritageClauses == nil {
-      return false
-    }
-    clauses = expr.HeritageClauses.Nodes
-  default:
-    return false
-  }
-  for _, clause := range clauses {
-    if clause == nil {
-      continue
-    }
-    hc := clause.AsHeritageClause()
-    if hc == nil || hc.Token != shimast.KindExtendsKeyword || hc.Types == nil {
-      continue
-    }
-    for _, ty := range hc.Types.Nodes {
-      if ty == nil {
-        continue
-      }
-      expr := ty.AsExpressionWithTypeArguments()
-      if expr == nil {
-        continue
-      }
-      if globalNameIn(ctx, expr.Expression, unicornCustomErrorDefinitionBaseNames) != "" {
-        return true
-      }
-    }
-  }
-  return false
+  base := superclassExpression(class)
+  return base != nil && globalNameIn(ctx, base, unicornCustomErrorDefinitionBaseNames) != ""
 }
 
-// unicornCustomErrorDefinitionBodyCallsSuper walks the constructor body
-// and reports whether any `CallExpression` whose callee is the `super`
-// keyword exists at any depth. Nested function-like scopes are skipped
-// — a `super(...)` inside a nested arrow does not initialize `Error`'s
-// prototype state.
+// unicornCustomErrorDefinitionBodyCallsSuper reports whether the body of a
+// constructor calls `super(...)` itself. The call in a nested arrow does not
+// initialize `Error`'s prototype state.
 func unicornCustomErrorDefinitionBodyCallsSuper(body *shimast.Node) bool {
-  found := false
-  var walk func(*shimast.Node)
-  walk = func(n *shimast.Node) {
-    if n == nil || found {
-      return
-    }
-    if n != body && isFunctionLikeKind(n) {
-      return
-    }
-    if n.Kind == shimast.KindCallExpression {
-      call := n.AsCallExpression()
-      if call != nil && call.Expression != nil &&
-        call.Expression.Kind == shimast.KindSuperKeyword {
-        found = true
-        return
-      }
-    }
-    n.ForEachChild(func(child *shimast.Node) bool {
-      walk(child)
-      return false
-    })
-  }
-  walk(body)
-  return found
+  return anyOfFunctionBody(body, func(node *shimast.Node) bool {
+    return node.Kind == shimast.KindCallExpression && node.Expression().Kind == shimast.KindSuperKeyword
+  })
 }
 
 func init() {

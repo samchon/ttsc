@@ -30,10 +30,7 @@
 package linthost
 
 import (
-  "bytes"
   "encoding/json"
-  "errors"
-  "fmt"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimscanner "github.com/microsoft/typescript-go/shim/scanner"
@@ -41,18 +38,18 @@ import (
 
 type unicornNoTypeofUndefined struct{ optionsRule }
 
-// unicornNoTypeofUndefinedOptions is the decoded option payload. Upstream's
-// only option is `checkGlobalVariables`, defaulting to false.
-type unicornNoTypeofUndefinedOptions struct {
-  checkGlobalVariables bool
-}
-
 func (unicornNoTypeofUndefined) Name() string { return "unicorn/no-typeof-undefined" }
 func (unicornNoTypeofUndefined) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindBinaryExpression}
 }
 
-var unicornNoTypeofUndefinedOptionsCache = newRuleOptionsCache(decodeUnicornNoTypeofUndefinedOptions)
+var unicornNoTypeofUndefinedOptionsCache = newRuleOptionsCache(func(raw json.RawMessage) (checkGlobalVariables bool, err error) {
+  err = readRuleObject(raw, map[string]func(json.RawMessage) error{"checkGlobalVariables": booleanOption(&checkGlobalVariables)})
+  if refused, isRefused := err.(*ruleOptionError); isRefused {
+    err = withDecoderCause(refused.Error(), refused.cause)
+  }
+  return checkGlobalVariables, err
+})
 
 func (unicornNoTypeofUndefined) ValidateOptions(raw json.RawMessage) error {
   _, err := unicornNoTypeofUndefinedOptionsCache.get(raw)
@@ -60,15 +57,12 @@ func (unicornNoTypeofUndefined) ValidateOptions(raw json.RawMessage) error {
 }
 
 func (unicornNoTypeofUndefined) Check(ctx *Context, node *shimast.Node) {
-  if ctx == nil || ctx.File == nil || node == nil {
-    return
-  }
-  options, err := unicornNoTypeofUndefinedOptionsCache.getForContext(ctx)
+  checkGlobalVariables, err := unicornNoTypeofUndefinedOptionsCache.getForContext(ctx)
   if err != nil {
     return
   }
   expr := node.AsBinaryExpression()
-  if expr == nil || expr.OperatorToken == nil || expr.Left == nil || expr.Right == nil {
+  if expr.OperatorToken == nil || expr.Left == nil || expr.Right == nil {
     return
   }
   switch expr.OperatorToken.Kind {
@@ -91,19 +85,19 @@ func (unicornNoTypeofUndefined) Check(ctx *Context, node *shimast.Node) {
   if right.Kind != shimast.KindStringLiteral {
     return
   }
-  if lit := right.AsStringLiteral(); lit == nil || lit.Text != "undefined" {
+  if right.AsStringLiteral().Text != "undefined" {
     return
   }
 
   typeofExpr := left.AsTypeOfExpression()
-  if typeofExpr == nil || typeofExpr.Expression == nil {
+  if typeofExpr.Expression == nil {
     return
   }
   // `typeof (foo)` reads through to `foo` for the global-identifier test, too.
   // Any other operand, such as a member or a call, stays checked.
   operand := stripParens(typeofExpr.Expression)
   isGlobal := operand.Kind == shimast.KindIdentifier && namesGlobal(ctx, operand)
-  if isGlobal && !options.checkGlobalVariables {
+  if isGlobal && !checkGlobalVariables {
     return
   }
 
@@ -134,39 +128,6 @@ func (unicornNoTypeofUndefined) Check(ctx *Context, node *shimast.Node) {
     return
   }
   ctx.ReportRangeFix(typeofStart, typeofEnd, message, edits...)
-}
-
-// decodeUnicornNoTypeofUndefinedOptions parses the `checkGlobalVariables`
-// option. An absent payload keeps the upstream default (false); an unknown key,
-// a non-object payload, or a non-boolean value is rejected so a malformed
-// config fails loudly instead of silently defaulting.
-func decodeUnicornNoTypeofUndefinedOptions(raw json.RawMessage) (unicornNoTypeofUndefinedOptions, error) {
-  options := unicornNoTypeofUndefinedOptions{}
-  trimmed := bytes.TrimSpace(raw)
-  if len(trimmed) == 0 {
-    return options, nil
-  }
-  if trimmed[0] != '{' {
-    return options, errors.New("options must be an object")
-  }
-  var rawFields map[string]json.RawMessage
-  if err := json.Unmarshal(trimmed, &rawFields); err != nil {
-    return options, fmt.Errorf("options must be an object: %w", err)
-  }
-  for name := range rawFields {
-    if name != "checkGlobalVariables" {
-      return options, fmt.Errorf("unknown option %q", name)
-    }
-  }
-  if value, ok := rawFields["checkGlobalVariables"]; ok {
-    if bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
-      return options, errors.New(`option "checkGlobalVariables" must be a boolean`)
-    }
-    if err := json.Unmarshal(value, &options.checkGlobalVariables); err != nil {
-      return options, fmt.Errorf(`option "checkGlobalVariables" must be a boolean: %w`, err)
-    }
-  }
-  return options, nil
 }
 
 // unicornNoTypeofUndefinedFix builds the upstream autofix edits and reports

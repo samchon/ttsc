@@ -26,45 +26,12 @@ import { HostInputObservationPhase } from "./HostInputObservationPhase";
  */
 export function realpathHostInputPaths(
   files: readonly string[],
-  observed?: Map<string, string | null> | HostInputObservationPhase.Phase,
-  observe?: (file: string) => string | null,
+  phase: HostInputObservationPhase.Phase = HostInputObservationPhase.create(),
 ): Record<string, string | null> {
   const out: Record<string, string | null> = {};
-  if (observe !== undefined) {
-    const map = HostInputObservationPhase.isPhase(observed)
-      ? observed.realpaths
-      : observed;
-    for (const file of files) {
-      const resolved = path.resolve(file);
-      if (Object.prototype.hasOwnProperty.call(out, resolved)) continue;
-      let target: string | null;
-      if (map !== undefined && map.has(resolved)) {
-        target = map.get(resolved)!;
-      } else {
-        target = observe(resolved);
-        map?.set(resolved, target);
-      }
-      out[resolved] = target;
-    }
-    return out;
-  }
-  const phase = HostInputObservationPhase.isPhase(observed)
-    ? observed
-    : HostInputObservationPhase.create();
-  const legacyMap = HostInputObservationPhase.isPhase(observed)
-    ? undefined
-    : observed;
   for (const file of files) {
     const resolved = path.resolve(file);
-    if (Object.prototype.hasOwnProperty.call(out, resolved)) continue;
-    let target: string | null;
-    if (legacyMap !== undefined && legacyMap.has(resolved)) {
-      target = legacyMap.get(resolved)!;
-    } else {
-      target = HostInputObservationPhase.realpath(resolved, phase);
-      legacyMap?.set(resolved, target);
-    }
-    out[resolved] = target;
+    out[resolved] = HostInputObservationPhase.realpath(resolved, phase);
   }
   return out;
 }

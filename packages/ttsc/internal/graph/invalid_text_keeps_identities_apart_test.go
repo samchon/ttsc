@@ -35,9 +35,9 @@ func TestInvalidTextKeepsIdentitiesApart(t *testing.T) {
     {`\xED`, `\\xED`},
   } {
     want := "src/main.ts#" + item.wire + ":variable"
-    wire, err := paths.NodeID(nodeID(source, item.name, NodeVariable))
-    if err != nil || wire != want || !utf8.ValidString(wire) || seen[wire] {
-      t.Errorf("%q = %q, %v; want %q", item.name, wire, err, want)
+    wire := paths.NodeID(nodeID(source, item.name, NodeVariable))
+    if wire != want || !utf8.ValidString(wire) || seen[wire] {
+      t.Errorf("%q = %q, want %q", item.name, wire, want)
     }
     seen[wire] = true
   }
@@ -47,17 +47,20 @@ func TestInvalidTextKeepsIdentitiesApart(t *testing.T) {
     {"C:/checkout/app/src/\xE8.ts", `src/\xE8.ts`},
     {"C:/checkout/app/src/\u00E9.ts", "src/\u00E9.ts"},
   } {
-    if wire, err := paths.File(item.file); err != nil || wire != item.wire {
-      t.Errorf("%q = %q, %v; want %q", item.file, wire, err, item.wire)
+    if wire := paths.File(item.file); wire != item.wire {
+      t.Errorf("%q = %q, want %q", item.file, wire, item.wire)
     }
     for _, id := range []string{
       nodeID(item.file, "main", NodeFunction),
       nodeID(item.file, item.file, NodeModule),
     } {
-      wire, err := paths.NodeID(id)
-      if err != nil || !utf8.ValidString(wire) || nodeFile(wire) != item.wire {
-        t.Errorf("%q = %q, %v; want an id of %q", id, wire, err, item.wire)
+      wire := paths.NodeID(id)
+      if !utf8.ValidString(wire) || nodeFile(wire) != item.wire {
+        t.Errorf("%q = %q, want an id of %q", id, wire, item.wire)
       }
     }
+  }
+  if err := paths.Err(); err != nil {
+    t.Error(err)
   }
 }

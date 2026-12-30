@@ -1,6 +1,7 @@
 package linthost
 
 import (
+  "cmp"
   "encoding/json"
   "strings"
 
@@ -11,9 +12,8 @@ import (
 // functionalPatternOptions.
 type functionalPatternRule struct{ optionsRule }
 
-// ValidateOptions refuses a name pattern that can match no name. The text in
-// ignoreCodePattern may also be code to match exactly, such as `count++`, which
-// is no regular expression.
+// ValidateOptions leaves ignoreCodePattern alone. Its text may also be code to
+// match exactly, such as `count++`, which is no regular expression.
 func (functionalPatternRule) ValidateOptions(raw json.RawMessage) error {
   return validatePatternOptions(raw, "ignoreIdentifierPattern")
 }
@@ -47,7 +47,7 @@ func (r functionalTypeDeclarationImmutability) ValidateOptions(raw json.RawMessa
   var options struct {
     Rules []json.RawMessage `json:"rules"`
   }
-  if json.Unmarshal(raw, &options) != nil {
+  if decodeRuleOptions(raw, &options) != nil {
     return nil
   }
   for _, rule := range options.Rules {
@@ -328,33 +328,13 @@ func (functionalParameters) Check(ctx *Context, node *shimast.Node) {
 func (functionalImmutableData) Check(ctx *Context, node *shimast.Node) {
   opts, _ := functionalImmutableDataOptionsCache.getForContext(ctx)
   switch node.Kind {
-  case shimast.KindBinaryExpression:
-    expr := node.AsBinaryExpression()
-    if expr == nil || expr.OperatorToken == nil || !isAssignmentOperator(expr.OperatorToken.Kind) {
+  case shimast.KindBinaryExpression, shimast.KindPrefixUnaryExpression, shimast.KindPostfixUnaryExpression:
+    target := writtenTarget(node)
+    if target == nil || !isMemberMutationTarget(target) || node.Kind == shimast.KindBinaryExpression && functionalBuildsInstance(node) ||
+      functionalShouldIgnore(ctx, opts.functionalPatternOptions, target, functionalIdentifierTexts(target)...) {
       return
     }
-    if isMemberMutationTarget(expr.Left) && !functionalBuildsInstance(node) {
-      if functionalShouldIgnore(ctx, opts.functionalPatternOptions, expr.Left, functionalIdentifierTexts(expr.Left)...) {
-        return
-      }
-      ctx.Report(expr.Left, "Modifying an existing object/array is not allowed.")
-    }
-  case shimast.KindPrefixUnaryExpression:
-    expr := node.AsPrefixUnaryExpression()
-    if expr != nil && isUpdateOperator(expr.Operator) && isMemberMutationTarget(expr.Operand) {
-      if functionalShouldIgnore(ctx, opts.functionalPatternOptions, expr.Operand, functionalIdentifierTexts(expr.Operand)...) {
-        return
-      }
-      ctx.Report(expr.Operand, "Modifying an existing object/array is not allowed.")
-    }
-  case shimast.KindPostfixUnaryExpression:
-    expr := node.AsPostfixUnaryExpression()
-    if expr != nil && isUpdateOperator(expr.Operator) && isMemberMutationTarget(expr.Operand) {
-      if functionalShouldIgnore(ctx, opts.functionalPatternOptions, expr.Operand, functionalIdentifierTexts(expr.Operand)...) {
-        return
-      }
-      ctx.Report(expr.Operand, "Modifying an existing object/array is not allowed.")
-    }
+    ctx.Report(target, "Modifying an existing object/array is not allowed.")
   case shimast.KindDeleteExpression:
     expr := node.AsDeleteExpression()
     if expr != nil && isMemberMutationTarget(expr.Expression) {
@@ -365,13 +345,10 @@ func (functionalImmutableData) Check(ctx *Context, node *shimast.Node) {
     }
   case shimast.KindCallExpression:
     call := node.AsCallExpression()
-    if call == nil || call.Expression == nil || call.Expression.Kind != shimast.KindPropertyAccessExpression {
+    if call.Expression.Kind != shimast.KindPropertyAccessExpression {
       return
     }
     access := call.Expression.AsPropertyAccessExpression()
-    if access == nil {
-      return
-    }
     method := identifierText(access.Name())
     if globalMemberName(ctx, call.Expression, "Object") != "" {
       if target := functionalObjectMutationTarget(node, method); target != nil {
@@ -441,12 +418,8 @@ func (functionalNoLet) Check(ctx *Context, node *shimast.Node) {
     functionalIgnoresEveryName(ctx, opts.functionalPatternOptions, node) {
     return
   }
-  start := keywordStart(ctx.File, node, "let")
-  if start >= 0 {
-    ctx.ReportRange(start, start+len("let"), "Unexpected let, use const instead.")
-    return
-  }
-  ctx.Report(node, "Unexpected let, use const instead.")
+  start, _ := tokenRange(ctx.File, node)
+  ctx.ReportRange(start, start+len("let"), "Unexpected let, use const instead.")
 }
 
 func (functionalNoLoopStatements) Check(ctx *Context, node *shimast.Node) {
@@ -475,9 +448,8 @@ func (functionalNoMixedTypes) Check(ctx *Context, node *shimast.Node) {
 }
 
 func (functionalNoPromiseReject) Check(ctx *Context, node *shimast.Node) {
-  call := node.AsCallExpression()
-  if call != nil && isMatchingPropertyAccess(call.Expression, "Promise", "reject") &&
-    namesGlobal(ctx, call.Expression.Expression()) {
+  callee := stripParens(node.Expression())
+  if isMatchingPropertyAccess(callee, "Promise", "reject") && namesGlobal(ctx, stripParens(callee.Expression())) {
     ctx.Report(node, "Unexpected rejection, resolve an error instead.")
   }
 }
@@ -528,9 +500,6 @@ func (functionalNoThrowStatements) Check(ctx *Context, node *shimast.Node) {
 func (functionalNoTryStatements) Check(ctx *Context, node *shimast.Node) {
   opts, _ := functionalNoTryOptionsCache.getForContext(ctx)
   try := node.AsTryStatement()
-  if try == nil {
-    return
-  }
   if try.CatchClause != nil && !opts.AllowCatch {
     ctx.Report(node, "Unexpected try-catch, this pattern is not functional.")
     return
@@ -543,10 +512,10 @@ func (functionalNoTryStatements) Check(ctx *Context, node *shimast.Node) {
 func (functionalPreferImmutableTypes) Check(ctx *Context, node *shimast.Node) {
   opts, _ := functionalPreferImmutableTypesOptionsCache.getForContext(ctx)
   typeNode := declarationTypeNode(node)
-  if typeNode == nil || !functionalMutableType(typeNode) {
+  if typeNode == nil || !functionalMutableType(ctx, typeNode) {
     return
   }
-  if functionalShouldIgnore(ctx, opts.functionalPatternOptions, node, functionalDeclarationName(node)) ||
+  if functionalShouldIgnore(ctx, opts.functionalPatternOptions, node, identifierText(node.Name())) ||
     functionalShouldIgnore(ctx, opts.functionalPatternOptions, typeNode) {
     return
   }
@@ -570,7 +539,7 @@ func (functionalPreferReadonlyType) Check(ctx *Context, node *shimast.Node) {
   if opts.AllowMutableReturnType && isFunctionLikeReturnTypePosition(node) {
     return
   }
-  if opts.IgnoreCollections && isFunctionalCollectionTypeNode(node) {
+  if opts.IgnoreCollections && isFunctionalCollectionTypeNode(ctx, node) {
     return
   }
   switch node.Kind {
@@ -589,7 +558,7 @@ func (functionalPreferReadonlyType) Check(ctx *Context, node *shimast.Node) {
       ctx.Report(node, "Only readonly tuples allowed.")
     }
   case shimast.KindTypeReference:
-    if isMutableTypeReference(node) && !isHeritageType(node) {
+    if isMutableTypeReference(ctx, node) && !isHeritageType(node) {
       if functionalShouldIgnore(ctx, opts.functionalPatternOptions, node, functionalIdentifierTexts(node)...) {
         return
       }
@@ -597,7 +566,7 @@ func (functionalPreferReadonlyType) Check(ctx *Context, node *shimast.Node) {
     }
   default:
     if functionalLacksReadonly(ctx, node) {
-      if functionalShouldIgnore(ctx, opts.functionalPatternOptions, node, functionalDeclarationName(node)) {
+      if functionalShouldIgnore(ctx, opts.functionalPatternOptions, node, identifierText(node.Name())) {
         return
       }
       ctx.Report(node, "A readonly modifier is required.")
@@ -669,7 +638,7 @@ func functionalForwardedCallee(node *shimast.Node) *shimast.Node {
     return nil
   }
   callee := stripParens(body.Expression())
-  for object := callee; object != nil; {
+  for object := callee; ; {
     switch object.Kind {
     case shimast.KindIdentifier:
       if identifierText(object) == name {
@@ -685,18 +654,14 @@ func functionalForwardedCallee(node *shimast.Node) *shimast.Node {
     }
     object = stripParens(member.object)
   }
-  return nil
 }
 
 func (functionalReadonlyType) Check(ctx *Context, node *shimast.Node) {
   opts, _ := functionalReadonlyTypeOptionsCache.getForContext(ctx)
-  prefer := opts.Prefer
-  if prefer == "" {
-    prefer = "keyword"
-  }
+  prefer := cmp.Or(opts.Prefer, "keyword")
   switch node.Kind {
   case shimast.KindTypeReference:
-    if prefer == "keyword" && !isHeritageType(node) && readsGlobalType(node, "ReadonlyArray") != "" {
+    if prefer == "keyword" && !isHeritageType(node) && readsGlobalType(ctx, node, "ReadonlyArray") != "" {
       ctx.Report(node, "Use the readonly keyword instead of ReadonlyArray<T>.")
     }
   case shimast.KindTypeOperator:
@@ -711,24 +676,21 @@ func (functionalTypeDeclarationImmutability) Check(ctx *Context, node *shimast.N
   if opts.IgnoreInterfaces && node.Kind == shimast.KindInterfaceDeclaration {
     return
   }
-  name := functionalTypeDeclarationName(node)
+  name := identifierText(node.Name())
   if functionalShouldIgnore(ctx, opts.functionalPatternOptions, node, name) {
     return
   }
   if !functionalDeclarationRuleApplies(ctx, opts, name) {
     return
   }
-  if functionalDeclarationIsMutable(node) {
+  if functionalDeclarationIsMutable(ctx, node) {
     ctx.Report(node, "Type declaration should only expose readonly members and immutable property types.")
   }
 }
 
 func isMemberMutationTarget(node *shimast.Node) bool {
-  if node == nil {
-    return false
-  }
   node = stripParens(node)
-  return node != nil && (node.Kind == shimast.KindPropertyAccessExpression || node.Kind == shimast.KindElementAccessExpression)
+  return node.Kind == shimast.KindPropertyAccessExpression || node.Kind == shimast.KindElementAccessExpression
 }
 
 // functionalBuildsInstance reports whether an assignment gives a field to the
@@ -754,10 +716,6 @@ func functionalShouldIgnore(ctx *Context, opts functionalPatternOptions, node *s
     }
   }
   return false
-}
-
-func isUpdateOperator(kind shimast.Kind) bool {
-  return kind == shimast.KindPlusPlusToken || kind == shimast.KindMinusMinusToken
 }
 
 func isMutableArrayMethod(name string) bool {
@@ -792,7 +750,7 @@ func functionalObjectMutationTarget(call *shimast.Node, method string) *shimast.
     return nil
   }
   target := unwrapReferenceExpression(arguments[0])
-  if target == nil || (target.Kind != shimast.KindIdentifier && !isMemberMutationTarget(target)) {
+  if target.Kind != shimast.KindIdentifier && !isMemberMutationTarget(target) {
     return nil
   }
   return target
@@ -803,9 +761,6 @@ func functionalObjectMutationTarget(call *shimast.Node, method string) *shimast.
 // method that changes it changes no existing value.
 func functionalCreatesValue(ctx *Context, node *shimast.Node) bool {
   node = unwrapReferenceExpression(node)
-  if node == nil {
-    return false
-  }
   switch node.Kind {
   case shimast.KindArrayLiteralExpression, shimast.KindNewExpression:
     return true
@@ -814,7 +769,7 @@ func functionalCreatesValue(ctx *Context, node *shimast.Node) bool {
     return false
   }
   callee := stripParens(node.Expression())
-  if callee == nil || callee.Kind != shimast.KindPropertyAccessExpression {
+  if callee.Kind != shimast.KindPropertyAccessExpression {
     return false
   }
   switch globalMemberName(ctx, callee, "Array") {
@@ -839,19 +794,6 @@ func functionalCreatesValue(ctx *Context, node *shimast.Node) bool {
   return false
 }
 
-func classHasHeritage(node *shimast.Node) bool {
-  switch node.Kind {
-  case shimast.KindClassDeclaration:
-    decl := node.AsClassDeclaration()
-    return decl != nil && decl.HeritageClauses != nil && len(decl.HeritageClauses.Nodes) > 0
-  case shimast.KindClassExpression:
-    decl := node.AsClassExpression()
-    return decl != nil && decl.HeritageClauses != nil && len(decl.HeritageClauses.Nodes) > 0
-  default:
-    return false
-  }
-}
-
 func hasAncestor(node *shimast.Node, pred func(*shimast.Node) bool) bool {
   for cur := node.Parent; cur != nil; cur = cur.Parent {
     if pred(cur) {
@@ -869,10 +811,7 @@ func functionalMemberIsFunction(member *shimast.Node) bool {
   case shimast.KindMethodSignature, shimast.KindCallSignature, shimast.KindConstructSignature:
     return true
   }
-  typeNode := declarationTypeNode(member)
-  for typeNode != nil && typeNode.Kind == shimast.KindParenthesizedType {
-    typeNode = typeNode.AsParenthesizedTypeNode().Type
-  }
+  typeNode := withoutTypeParens(declarationTypeNode(member))
   return typeNode != nil && typeNode.Kind == shimast.KindFunctionType
 }
 
@@ -885,82 +824,22 @@ func functionalReturnTypeText(ctx *Context, node *shimast.Node) string {
 }
 
 func functionalFunctionLikeName(node *shimast.Node) string {
-  if node == nil {
-    return ""
-  }
   switch node.Kind {
-  case shimast.KindFunctionDeclaration:
-    if decl := node.AsFunctionDeclaration(); decl != nil {
-      return identifierText(decl.Name())
-    }
-  case shimast.KindMethodDeclaration:
-    if decl := node.AsMethodDeclaration(); decl != nil {
-      return identifierText(decl.Name())
-    }
+  case shimast.KindFunctionDeclaration, shimast.KindMethodDeclaration:
+    return identifierText(node.Name())
   }
   return ""
 }
 
+// declarationTypeNode returns the written type of the value that node declares,
+// or nil. The type of a signature is that of its result, so it does not count.
 func declarationTypeNode(node *shimast.Node) *shimast.Node {
-  if node == nil {
-    return nil
-  }
   switch node.Kind {
-  case shimast.KindVariableDeclaration:
-    if decl := node.AsVariableDeclaration(); decl != nil {
-      return decl.Type
-    }
-  case shimast.KindParameter:
-    if decl := node.AsParameterDeclaration(); decl != nil {
-      return decl.Type
-    }
-  case shimast.KindPropertyDeclaration:
-    if decl := node.AsPropertyDeclaration(); decl != nil {
-      return decl.Type
-    }
-  case shimast.KindPropertySignature:
-    if decl := node.AsPropertySignatureDeclaration(); decl != nil {
-      return decl.Type
-    }
-  case shimast.KindIndexSignature:
-    if decl := node.AsIndexSignatureDeclaration(); decl != nil {
-      return decl.Type
-    }
+  case shimast.KindVariableDeclaration, shimast.KindParameter, shimast.KindPropertyDeclaration,
+    shimast.KindPropertySignature, shimast.KindIndexSignature:
+    return node.Type()
   }
   return nil
-}
-
-func functionalDeclarationName(node *shimast.Node) string {
-  if node == nil {
-    return ""
-  }
-  switch node.Kind {
-  case shimast.KindVariableDeclaration:
-    if decl := node.AsVariableDeclaration(); decl != nil {
-      return identifierText(decl.Name())
-    }
-  case shimast.KindParameter:
-    if decl := node.AsParameterDeclaration(); decl != nil {
-      return identifierText(decl.Name())
-    }
-  case shimast.KindPropertyDeclaration:
-    if decl := node.AsPropertyDeclaration(); decl != nil {
-      return identifierText(decl.Name())
-    }
-  case shimast.KindPropertySignature:
-    if decl := node.AsPropertySignatureDeclaration(); decl != nil {
-      return identifierText(decl.Name())
-    }
-  case shimast.KindFunctionDeclaration:
-    if decl := node.AsFunctionDeclaration(); decl != nil {
-      return identifierText(decl.Name())
-    }
-  case shimast.KindMethodDeclaration:
-    if decl := node.AsMethodDeclaration(); decl != nil {
-      return identifierText(decl.Name())
-    }
-  }
-  return ""
 }
 
 // functionalIgnoresEveryName reports whether ignoreIdentifierPattern matches all
@@ -968,9 +847,6 @@ func functionalDeclarationName(node *shimast.Node) string {
 // name that it does not match keeps the list reported.
 func functionalIgnoresEveryName(ctx *Context, opts functionalPatternOptions, node *shimast.Node) bool {
   list := node.AsVariableDeclarationList()
-  if list == nil || list.Declarations == nil {
-    return false
-  }
   ignored := false
   for _, declaration := range list.Declarations.Nodes {
     for _, name := range bindingIdentifierNodes(declaration.Name()) {
@@ -997,7 +873,7 @@ func functionalIdentifierTexts(node *shimast.Node) []string {
 // changed. It reads the types that value may have, and not the parameters and
 // results of a function type or the arguments of a named type: a value of those
 // types does not hold them.
-func functionalMutableType(node *shimast.Node) bool {
+func functionalMutableType(ctx *Context, node *shimast.Node) bool {
   if node == nil || isReadonlyTypeNode(node) {
     return false
   }
@@ -1005,16 +881,16 @@ func functionalMutableType(node *shimast.Node) bool {
   case shimast.KindArrayType, shimast.KindTupleType:
     return true
   case shimast.KindTypeReference:
-    return isMutableTypeReference(node)
+    return isMutableTypeReference(ctx, node)
   case shimast.KindTypeLiteral:
-    return functionalMembersAreMutable(node)
+    return functionalMembersAreMutable(ctx, node)
   case shimast.KindMappedType:
-    return functionalMutableType(node.AsMappedTypeNode().Type)
+    return functionalMutableType(ctx, node.AsMappedTypeNode().Type)
   case shimast.KindConditionalType:
     conditional := node.AsConditionalTypeNode()
-    return functionalMutableType(conditional.TrueType) || functionalMutableType(conditional.FalseType)
+    return functionalMutableType(ctx, conditional.TrueType) || functionalMutableType(ctx, conditional.FalseType)
   case shimast.KindUnionType, shimast.KindIntersectionType, shimast.KindParenthesizedType:
-    return node.ForEachChild(functionalMutableType)
+    return node.ForEachChild(func(child *shimast.Node) bool { return functionalMutableType(ctx, child) })
   default:
     return false
   }
@@ -1051,53 +927,18 @@ func isFunctionLikeReturnTypePosition(node *shimast.Node) bool {
 // signatureReturnTypeNode returns the declared return-type node of `node`, or
 // nil when `node` carries no signature or declares no return type.
 //
-// Do not replace this table with typescript-go's own FunctionLikeData().Type:
-// an index signature embeds the same base, so that accessor also returns the
-// value type of `{ [k: string]: string[] }`, which is not a return type. The
+// Do not replace this table with the Type accessor of typescript-go alone: an
+// index signature carries a type as well, so the accessor also returns the value
+// type of `{ [k: string]: string[] }`, which is not a return type. The
 // three kinds this table omits, a constructor, a set accessor, and an index
 // signature, are exactly the ones whose Type field means something else.
 func signatureReturnTypeNode(node *shimast.Node) *shimast.Node {
   switch node.Kind {
-  case shimast.KindFunctionDeclaration:
-    if decl := node.AsFunctionDeclaration(); decl != nil {
-      return decl.Type
-    }
-  case shimast.KindFunctionExpression:
-    if decl := node.AsFunctionExpression(); decl != nil {
-      return decl.Type
-    }
-  case shimast.KindArrowFunction:
-    if decl := node.AsArrowFunction(); decl != nil {
-      return decl.Type
-    }
-  case shimast.KindMethodDeclaration:
-    if decl := node.AsMethodDeclaration(); decl != nil {
-      return decl.Type
-    }
-  case shimast.KindMethodSignature:
-    if decl := node.AsMethodSignatureDeclaration(); decl != nil {
-      return decl.Type
-    }
-  case shimast.KindGetAccessor:
-    if decl := node.AsGetAccessorDeclaration(); decl != nil {
-      return decl.Type
-    }
-  case shimast.KindFunctionType:
-    if decl := node.AsFunctionTypeNode(); decl != nil {
-      return decl.Type
-    }
-  case shimast.KindConstructorType:
-    if decl := node.AsConstructorTypeNode(); decl != nil {
-      return decl.Type
-    }
-  case shimast.KindCallSignature:
-    if decl := node.AsCallSignatureDeclaration(); decl != nil {
-      return decl.Type
-    }
-  case shimast.KindConstructSignature:
-    if decl := node.AsConstructSignatureDeclaration(); decl != nil {
-      return decl.Type
-    }
+  case shimast.KindFunctionDeclaration, shimast.KindFunctionExpression, shimast.KindArrowFunction,
+    shimast.KindMethodDeclaration, shimast.KindMethodSignature, shimast.KindGetAccessor,
+    shimast.KindFunctionType, shimast.KindConstructorType, shimast.KindCallSignature,
+    shimast.KindConstructSignature:
+    return node.Type()
   }
   return nil
 }
@@ -1138,48 +979,34 @@ func functionalIgnoreClassSkips(option interface{}, node *shimast.Node) bool {
 
 // isFunctionalCollectionTypeNode reports whether `node` is an array, tuple, or
 // mutable built-in collection reference, the set `ignoreCollections` spares.
-func isFunctionalCollectionTypeNode(node *shimast.Node) bool {
+func isFunctionalCollectionTypeNode(ctx *Context, node *shimast.Node) bool {
   switch node.Kind {
   case shimast.KindArrayType, shimast.KindTupleType:
     return true
   case shimast.KindTypeReference:
-    return isMutableTypeReference(node)
+    return isMutableTypeReference(ctx, node)
   default:
     return false
   }
 }
 
-func isMutableTypeReference(node *shimast.Node) bool {
-  return readsGlobalType(node, "Array", "Map", "Set", "WeakMap", "WeakSet") != ""
+func isMutableTypeReference(ctx *Context, node *shimast.Node) bool {
+  return readsGlobalType(ctx, node, "Array", "Map", "Set", "WeakMap", "WeakSet") != ""
 }
 
 // functionalMembersAreMutable reports whether an interface or type literal has
 // a property or index signature without `readonly`, or one of a mutable type.
-func functionalMembersAreMutable(node *shimast.Node) bool {
+func functionalMembersAreMutable(ctx *Context, node *shimast.Node) bool {
   for _, member := range containerMembers(node) {
     if (member.Kind == shimast.KindPropertySignature || member.Kind == shimast.KindIndexSignature) &&
       !hasModifier(member, shimast.KindReadonlyKeyword) {
       return true
     }
-    if functionalMutableType(declarationTypeNode(member)) {
+    if functionalMutableType(ctx, declarationTypeNode(member)) {
       return true
     }
   }
   return false
-}
-
-func functionalTypeDeclarationName(node *shimast.Node) string {
-  switch node.Kind {
-  case shimast.KindInterfaceDeclaration:
-    if decl := node.AsInterfaceDeclaration(); decl != nil {
-      return identifierText(decl.Name())
-    }
-  case shimast.KindTypeAliasDeclaration:
-    if decl := node.AsTypeAliasDeclaration(); decl != nil {
-      return identifierText(decl.Name())
-    }
-  }
-  return ""
 }
 
 func functionalDeclarationRuleApplies(ctx *Context, opts functionalImmutabilityDeclarationOptions, name string) bool {
@@ -1219,15 +1046,11 @@ func functionalPatternMatches(ctx *Context, pattern, name string) bool {
   return err == nil && re.MatchString(name)
 }
 
-func functionalDeclarationIsMutable(node *shimast.Node) bool {
-  switch node.Kind {
-  case shimast.KindInterfaceDeclaration:
-    return functionalMembersAreMutable(node)
-  case shimast.KindTypeAliasDeclaration:
-    decl := node.AsTypeAliasDeclaration()
-    return decl != nil && functionalMutableType(decl.Type)
+func functionalDeclarationIsMutable(ctx *Context, node *shimast.Node) bool {
+  if node.Kind == shimast.KindInterfaceDeclaration {
+    return functionalMembersAreMutable(ctx, node)
   }
-  return false
+  return functionalMutableType(ctx, node.Type())
 }
 
 func init() {

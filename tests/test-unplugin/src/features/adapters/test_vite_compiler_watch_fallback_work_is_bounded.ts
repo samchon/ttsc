@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { createViteServeInputWatch } from "../../../../../packages/unplugin/src/core/vite/createViteServeInputWatch";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -77,14 +78,18 @@ export async function test_vite_compiler_watch_fallback_work_is_bounded(): Promi
       "fallback must release the failed native watcher immediately",
     );
     const tick = poll;
+    const ledger = new TestFailureLedger();
     for (const expected of [64, 65]) {
-      tick();
-      assert.equal(
-        invalidated.size,
-        expected,
-        "each tick must inspect one fair, fixed-size slice of the graph",
-      );
+      ledger.row(`fallback slice ${expected}`, () => {
+        tick();
+        assert.equal(
+          invalidated.size,
+          expected,
+          "each tick must inspect one fair, fixed-size slice of the graph",
+        );
+      });
     }
+    ledger.throwIfFailed("vite fallback slice rows failed");
     assert.equal(
       poll,
       undefined,

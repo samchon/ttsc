@@ -8,10 +8,10 @@ import "testing"
 //
 // Every regexp repair is a splice into live regex syntax, where a locally
 // correct edit can still produce a pattern the engine rejects. `/{1,}/` has no
-// atom in front of the brace run, so Annex B reads it as four literal
-// characters rather than a quantifier; the quantifier rules still report it,
-// and rewriting `/{1,}/` would emit `/+/` ("nothing to repeat") and deleting
-// the `{1}` of `/{1}/` would emit `//`, a line comment. `/\-/` is the flag-side twin: `\-` is a legal identity escape only
+// atom in front of the braces, which is a syntax error already ("nothing to
+// repeat"). The quantifier rules still report it. A rewrite would emit `/+/`,
+// the same error, and deleting the `{1}` of `/{1}/` would emit `//`, a line
+// comment. `/\-/` is the flag-side twin: `\-` is a legal identity escape only
 // while the literal has no Unicode flag, so both `u` and `v` candidates fall
 // away and the finding is left with no suggestion at all.
 //

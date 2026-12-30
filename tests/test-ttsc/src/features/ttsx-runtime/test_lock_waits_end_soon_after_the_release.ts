@@ -5,10 +5,10 @@ import path from "node:path";
 import { RuntimeBuildAdmission } from "../../../../../packages/ttsc/src/compiler/internal/build/RuntimeBuildAdmission";
 import { createLockPause } from "../../../../../packages/ttsc/src/internal/createLockPause";
 import { DependencyBuildAdmission } from "../../../../../packages/ttsc/src/launcher/internal/runtime/DependencyBuildAdmission";
-import { acquireDependencyBuildLock } from "../../../../../packages/ttsc/src/launcher/internal/runtime/acquireDependencyBuildLock";
-import { releaseDependencyBuildLock } from "../../../../../packages/ttsc/src/launcher/internal/runtime/releaseDependencyBuildLock";
+import { ttsxLock } from "../../../../../packages/ttsc/src/launcher/internal/runtime/ttsxLock";
 import { withRuntimeDirectoryLock } from "../../../../../packages/ttsc/src/launcher/internal/runtime/withRuntimeDirectoryLock";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { AuthoredLock } from "../../internal/AuthoredLock";
 
 /**
  * Verifies a waiter of a directory lock sleeps on after the release for no
@@ -60,15 +60,15 @@ export function test_lock_waits_end_soon_after_the_release(): void {
     ],
   ];
   for (const [lock, wait, expected] of waits) {
-    const lease = acquireDependencyBuildLock(lock);
-    assert.ok(lease !== null);
+    const held = ttsxLock(lock);
+    const lease = AuthoredLock.acquire(held);
     const pauses: number[] = [];
     let clock = 0;
     const answer = wait(lock, (milliseconds) => {
       pauses.push(milliseconds);
       const before = clock;
       clock += milliseconds;
-      if (before < 5 && clock >= 5) releaseDependencyBuildLock(lock, lease);
+      if (before < 5 && clock >= 5) held.release(lease);
       assert.ok(clock < 1_000, `${lock} was released and is still waited for`);
     });
     assert.equal(answer, expected, lock);

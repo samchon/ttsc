@@ -27,7 +27,7 @@ func TestSingularTreatsExportEqualsAsDefaultExposure(t *testing.T) {
 const bridge = { version: "1" };
 export = bridge;
 `
-  assertSilent(t, runSingularRule(t, "src/bridge.ts", source))
+  assertNoProblems(t, runSingularRule(t, "src/bridge.ts", source))
   assertReported(
     t,
     runSingularRule(t, "src/entry.ts", source),

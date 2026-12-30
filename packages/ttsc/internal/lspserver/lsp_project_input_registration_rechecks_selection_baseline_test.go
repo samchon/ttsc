@@ -34,7 +34,8 @@ func (s *driftingProjectInputRegistrationSource) ProjectInputReloadFingerprintsA
 //     Leave the client registration request pending.
 //  2. Mark the selection baseline stale before accepting registration.
 //  3. Prove the proxy notifies the client and requests an expected restart.
-//  4. Accept the same registration over a current baseline and prove neither.
+//  4. Refuse that notification and prove that its error is reported.
+//  5. Accept the same registration over a current baseline and prove neither.
 //
 // @evidence contracts/testing.md#behavioral-verification The actual pending-request callback sees the supplied currentness change and emits selection-change method text plus ErrLSPPluginSelectionChanged to the async error channel. No launcher restart or actual filesystem change is observed.
 // @evidence contracts/testing.md#independent-expectations Authored current=true then false controls the source; method text presence uses the maintained method constant and errors.Is uses the declared restart sentinel. These assertions do not independently decode the complete notification payload.
@@ -74,6 +75,25 @@ func TestProjectInputRegistrationRechecksSelectionBaseline(t *testing.T) {
     }
   default:
     t.Fatal("registration drift did not request a launcher restart")
+  }
+
+  // An editor that refuses the notice ends the session with its own error.
+  editor := &refusingEditor{}
+  source.current = true
+  proxy = NewProxy(ProxyOptions{EditorOut: editor, Source: source})
+  proxy.projectInputWatchReady = true
+  proxy.projectInputWatchDynamic = true
+  proxy.projectInputWatchRelative = true
+  proxy.projectInputsRefreshed()
+  source.current, editor.refuses = false, true
+  respondToPendingProjectInputWatchRequest(t, proxy, false, "")
+  select {
+  case err := <-proxy.asyncErrCh:
+    if !errors.Is(err, errEditorRefused) {
+      t.Fatalf("the refused notice reported %v", err)
+    }
+  default:
+    t.Fatal("the refused notice was not reported")
   }
 
   // The same acceptance over a baseline that still holds keeps the session.

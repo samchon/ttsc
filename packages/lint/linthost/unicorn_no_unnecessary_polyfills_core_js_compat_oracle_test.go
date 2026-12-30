@@ -59,20 +59,14 @@ func TestUnicornNoUnnecessaryPolyfillsCoreJsCompatOracle(t *testing.T) {
     }
     if testCase.Error {
       if err == nil {
-        t.Fatalf("case %d targets=%s: want error, got list %v", index, testCase.Targets, list)
+        t.Errorf("case %d targets=%s: want error, got list %v", index, testCase.Targets, list)
       }
       continue
     }
     if err != nil {
-      t.Fatalf("case %d targets=%s: unexpected error: %v", index, testCase.Targets, err)
+      t.Errorf("case %d targets=%s: unexpected error: %v", index, testCase.Targets, err)
+      continue
     }
-    if list == nil {
-      list = []string{}
-    }
-    expected := testCase.Expected
-    if expected == nil {
-      expected = []string{}
-    }
-    assertPolyfillStringSlice(t, "targets "+string(testCase.Targets), list, expected)
+    assertPolyfillStringSlice(t, "targets "+string(testCase.Targets), list, testCase.Expected)
   }
 }

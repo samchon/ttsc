@@ -2,6 +2,7 @@ import path from "node:path";
 import { type ITtscCompilerTransformReuse, TtscCompiler } from "ttsc";
 
 import type { TtscProjectDirectorySnapshot } from "../project/TtscProjectDirectorySnapshot";
+import { GenerationAuthority } from "./GenerationAuthority";
 import { TransformOutputSpill } from "./TransformOutputSpill";
 import type { TtscCachedProjectTransform } from "./TtscCachedProjectTransform";
 import type { TtscTransformCache } from "./TtscTransformCache";
@@ -81,9 +82,7 @@ export namespace TtscTransformPredecessors {
   ): void {
     if (
       cached.result.type !== "success" ||
-      cached.projectSnapshotComplete !== true ||
-      cached.freshDeliveryOnly === true ||
-      cached.snapshotDeliveryOnly === true
+      !GenerationAuthority.isReusable(cached)
     )
       return;
     let records = RECORDS.get(cache);

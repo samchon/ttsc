@@ -11,6 +11,7 @@ import (
   shimchecker "github.com/microsoft/typescript-go/shim/checker"
   shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
   publicrule "github.com/samchon/ttsc/packages/lint/rule"
+  "github.com/samchon/ttsc/packages/ttsc/driver/inputledger"
 )
 
 // projectEvaluation is the input of one package's project rules in one cycle.
@@ -413,7 +414,7 @@ func (e *projectEvaluation) proof() *projectInputReader {
   if e.reader == nil {
     return nil
   }
-  return newProjectInputReader(newInputObservationFS(e.reader.compiler.FS))
+  return newProjectInputReader(inputledger.New(e.reader.compiler.FS))
 }
 
 func projectInputs(reader *projectInputReader) publicrule.ProjectInputReader {

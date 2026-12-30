@@ -1,7 +1,6 @@
 package utility
 
 import (
-  "bufio"
   "bytes"
   "encoding/json"
   "errors"
@@ -17,6 +16,7 @@ import (
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
   "github.com/samchon/ttsc/packages/ttsc/driver"
   "github.com/samchon/ttsc/packages/ttsc/driver/diagnosticcompletion"
+  "github.com/samchon/ttsc/packages/ttsc/driver/residenthost"
   "github.com/samchon/ttsc/packages/ttsc/driver/residentmemory"
 )
 
@@ -188,31 +188,23 @@ func serveChecks(command string, in io.Reader, out, errOut io.Writer, args []str
   defer func() {
     status = reportProgramFinalization(errOut, status, state.close())
   }()
-  // The loop calls BeforeRequest when a request arrives and AfterAnswer once its
-  // answer is written (#2017). A return cancels a release that waits for the
-  // host to idle. It does not join a running one: exit returns the memory
-  // anyway, and the launcher allows a host one second to exit after EOF.
-  defer memory.BeforeRequest()
   encoder := json.NewEncoder(out)
-  reader := bufio.NewReader(in)
-  for {
-    raw, readErr := reader.ReadString('\n')
-    if line := strings.TrimSpace(raw); line != "" {
-      memory.BeforeRequest()
-      if err := encoder.Encode(state.handle(line)); err != nil {
-        fmt.Fprintf(errOut, "ttsc utility %s: write error: %v\n", command, err)
-        return 2
-      }
-      memory.AfterAnswer()
+  return serveLines(command, in, errOut, memory, func(line string) error {
+    if err := encoder.Encode(state.handle(line)); err != nil {
+      return fmt.Errorf("write error: %w", err)
     }
-    if readErr != nil {
-      if readErr != io.EOF {
-        fmt.Fprintf(errOut, "ttsc utility %s: read error: %v\n", command, readErr)
-        return 2
-      }
-      return 0
-    }
+    return nil
+  })
+}
+
+// serveLines answers the requests of in and returns the exit status of command,
+// whose failed stream it reports.
+func serveLines(command string, in io.Reader, errOut io.Writer, memory *residentmemory.Releaser, answer func(line string) error) int {
+  if err := residenthost.Serve(in, "read error", memory, answer); err != nil {
+    fmt.Fprintf(errOut, "ttsc utility %s: %v\n", command, err)
+    return 2
   }
+  return 0
 }
 
 func (s *checkServeState) close() error {
@@ -493,9 +485,6 @@ func (s *checkServeState) check(reused bool) (response checkServeResponse) {
 
 // programFileNames lists a Program's files as the compiler names them.
 func programFileNames(prog *driver.Program) []string {
-  if prog == nil || prog.TSProgram == nil {
-    return nil
-  }
   files := prog.TSProgram.SourceFiles()
   names := make([]string, 0, len(files))
   for _, file := range files {

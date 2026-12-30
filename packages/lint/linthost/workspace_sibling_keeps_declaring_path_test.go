@@ -37,9 +37,9 @@ func TestWorkspaceSiblingKeepsDeclaringPath(t *testing.T) {
     completed := map[string]tsconfigPluginsResult{}
     for _, name := range order {
       config := filepath.Join(root, name, "tsconfig.json")
-      entry, enabled, err := resolveSiblingLintPlugin(config, consulted, completed)
-      if err != nil || !enabled || entry == nil || entry.Config["configFile"] != name+".json" {
-        t.Fatalf("sibling preset selected another parent for %s in %v: entry=%+v enabled=%v err=%v", name, order, entry, enabled, err)
+      entry, unread, err := resolveSiblingLintPlugin(config, consulted, completed)
+      if err != nil || unread != nil || entry == nil || entry.Config["configFile"] != name+".json" {
+        t.Fatalf("sibling preset selected another parent for %s in %v: entry=%+v unread=%v err=%v", name, order, entry, unread, err)
       }
     }
     inputs := consulted.snapshot()
@@ -49,8 +49,8 @@ func TestWorkspaceSiblingKeepsDeclaringPath(t *testing.T) {
         t.Errorf("missing parent policy read for %s: %v", policy, inputs)
       }
       repeated := newConsultedWorkspaceInputs(nil)
-      entry, enabled, err := resolveSiblingLintPlugin(filepath.Join(root, name, "tsconfig.json"), repeated, completed)
-      if err != nil || !enabled || entry == nil || entry.Config["configFile"] != name+".json" || len(repeated.snapshot()) != 0 {
+      entry, unread, err := resolveSiblingLintPlugin(filepath.Join(root, name, "tsconfig.json"), repeated, completed)
+      if err != nil || unread != nil || entry == nil || entry.Config["configFile"] != name+".json" || len(repeated.snapshot()) != 0 {
         t.Errorf("completed traversal for %s was not reused: entry=%+v reads=%v err=%v", name, entry, repeated.snapshot(), err)
       }
     }

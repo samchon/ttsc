@@ -16,14 +16,17 @@ import { LintConfigCase } from "../internal/LintConfigCase";
  *
  * 1. Resolve a package and two of its modules, and repeat both kinds of request.
  *    Require each new module to add one read and a repeated one none.
- * 2. Create a file in the package's directory and take it away again. Resolve a
- *    module once more, then end the evaluation.
- * 3. Require the directory to prove nothing, and the files in it to stand.
+ * 2. Create a file in the package's directory and take it away again, then end the
+ *    evaluation. Require the directory to prove nothing, and the files in it to
+ *    stand.
+ * 3. Repeat requests that searched past their answer, from two modules of one
+ *    directory. Require the whole evaluation to read as often as with one of
+ *    each.
  * 4. Probe a directory in place of a manifest, then replace it during a load.
  *
  * @evidence contracts/testing.md#behavioral-verification Drives the resolve hook an evaluation registers with authored answers, and reads the records it hands to its caller.
  * @evidence contracts/testing.md#independent-expectations The authored tree says which file is new in a request. An optional non-file has the missing digest and retains its real path.
- * @evidence contracts/testing.md#distinguishing-cases New and repeated requests differ. A passing entry changes a directory's time alone. A new manifest changes a skipped candidate into a file.
+ * @evidence contracts/testing.md#distinguishing-cases New and repeated requests differ. One request of each kind contrasts with many. A passing entry changes a directory's time alone. A new manifest changes a skipped candidate into a file.
  * @evidence contracts/testing.md#execution-ownership Runs in the test process over a tree of its own, imports nothing from it and starts nothing.
  */
 export function test_lint_config_evaluation_reads_each_input_once(): void {
@@ -89,6 +92,51 @@ export function test_lint_config_evaluation_reads_each_input_once(): void {
       [true, true],
       name,
     );
+
+  // An answered request leaves places out of its record, which the end judges
+  // once, however many requests have passed them.
+  const nested = LintConfigCase.tree({
+    "node_modules/dep/index.js": "",
+    "project/package.json": "{}\n",
+    "project/lint.config.cjs": "",
+    "project/other.cjs": "",
+    "project/node_modules/near/index.js": "",
+    "project/node_modules/dep/package.json": '{"main":"./lib/entry.js"}\n',
+  });
+  const cost = (repeats: number): number[] => {
+    const config = path.join(nested, "project/lint.config.cjs");
+    const graph = LintConfigCase.graph(config);
+    const ask = (request: string, parent: string, answer?: string) => {
+      const context = {
+        conditions: ["node", "require"],
+        parentURL: pathToFileURL(path.join(nested, parent)).href,
+      };
+      if (answer === undefined)
+        assert.throws(() =>
+          graph.resolve(request, context, () => {
+            throw new Error("nothing found");
+          }),
+        );
+      else
+        graph.resolve(request, context, () => ({
+          url: pathToFileURL(path.join(nested, answer)).href,
+        }));
+    };
+    ask("./other.cjs", "project/lint.config.cjs", "project/other.cjs");
+    for (let i = 0; i < repeats; i++)
+      for (const parent of ["project/lint.config.cjs", "project/other.cjs"]) {
+        ask("dep", parent, "node_modules/dep/index.js");
+        ask("./other.cjs", parent, "project/other.cjs");
+        ask("absent", parent);
+        ask("./absent.cjs", parent);
+      }
+    const walked = graph.reads;
+    graph.finalizeDependencies();
+    return [walked, graph.reads - walked];
+  };
+  const [walked, closed] = cost(1);
+  assert.deepEqual(cost(50), [walked, closed], "repeated requests read again");
+  assert.ok(closed! <= walked!, "an input was read twice at the end");
 
   const child = at("child/lint.config.cjs");
   const manifest = at("child/package.json");

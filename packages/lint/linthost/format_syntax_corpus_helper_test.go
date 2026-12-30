@@ -3,6 +3,7 @@ package linthost
 import (
   "strings"
   "testing"
+  "unicode/utf8"
 )
 
 // syntaxSource is one file of the syntax corpus.
@@ -23,6 +24,7 @@ let d: number | undefined, e!: string
 const { f, g: { h = 1, ...i }, ['j']: j, "k-l": k, 0: zero } = a, [l, , m = 2, [n], ...o] = b
 ;
 ;[a, b] = [b, a]
+;({ a: b, c = 1, ...d } = e)
 ;(function () {})()
 { a; { b } }
 {}
@@ -302,6 +304,54 @@ func syntaxUnits(t *testing.T, path, text string) []syntaxUnit {
   literals, _ := whole.walk()
   whole.eachUnit(literals, func(unit syntaxUnit) { units = append(units, unit) })
   return units
+}
+
+// brokenTexts returns what is left of text, which is the text of the file at
+// path, when one of its units is missing, and when it ends in front of a unit or
+// inside of one. A shorter name is only another name, so names are not cut. Of a
+// long unit the places near both ends are cut.
+func brokenTexts(t *testing.T, path, text string) []string {
+  t.Helper()
+  const near = 4
+  var texts []string
+  known := map[string]bool{}
+  add := func(broken string) {
+    if !known[broken] {
+      known[broken] = true
+      texts = append(texts, broken)
+    }
+  }
+  for _, unit := range syntaxUnits(t, path, text) {
+    add(text[:unit.start] + text[unit.end:])
+    add(text[:unit.start])
+    written := text[unit.start:unit.end]
+    if first := written[0]; isSyntaxWord(first) && first != '#' && (first < '0' || first > '9') && !strings.Contains(written, "\\") {
+      continue
+    }
+    for inside := 1; inside < len(written); inside++ {
+      if (inside <= near || inside >= len(written)-near) && utf8.RuneStart(written[inside]) {
+        add(text[:unit.start+inside])
+      }
+    }
+  }
+  return texts
+}
+
+// unfinishedTokens returns sources with the extension ext that hold a token
+// without its end, once at the end of the text and once in front of a line.
+func unfinishedTokens(ext string) []string {
+  values := []string{
+    "1e", "1e+", "1.e-", "0x", "0b", "0o", "1_", "0xn", "1_n", ".", "'b", "\"b\\", "'\\x1", "'\\u{1",
+    "`b", "`b${", "`b${c", "`b${c}", "`b${c}d${e}", "/b", "/b[c", "/b\\", "/* b", "b\\u", "b\\u{6", "\\u{", "#", "@",
+  }
+  if ext == ".tsx" {
+    values = []string{"<", "<b.", "<b c=", "<b c=\"d", "<b c='d", "<b c={", "<b>c", "<b>{c", "<b>c</", "<>c"}
+  }
+  var texts []string
+  for _, value := range values {
+    texts = append(texts, "const a = "+value, "const a = "+value+"\nrun(a);\n")
+  }
+  return texts
 }
 
 // syntaxPieces returns the source and each of its top-level statements as a file

@@ -11,7 +11,8 @@ import (
   "io"
   "net"
   "net/url"
-  "strings"
+
+  "github.com/samchon/ttsc/packages/ttsc/internal/hexutil"
 )
 
 const MaxManifestBytes = 16 << 20
@@ -241,39 +242,15 @@ func (manifest Manifest) validate() error {
 const emptyBodySHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 
 func validSHA256(value string) bool {
-  if len(value) != 64 {
-    return false
-  }
-  for _, char := range value {
-    if !strings.ContainsRune("0123456789abcdef", char) {
-      return false
-    }
-  }
-  return true
+  return hexutil.IsLowerSHA256(value)
 }
 
 func validCommit(value string) bool {
-  if len(value) != 40 && len(value) != 64 {
-    return false
-  }
-  for _, char := range value {
-    if !strings.ContainsRune("0123456789abcdef", char) {
-      return false
-    }
-  }
-  return true
+  return hexutil.IsLowerHex(value, 40) || hexutil.IsLowerSHA256(value)
 }
 
 func validName(value string) bool {
-  if value == "" || len(value) > 80 {
-    return false
-  }
-  for _, char := range value {
-    if !strings.ContainsRune("abcdefghijklmnopqrstuvwxyz0123456789-", char) {
-      return false
-    }
-  }
-  return true
+  return hexutil.IsLowerAlphaNumDash(value, 80)
 }
 
 func validPackURL(value string) bool {
@@ -284,5 +261,9 @@ func validPackURL(value string) bool {
   if parsed.Scheme == "https" {
     return true
   }
-  return parsed.Scheme == "http" && net.ParseIP(parsed.Hostname()) != nil && net.ParseIP(parsed.Hostname()).IsLoopback()
+  if parsed.Scheme != "http" {
+    return false
+  }
+  ip := net.ParseIP(parsed.Hostname())
+  return ip != nil && ip.IsLoopback()
 }

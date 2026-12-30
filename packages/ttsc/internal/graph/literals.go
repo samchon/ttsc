@@ -5,7 +5,7 @@ import (
   shimchecker "github.com/microsoft/typescript-go/shim/checker"
 )
 
-// collectLiterals records the value set of every type alias and enum in file
+// collectLiterals records the value set of every type alias and enum of a source
 // whose declared type resolves to literals, so a consumer asking what values a
 // type admits is answered from the checker rather than from the declaration's
 // source text.
@@ -24,53 +24,22 @@ import (
 // two facts, and they are not the same fact: the value set the enum admits,
 // deduped because a type is a set, and the members it declares, which is the
 // list a caller writes from and which nothing folds.
-func (g *Graph) collectLiterals(checker *shimchecker.Checker, file *shimast.SourceFile) {
-  if file.Statements == nil {
-    return
-  }
-  g.collectLiteralsIn(checker, string(file.FileName()), file.Statements.Nodes)
-}
-
-// collectLiteralsIn walks a statement list — a file's top level, or a namespace
-// body it recurses into — and records the value set of each type alias and enum
-// it holds. It mirrors collectStatements' descent so a `namespace X { type K =
-// … }` is resolved on the node the build pass keyed by its qualified name.
-func (g *Graph) collectLiteralsIn(checker *shimchecker.Checker, path string, statements []*shimast.Node) {
-  for _, statement := range statements {
-    switch statement.Kind {
-    case shimast.KindTypeAliasDeclaration:
-      g.putLiterals(checker, path, statement, NodeTypeAlias)
-    case shimast.KindEnumDeclaration:
-      g.putLiterals(checker, path, statement, NodeEnum)
-    case shimast.KindModuleDeclaration:
-      g.collectLiteralsIn(checker, path, moduleStatements(statement))
+//
+// A declaration whose type has no complete literal answer is left alone rather
+// than given a partial one.
+func (g *Graph) collectLiterals(checker *shimchecker.Checker, walk *sourceWalk) {
+  for _, declaration := range walk.declarations {
+    if declaration.kind != NodeTypeAlias && declaration.kind != NodeEnum {
+      continue
     }
-  }
-}
-
-// putLiterals resolves the declared type of statement's symbol and records its
-// value set on the node the build pass recorded for it. A declaration the graph
-// does not hold a node for, or whose type has no complete literal answer, is
-// left alone rather than given a partial one.
-func (g *Graph) putLiterals(checker *shimchecker.Checker, path string, statement *shimast.Node, kind NodeKind) {
-  symbol := statement.Symbol()
-  if symbol == nil || shimast.SymbolNameOf(symbol) == "" {
-    return
-  }
-  node, ok := g.Nodes[nodeID(path, qualifiedName(symbol), kind)]
-  if !ok {
-    return
-  }
-  declared := shimchecker.Checker_getDeclaredTypeOfSymbol(checker, symbol)
-  if declared == nil {
-    return
-  }
-  if values, ok := literalValues(declared); ok {
-    node.Literals = values
-  }
-  if kind == NodeEnum {
-    // Declarations of one enum share the node, and each adds its members.
-    node.EnumMembers = append(node.EnumMembers, enumMembers(checker, statement)...)
+    node := g.Nodes[declaration.id]
+    if values, ok := literalValues(shimchecker.Checker_getDeclaredTypeOfSymbol(checker, declaration.node.Symbol())); ok {
+      node.Literals = values
+    }
+    if declaration.kind == NodeEnum {
+      // Declarations of one enum share the node, and each adds its members.
+      node.EnumMembers = append(node.EnumMembers, enumMembers(checker, declaration.node)...)
+    }
   }
 }
 
@@ -94,26 +63,14 @@ func (g *Graph) putLiterals(checker *shimchecker.Checker, path string, statement
 // cannot fold to a constant keeps its name and drops its value, because the
 // name is the part this is for.
 func enumMembers(checker *shimchecker.Checker, statement *shimast.Node) []EnumMember {
-  declaration := statement.AsEnumDeclaration()
-  if declaration == nil || declaration.Members == nil {
-    return nil
-  }
-  out := make([]EnumMember, 0, len(declaration.Members.Nodes))
-  for _, node := range declaration.Members.Nodes {
-    symbol := node.Symbol()
-    if symbol == nil {
-      continue
-    }
-    member := EnumMember{Name: shimast.SymbolNameOf(symbol)}
-    if t := shimchecker.Checker_getTypeOfSymbol(checker, symbol); t != nil {
-      if value, ok := literalValue(t); ok {
-        member.Value = value
-      }
+  members := statement.AsEnumDeclaration().Members.Nodes
+  out := make([]EnumMember, 0, len(members))
+  for _, node := range members {
+    member := EnumMember{Name: simpleName(node.Symbol())}
+    if value, ok := literalValue(shimchecker.Checker_getTypeOfSymbol(checker, node.Symbol())); ok {
+      member.Value = value
     }
     out = append(out, member)
-  }
-  if len(out) == 0 {
-    return nil
   }
   return out
 }
@@ -143,9 +100,6 @@ func literalValues(t *shimchecker.Type) ([]string, bool) {
     }
     values = append(values, value)
   }
-  if len(values) == 0 {
-    return nil, false
-  }
   return values, true
 }
 
@@ -162,14 +116,10 @@ func literalValue(t *shimchecker.Type) (string, bool) {
     // TypeFlagsLiteral covers an enum member too: EnumLiteral is always paired
     // with StringLiteral or NumberLiteral on a member, and with Union on the
     // enum type itself, which the union branch above has already opened.
-    value := t.AsLiteralType().Value()
-    if value == nil {
-      // A computed enum member the checker could not fold to a constant. It has
-      // a value at runtime that nothing here can name, so the enum has no
-      // complete answer.
-      return "", false
-    }
-    return shimchecker.ValueToString(value), true
+    return shimchecker.ValueToString(t.AsLiteralType().Value()), true
   }
+  // Every wider type, and an enum member the checker could not fold to a
+  // constant. It has a value at runtime that nothing here can name, so its enum
+  // has no complete answer.
   return "", false
 }

@@ -62,10 +62,10 @@ func TestSourceByteDigestsPreserveOriginalBridgeBoundaries(t *testing.T) {
     "invalid default": {{"prisma/schema.prisma", "model Sale {\n  id String @id\n  price Int @default(\n    0\n  )\n}\n"}},
   } {
     root, names := write(t, sources)
-    if got, want := prismaContentDigest(root, names), framed(sources); got != want {
+    if got, want := prismaContentDigest(root, names, newPrismaCapture(evidenceSession{})), framed(sources); got != want {
       t.Errorf("Prisma %s: digest = %q, want %q", name, got, want)
     }
-    if got := prismaContentDigest(root, append(names, "prisma/absent.prisma")); got != "" {
+    if got := prismaContentDigest(root, append(names, "prisma/absent.prisma"), newPrismaCapture(evidenceSession{})); got != "" {
       t.Errorf("Prisma %s with an absent file has the digest %q", name, got)
     }
   }

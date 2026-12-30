@@ -261,7 +261,7 @@ func (store *artifactStore) intactBody(relative string, value mapping) (bool, er
   }
   defer file.Close()
   err = store.verifyBody(file, value)
-  if errors.Is(err, errBodyDigest) {
+  if errors.Is(err, errBodyDamaged) {
     return false, nil
   }
   return err == nil, err
@@ -336,7 +336,8 @@ func repairPack(store *artifactStore, pack packageartifacts.Pack, actions []pack
 
 func downloadPack(ctx context.Context, store *artifactStore, pack packageartifacts.Pack, destination string, receipt *preparationReceipt) error {
   client := &http.Client{
-    Timeout: 120 * time.Second,
+    Timeout:   120 * time.Second,
+    Transport: store.transport,
     CheckRedirect: func(req *http.Request, via []*http.Request) error {
       if len(via) >= 5 || !safeRedirect(req.URL) {
         return errors.New("artifact redirect policy rejected destination")

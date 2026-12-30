@@ -1,22 +1,21 @@
-// unicorn/prefer-export-from: when the only purpose of a local import is
-// to re-export it under the same name, the canonical shape is the
-// `export { X } from "Y"` re-export, which skips the intermediate local
-// binding entirely. The split `import { X } from "Y"; export { X };`
-// form is longer, allocates a binding that never gets used, and reads
-// as if the author meant to consume `X` locally before deciding not to.
+// unicorn/prefer-export-from: `export { a } from "b"` passes a value on in one
+// statement, where an import and an export take two and a binding that nothing
+// else may need.
 //
-// AST-only minimum-viable port: visit `SourceFile` and walk top-level
-// statements once. Build a map from each unrenamed named-binding of an
-// `import { X } from "Y"` declaration to its module specifier text, then
-// fire on every later `export { X };` statement (no rename, no
-// `from`-clause) whose identifier appears in that map. Default and
-// namespace imports, renamed bindings, and re-exports with their own
-// `from`-clause are out of scope; the MVP only catches the textbook
-// "import then immediately re-export" pair.
-// https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-export-from.md
+// The rule reports each place that exports an imported name again: a specifier
+// of `export { a }`, `export default a`, and `export const b = a` when nothing
+// in the file reads `b`. A namespace has no form for a default export, so
+// `export default ns` passes, and so does the import of a name that the file
+// declares a second time.
+// https://github.com/sindresorhus/eslint-plugin-unicorn/blob/v64.0.0/docs/rules/prefer-export-from.md
 package linthost
 
-import shimast "github.com/microsoft/typescript-go/shim/ast"
+import (
+  "cmp"
+  "slices"
+
+  shimast "github.com/microsoft/typescript-go/shim/ast"
+)
 
 type unicornPreferExportFrom struct{}
 
@@ -24,104 +23,123 @@ func (unicornPreferExportFrom) Name() string { return "unicorn/prefer-export-fro
 func (unicornPreferExportFrom) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindSourceFile}
 }
+
+// unicornReExport is a place that exports an imported name again.
+type unicornReExport struct {
+  // node is reported: the statement, or a specifier in it.
+  node *shimast.Node
+  // name is what it exports, and text how the source writes it.
+  name, text string
+}
+
 func (unicornPreferExportFrom) Check(ctx *Context, node *shimast.Node) {
-  statements := node.Statements()
-  if len(statements) == 0 {
+  imports, declared := [][]*shimast.Node{}, map[string]int{}
+  for _, statement := range node.Statements() {
+    if statement.Kind == shimast.KindImportDeclaration {
+      names := unicornImportedNames(statement)
+      for _, name := range names {
+        declared[identifierText(name)]++
+      }
+      if len(names) != 0 {
+        imports = append(imports, names)
+      }
+    }
+  }
+  if len(imports) == 0 {
     return
   }
-  // Map of locally-imported simple binding name → true. Built on a
-  // first pass so a re-export earlier in the file does not accidentally
-  // match an import declared later; the upstream rule is anchored on
-  // "imported above, re-exported below" ordering.
-  imported := map[string]bool{}
-  for _, stmt := range statements {
-    if stmt == nil || stmt.Kind != shimast.KindImportDeclaration {
-      continue
-    }
-    decl := stmt.AsImportDeclaration()
-    if decl == nil || decl.ImportClause == nil {
-      continue
-    }
-    clause := decl.ImportClause.AsImportClause()
-    if clause == nil || clause.NamedBindings == nil ||
-      clause.NamedBindings.Kind != shimast.KindNamedImports {
-      continue
-    }
-    // A default-bound or namespace-mixed import is out of scope: the
-    // MVP only rewrites pure `import { X } from "Y"` pairs.
-    if clause.Name() != nil {
-      continue
-    }
-    named := clause.NamedBindings.AsNamedImports()
-    if named == nil || named.Elements == nil {
-      continue
-    }
-    for _, spec := range named.Elements.Nodes {
-      s := spec.AsImportSpecifier()
-      if s == nil {
-        continue
+  for _, statement := range node.Statements() {
+    if statement.Kind == shimast.KindVariableStatement {
+      for _, name := range variableStatementBindingNames(statement) {
+        declared[name]++
       }
-      // PropertyName is set only when the specifier is renamed
-      // (`import { a as b }`); skip those — `export { b }` would
-      // require `export { b as b } from "Y"` which is itself a
-      // useless rename.
-      if s.PropertyName != nil {
-        continue
-      }
-      name := identifierText(s.Name())
-      if name == "" {
-        continue
-      }
-      imported[name] = true
+    } else if name := identifierText(statement.Name()); name != "" {
+      declared[name]++
     }
   }
-  if len(imported) == 0 {
-    return
-  }
-  for _, stmt := range statements {
-    if stmt == nil || stmt.Kind != shimast.KindExportDeclaration {
+  uses := unicornUsesOf(ctx, node, declared)
+
+  findings := []unicornReExport{}
+  for _, names := range imports {
+    if slices.ContainsFunc(names, func(name *shimast.Node) bool { return declared[identifierText(name)] != 1 }) {
       continue
     }
-    decl := stmt.AsExportDeclaration()
-    if decl == nil || decl.ExportClause == nil {
-      continue
-    }
-    // Skip `export { X } from "Y"` — already in the target shape.
-    if decl.ModuleSpecifier != nil {
-      continue
-    }
-    if decl.ExportClause.Kind != shimast.KindNamedExports {
-      continue
-    }
-    named := decl.ExportClause.AsNamedExports()
-    if named == nil || named.Elements == nil || len(named.Elements.Nodes) == 0 {
-      continue
-    }
-    matched := false
-    for _, el := range named.Elements.Nodes {
-      spec := el.AsExportSpecifier()
-      if spec == nil {
-        continue
+    for _, name := range names {
+      for _, use := range uses[name] {
+        exported, ok := unicornReExportAt(use, declared, uses)
+        if ok && !(name.Parent.Kind == shimast.KindNamespaceImport && exported.name == "default") {
+          findings = append(findings, exported)
+        }
       }
-      // PropertyName != nil means `export { a as b }` — a rename
-      // the from-clause rewrite cannot preserve without also
-      // touching the import side. Skip.
-      if spec.PropertyName != nil {
-        continue
-      }
-      name := identifierText(spec.Name())
-      if name == "" {
-        continue
-      }
-      if imported[name] {
-        matched = true
-        break
-      }
-    }
-    if matched {
-      ctx.Report(stmt, "Use `export { X } from \"Y\"` instead of importing then re-exporting.")
     }
   }
+  slices.SortFunc(findings, func(a, b unicornReExport) int { return cmp.Compare(a.node.Pos(), b.node.Pos()) })
+  for _, exported := range findings {
+    ctx.Report(exported.node, "Use `export…from` to re-export `"+exported.text+"`.")
+  }
+}
+
+// unicornImportedNames returns the names that an import declares. One that
+// defers its module has no `export … from`.
+func unicornImportedNames(declaration *shimast.Node) []*shimast.Node {
+  if declaration.AsImportDeclaration().ImportClause == nil {
+    return nil
+  }
+  clause, names := declaration.AsImportDeclaration().ImportClause.AsImportClause(), []*shimast.Node{}
+  if clause.PhaseModifier != shimast.KindUnknown && clause.PhaseModifier != shimast.KindTypeKeyword {
+    return nil
+  }
+  if clause.Name() != nil {
+    names = append(names, clause.Name())
+  }
+  if clause.NamedBindings == nil {
+    return names
+  }
+  if clause.NamedBindings.Kind == shimast.KindNamespaceImport {
+    return append(names, clause.NamedBindings.Name())
+  }
+  for _, specifier := range clause.NamedBindings.Elements() {
+    names = append(names, specifier.Name())
+  }
+  return names
+}
+
+// unicornUsesOf returns the identifiers that stand for each binding with one of
+// the names, by the name in its declaration. A use in a comment counts, since
+// the comment would name nothing without the binding.
+func unicornUsesOf(ctx *Context, file *shimast.Node, names map[string]int) map[*shimast.Node][]*shimast.Node {
+  scopes, uses := lexicalScopesOf(ctx, file), map[*shimast.Node][]*shimast.Node{}
+  walkDescendantsWithJSDoc(file, func(node *shimast.Node) {
+    if node.Kind != shimast.KindIdentifier || names[identifierText(node)] == 0 || !isBindingReference(node) {
+      return
+    }
+    if binding := scopes.bindingMeantBy(node); binding != nil {
+      uses[binding.name] = append(uses[binding.name], node)
+    }
+  })
+  return uses
+}
+
+// unicornReExportAt returns what use exports, when it stands in an export of the
+// file that does nothing else.
+func unicornReExportAt(use *shimast.Node, declared map[string]int, uses map[*shimast.Node][]*shimast.Node) (unicornReExport, bool) {
+  if specifier := use.Parent; specifier.Kind == shimast.KindExportSpecifier {
+    return unicornReExport{
+      node: specifier, name: shimast.NodeText(specifier.Name()), text: nodeText(shimast.GetSourceFileOfNode(use), specifier.Name()),
+    }, specifier.Parent.Parent.Parent.Kind == shimast.KindSourceFile
+  }
+  switch parent := skipParents(use).Parent; parent.Kind {
+  case shimast.KindExportAssignment:
+    return unicornReExport{node: parent, name: "default", text: "default"},
+      !parent.AsExportAssignment().IsExportEquals && parent.Parent.Kind == shimast.KindSourceFile
+  case shimast.KindVariableDeclaration:
+    name, statement := identifierText(parent.Name()), parent.Parent.Parent
+    return unicornReExport{node: statement, name: name, text: name},
+      name != "" && parent.Type() == nil && shimast.IsConst(parent.Parent) && len(parent.Parent.AsVariableDeclarationList().Declarations.Nodes) == 1 &&
+        statement.Kind == shimast.KindVariableStatement && statement.ModifierFlags()&shimast.ModifierFlagsExport != 0 &&
+        statement.Parent.Kind == shimast.KindSourceFile && declared[name] == 1 && len(uses[parent.Name()]) == 0
+  }
+  return unicornReExport{}, false
 }
 
 func init() {

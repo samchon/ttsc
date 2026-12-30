@@ -51,7 +51,8 @@ import { value } from "./modules/value.js";
 - Reads `compilerOptions.paths`, `rootDir`, and `outDir`. When `rootDir` is omitted, output paths anchor at the tsconfig directory.
 - When several patterns match one specifier, an exact pattern wins, then the longest literal prefix: the same order tsc uses to resolve the import.
 - Rewrites JavaScript-family emit (`.js`, `.mjs`, `.cjs`, `.jsx`) and `.d.ts` declarations.
-- Resolves extensionless path targets against `.ts`, `.tsx`, `.mts`, `.cts`, then `.js`, `.jsx`, `.mjs`, and `.cjs` source files.
+- Leads an import to the file that the compiler read for it. When `both.tsx` and `both.js` lie side by side, `@/both.js` leads to `both.tsx`, as in tsc.
+- Resolves an extensionless path target that the compiler leaves open against `.ts`, `.tsx`, `.js`, `.jsx`, then `.mts`, `.cts`, `.mjs`, and `.cjs` source files.
 - Follows the compiler to the file a directory target names: the one its `package.json` selects, otherwise `index`.
 - Tries the targets of a pattern in order. A `.d.ts` file only describes a module, so `["./types/*", "./src/*"]` leads to the source below `src`, and an alias with no source behind its declaration stays as written.
 - Leaves an alias as written when the compiler resolves it to a source below `node_modules`, even if a later target has a source of the same name. That import fails at run time unless something else resolves it, and the build does not report it.

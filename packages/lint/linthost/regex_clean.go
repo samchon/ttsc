@@ -167,41 +167,14 @@ var regexCleanMappings = []regexCleanMapping{
 // regexCleanRegexp replaces the character classes of a `new RegExp` pattern
 // string that have a shorthand in clean-regexp's table.
 //
-// SAFETY: upstream replaces substrings, so it also finds a class in `\[0-9]`,
-// where the bracket is a character, and in `[[0-9]`, where it is a member of the
-// class around it. The result must therefore parse to the tree of the pattern
-// with only those classes replaced; otherwise, and for a pattern the parser does
-// not know, the pattern stays as it is.
+// SAFETY: a pattern the parser does not know stays as it is, and so does one
+// with modifiers, as a part can turn off the flag that a shorthand needs.
 func regexCleanRegexp(pattern, flags string) string {
   cleaned := regexCleanClasses(pattern, flags)
   if cleaned == pattern {
     return pattern
   }
-  want, err := regexParsePattern(pattern, flags, false)
-  if err != nil {
-    return pattern
-  }
-  got, err := regexParsePattern(cleaned, flags, false)
-  if err != nil {
-    return pattern
-  }
-  runes := []rune(pattern)
-  regexWalk(want, func(node regexNode, slot *regexSlot) {
-    switch n := node.(type) {
-    case *regexClassNode:
-      class := string(runes[n.LocStart:n.LocEnd])
-      if shorthand := regexCleanClasses(class, flags); shorthand != class {
-        slot.set(&regexCharNode{Value: shorthand, Kind: "meta"})
-      }
-    case *regexClassSetNode:
-      // The tree keeps the text of a set, which is a plain class once
-      // the class nested in it is gone.
-      if set, err := regexParsePattern(regexCleanClasses(n.Raw, flags), flags, false); err == nil {
-        slot.set(set.Body)
-      }
-    }
-  })
-  if regexMeaning(got.Body) != regexMeaning(want.Body) {
+  if tree, err := regexParsePattern(pattern, flags, false); err != nil || regexHasModifiers(tree) {
     return pattern
   }
   return cleaned
@@ -210,6 +183,10 @@ func regexCleanRegexp(pattern, flags string) string {
 // regexCleanClasses writes the shorthand of every class in one pass. A `[` opens
 // a class when it is not escaped and stands outside of one, or inside of one
 // with the `v` flag, whose classes nest.
+//
+// SAFETY: upstream replaces substrings, so it also finds a class in `\[0-9]`,
+// where the bracket is a character, and in `[[0-9]`, where it is a member of the
+// class around it.
 func regexCleanClasses(pattern, flags string) string {
   nested := strings.ContainsRune(flags, 'v')
   var out strings.Builder

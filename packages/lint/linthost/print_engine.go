@@ -163,13 +163,7 @@ func Print(doc Doc, opts PrintOptions) string {
   if opts.TabWidth <= 0 {
     opts.TabWidth = 2
   }
-  if opts.EndOfLine == "" {
-    opts.EndOfLine = "lf"
-  }
-  newline := "\n"
-  if opts.EndOfLine == "crlf" {
-    newline = "\r\n"
-  }
+  newline := lineBreakNamed(opts.EndOfLine)
 
   var out strings.Builder
   col := opts.StartingColumn
@@ -353,19 +347,20 @@ func fits(doc Doc, remaining int, rest ...printFrame) bool {
 func restFits(rest []printFrame, remaining int) bool {
   ended := false
   for i := len(rest) - 1; i >= 0 && !ended && remaining >= 0; i-- {
-    remaining, ended = measureRest(rest[i].doc, rest[i].mode, remaining)
+    remaining, ended = measureRest(rest[i].doc, remaining)
   }
   return remaining >= 0
 }
 
 // measureRest takes the columns of `doc` off `remaining` until its line ends,
-// and reports whether it does. A Line of a broken frame ends the line, also
-// inside a Group that may turn out flat: that Group can still break there, so
-// nothing before it has to make room for more.
+// and reports whether it does. Print measures only below broken frames, because
+// a flat group was measured as a whole. So every Line of doc ends the line, also
+// one inside a Group that may turn out flat: that Group can still break there,
+// and nothing before it has to make room for more.
 //
 // It reads one child after the other, because a list behind a group may be long
 // and its first Line is enough.
-func measureRest(doc Doc, mode printMode, remaining int) (left int, ended bool) {
+func measureRest(doc Doc, remaining int) (left int, ended bool) {
   children := doc.Children
   switch doc.Kind {
   case docText:
@@ -374,38 +369,19 @@ func measureRest(doc Doc, mode printMode, remaining int) (left int, ended bool) 
       text, ended = text[:idx], true
     }
     return remaining - displayWidth(text), ended
-  case docLine:
-    if mode == modeBreak {
-      return remaining, true
-    }
-    return remaining - 1, false
-  case docSoftline:
-    return remaining, mode == modeBreak
-  case docHardline, docLiteralline:
+  case docLine, docSoftline, docHardline, docLiteralline:
     return remaining, true
   case docIfBreak:
-    if mode == modeBreak {
-      children = children[:1]
-    } else {
-      children = children[1:]
-    }
+    children = children[:1]
   case docConditionalGroup:
     // The last option is the most expanded one, so its first line is the
     // shortest.
     if len(children) > 1 {
-      if mode == modeBreak {
-        children = children[len(children)-1:]
-      } else {
-        children = children[:1]
-      }
-    }
-  case docGroup:
-    if doc.Break {
-      mode = modeBreak
+      children = children[len(children)-1:]
     }
   }
   for _, child := range children {
-    if remaining, ended = measureRest(child, mode, remaining); ended || remaining < 0 {
+    if remaining, ended = measureRest(child, remaining); ended || remaining < 0 {
       break
     }
   }
@@ -510,18 +486,9 @@ func flatten(doc Doc) (Doc, bool) {
     if doc.Break {
       return Doc{}, false
     }
-    return flattenChildren(doc.Children)
-  case docConcat, docIndent, docAlign:
-    return flattenChildren(doc.Children)
-  case docFill:
-    // A fill's flat form is every content and separator rendered flat (its
-    // Line separators collapse to spaces). Without this case flatten returned
-    // the live Fill unchanged, so a supposedly all-flat option still carried a
-    // breakable fill and a hugged numeric array (`new Float32Array([ … ])`)
-    // rendered with the fill broken inside unbroken brackets.
-    return flattenChildren(doc.Children)
   }
-  return doc, true
+  // A fill is flat when its contents and separators are, as every other parent.
+  return flattenChildren(doc.Children)
 }
 
 // flattenChildren flattens each child and concatenates the results,

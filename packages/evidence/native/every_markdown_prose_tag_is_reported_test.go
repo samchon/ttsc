@@ -27,6 +27,6 @@ func TestEveryMarkdownProseTagIsReported(t *testing.T) {
   messages := runProseTagRule(t, "```md\n<!-- an example -->\n```\n\n"+
     "@evidence docs/spec/rules.md#pricing The first.\n\n"+
     "@evidence docs/spec/rules.md#pricing The second.\n")
-  assertReportedAmong(t, messages, "Unreadable @evidence at docs/claim/plan.md:9")
-  assertReportedAmong(t, messages, "Unreadable @evidence at docs/claim/plan.md:11")
+  assertProblemContains(t, messages, "Unreadable @evidence at docs/claim/plan.md:9")
+  assertProblemContains(t, messages, "Unreadable @evidence at docs/claim/plan.md:11")
 }

@@ -1,3 +1,4 @@
+import { LocalEntryTimes } from "./LocalEntryTimes";
 import type { UnresolvedImportPlace } from "./UnresolvedImportPlace";
 import { importsLostSince } from "./importsLostSince";
 import { runCompilerListing } from "./runCompilerListing";
@@ -40,17 +41,22 @@ export function locateUnresolvedImports(
     "--locale",
     "en",
   ]);
+  const times = LocalEntryTimes.ofProject(project.root);
   return {
     files:
       built === undefined
         ? files
-        : [...files, ...importsLostSince(lines, built.report, built.startedAt)],
+        : [
+            ...files,
+            ...importsLostSince(lines, built.report, built.startedAt, times),
+          ],
     places: unresolvedImportPlaces(
       lines,
       project.root,
       since,
       files,
       options.compilerArgsCwd,
+      times,
     ),
   };
 }

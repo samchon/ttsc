@@ -10,7 +10,8 @@ import (
   "strings"
   "sync"
   "sync/atomic"
-  "time"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/childprocess"
 )
 
 // The verbs that load a Program. The resident daemon answers every other read
@@ -176,7 +177,7 @@ func (s *NativePluginSource) serveRun(request context.Context, plugin NativeLSPP
 
 // servePrepared sends one already built request through the resident daemon.
 func (s *NativePluginSource) servePrepared(request context.Context, plugin NativeLSPPluginEntry, req serveClientRequest) ([]byte, bool, error) {
-  if s == nil || strings.TrimSpace(plugin.Binary) == "" {
+  if strings.TrimSpace(plugin.Binary) == "" {
     return nil, false, nil
   }
   key := pluginKey(plugin, s.projectContextJSON)
@@ -276,10 +277,7 @@ func (sc *residentSidecar) call(request context.Context, s *NativePluginSource, 
     req.nameContent(buffers)
   }
   req.Overlays, req.HeldOverlays = sc.unsentOverlays(buffers)
-  line, err := json.Marshal(req)
-  if err != nil {
-    return serveClientResponse{}, err
-  }
+  line, _ := json.Marshal(req)
   line = append(line, '\n')
   if _, err := sc.process.stdin.Write(line); err != nil {
     sc.kill()
@@ -353,7 +351,7 @@ func (sc *residentSidecar) spawn(s *NativePluginSource, plugin NativeLSPPluginEn
     return err
   }
   cmd := exec.CommandContext(ctx, plugin.Binary, allArgs...)
-  cmd.WaitDelay = time.Second
+  childprocess.LimitWait(cmd)
   cmd.Dir = s.cwd
   cmd.Env = os.Environ()
   // Drain the child's stderr to the source log so its pipe cannot fill and block
@@ -404,9 +402,6 @@ func (sc *residentSidecar) kill() {
 // @evidence contracts/performance.md#reuse-equivalent-work Pending notifications piggyback on a later read; exact URI-string deduplication is not physical alias merging or proof of fresh Program state. Caller notification coverage and daemon update semantics authorize any retained Program reuse.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Lists/sets are detached when a request is prepared, not after an acknowledged update, or cleared by full invalidation. queuedChangeLimit caps the unique URIs; repeated entries are still processed without accumulating duplicate keys. Detached requests can retain their strings while waiting. Close requests cancellation and resident cleanup rather than certifying all work has terminated.
 func (s *NativePluginSource) InvalidateResidentPrograms(changedURIs ...string) {
-  if s == nil {
-    return
-  }
   s.residentMu.Lock()
   residents := make([]*residentSidecar, 0, len(s.residents))
   for _, sc := range s.residents {
@@ -424,29 +419,14 @@ func (s *NativePluginSource) InvalidateResidentPrograms(changedURIs ...string) {
   }
 }
 
-// InvalidateResidentProgramsForWatchedChanges distinguishes declared external
-// inputs from ordinary watched files so the sidecar can retain its Program for
-// data-only changes while still rebuilding fresh ProjectRule state.
+// InvalidateResidentProgramsForOwnedWatchedChanges distinguishes declared
+// external inputs from ordinary watched files, so the sidecar can retain its
+// Program for data-only changes while still rebuilding fresh ProjectRule state.
 //
-// @evidence contracts/common.md#principled-implementation Nil ownership for each external URI preserves the legacy all-transport invalidation meaning.
-// @evidence contracts/common.md#clear-and-simple-design The owner-aware operation implements routing for both legacy and scoped entries.
-// @evidence contracts/common.md#prohibited-implementation-shortcuts Missing owner information is treated conservatively rather than guessed from a filename.
-// @evidence contracts/common.md#meaningful-documentation Native prose explains external versus Program input meaning, following the documentation skill.
-// @evidence contracts/portability.md#os-neutral-implementation The delegated operation keeps protocol URIs separate from daemon-native path resolution.
-// @evidence contracts/performance.md#efficient-algorithms A nil map already broadcasts every external URI, so the wrapper allocates nothing before delegating routing and queue work.
-// @evidenceExclude contracts/performance.md#reuse-equivalent-work The delegated operation owns warm Program validity.
-// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Resident queues belong to the delegated operation.
-func (s *NativePluginSource) InvalidateResidentProgramsForWatchedChanges(
-  changedURIs []string,
-  externalURIs []string,
-) {
-  s.InvalidateResidentProgramsForOwnedWatchedChanges(changedURIs, externalURIs, nil)
-}
-
-// InvalidateResidentProgramsForOwnedWatchedChanges sends data-only external
-// changes to existing transports selected by the supplied owner map; missing or
-// nil owners select all, and an empty owner list selects none. Recognized source
-// and JSON extensions override narrower ownership and reach every resident.
+// It sends data-only external changes to existing transports selected by the
+// supplied owner map; missing or nil owners select all, and an empty owner list
+// selects none. Recognized source and JSON extensions override narrower
+// ownership and reach every resident.
 // Selection does not certify physical snapshot ownership or successful updates;
 // each daemon decides how the queued change affects its own Program.
 //
@@ -463,9 +443,6 @@ func (s *NativePluginSource) InvalidateResidentProgramsForOwnedWatchedChanges(
   externalURIs []string,
   externalOwners map[string][]string,
 ) {
-  if s == nil {
-    return
-  }
   if len(externalURIs) == 0 {
     // The direct operation treats an empty argument list as a full reload.
     if len(changedURIs) != 0 {
@@ -486,9 +463,6 @@ func (s *NativePluginSource) InvalidateResidentProgramsForOwnedWatchedChanges(
   }
   s.residentMu.Unlock()
   remaining := len(residents)
-  if remaining == 0 {
-    return
-  }
   add := func(b *batch, uri string) {
     if b == nil || b.overflow {
       return
@@ -542,9 +516,6 @@ func (s *NativePluginSource) InvalidateResidentProgramsForOwnedWatchedChanges(
     }
     for _, owner := range owners {
       add(byOwner[owner], uri)
-      if remaining == 0 {
-        break
-      }
     }
   }
   var ordinary []string
@@ -623,16 +594,10 @@ func (sc *residentSidecar) queueChanges(ordinary, external []string) {
     return
   }
   if sc.changedSet == nil {
-    sc.changedSet = make(map[string]struct{}, min(queuedChangeLimit, len(sc.changed)+len(ordinary)+len(external)))
-    for _, uri := range sc.changed {
-      sc.changedSet[uri] = struct{}{}
-    }
+    sc.changedSet = make(map[string]struct{}, min(queuedChangeLimit, len(ordinary)+len(external)))
   }
   if len(external) != 0 && sc.externalSet == nil {
-    sc.externalSet = make(map[string]struct{}, min(queuedChangeLimit, len(sc.external)+len(external)))
-    for _, uri := range sc.external {
-      sc.externalSet[uri] = struct{}{}
-    }
+    sc.externalSet = make(map[string]struct{}, min(queuedChangeLimit, len(external)))
   }
   add := func(uri string, names *[]string, seen map[string]struct{}) bool {
     if _, exists := seen[uri]; exists {
@@ -670,9 +635,6 @@ func (sc *residentSidecar) queueInvalidation() {
 // each detached resident's cleanup. Closing protocol pipes does not certify
 // completion of one-shot work, refresh tasks or descendant processes.
 func (s *NativePluginSource) shutdownResidents() {
-  if s == nil {
-    return
-  }
   s.residentMu.Lock()
   s.closed = true
   if s.cancelProcesses != nil {

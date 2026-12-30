@@ -21,10 +21,11 @@ import (
 // body, a body that already shares the header line, a multi-line body, or a
 // join that would overflow printWidth is left untouched.
 //
-// Two clauses join unconditionally because Prettier gives them no group of
+// Three clauses join unconditionally because Prettier gives them no group of
 // their own: an `else` whose alternate is another `if` (the `else if` chain),
-// and a labeled statement, which prints `label: statement` on one line whatever
-// the statement is, braces included. Those are the only clauses that can hoist a
+// a labeled statement, which prints `label: statement` on one line whatever
+// the statement is, braces included, and a `case` or `default` whose only
+// statement is a block. Those are the only clauses that can hoist a
 // multi-line body, and their continuation lines move by the same column delta
 // their first line travels, so the join does not settle on output Prettier would
 // still reindent.
@@ -48,19 +49,6 @@ import (
 // write, and the rule abstains.
 type formatClauseJoin struct{ optionsRule }
 
-// formatClauseJoinOptions mirrors the printWidth/indent keys the rule
-// needs to decide whether the joined line fits. The config layer mirrors
-// `format.printWidth`/`tabWidth`/`useTabs` into this rule's option blob
-// (see expandFormatBlock).
-type formatClauseJoinOptions struct {
-  PrintWidth *int    `json:"printWidth"`
-  TabWidth   *int    `json:"tabWidth"`
-  UseTabs    *bool   `json:"useTabs"`
-  EndOfLine  *string `json:"endOfLine"`
-}
-
-var formatClauseJoinOptionsCache = newJSONOptionsCache[formatClauseJoinOptions](nil)
-
 func (formatClauseJoin) Name() string   { return "format/clause-join" }
 func (formatClauseJoin) IsFormat() bool { return true }
 
@@ -74,25 +62,16 @@ func (formatClauseJoin) Visits() []shimast.Kind {
     shimast.KindDoStatement,
     shimast.KindWithStatement,
     shimast.KindLabeledStatement,
+    shimast.KindCaseClause,
+    shimast.KindDefaultClause,
   }
 }
 
 func (formatClauseJoin) Check(ctx *Context, node *shimast.Node) {
-  if ctx == nil || ctx.File == nil || node == nil {
-    return
-  }
-  opts, _ := formatClauseJoinOptionsCache.getForContext(ctx)
-  printWidth := 80
-  if opts.PrintWidth != nil && *opts.PrintWidth > 0 {
-    printWidth = *opts.PrintWidth
-  }
-  tabWidth := 2
-  if opts.TabWidth != nil && *opts.TabWidth > 0 {
-    tabWidth = *opts.TabWidth
-  }
+  layout := loadFormatLayout(ctx)
   src := ctx.File.Text()
   for _, target := range clauseControlledBodies(node) {
-    joinClauseBody(ctx, src, node, target, printWidth, tabWidth)
+    joinClauseBody(ctx, src, node, target, layout)
   }
 }
 
@@ -105,8 +84,8 @@ type clauseJoinTarget struct {
   body   *shimast.Node
   anchor string
   // alwaysJoin marks a clause Prettier keeps on the header line regardless of
-  // the body's own line count or the joined width: an `else if` chain and a
-  // labeled statement.
+  // the body's own line count or the joined width: an `else if` chain, a
+  // labeled statement and the only block of a `case`.
   alwaysJoin bool
 }
 
@@ -116,32 +95,6 @@ type clauseJoinTarget struct {
 // bodies, the `do` body, the `with` body, and a labeled statement's body.
 func clauseControlledBodies(node *shimast.Node) []clauseJoinTarget {
   switch node.Kind {
-  case shimast.KindIfStatement:
-    stmt := node.AsIfStatement()
-    if stmt == nil {
-      return nil
-    }
-    targets := []clauseJoinTarget{{body: stmt.ThenStatement, anchor: ")"}}
-    if stmt.ElseStatement != nil {
-      targets = append(targets, clauseJoinTarget{
-        body:   stmt.ElseStatement,
-        anchor: "else",
-        // Prettier prints an `else if` chain flat, so the alternate being an
-        // `if` joins even when that nested statement spans lines.
-        alwaysJoin: stmt.ElseStatement.Kind == shimast.KindIfStatement,
-      })
-    }
-    return targets
-  case shimast.KindWhileStatement:
-    return []clauseJoinTarget{{body: node.AsWhileStatement().Statement, anchor: ")"}}
-  case shimast.KindForStatement:
-    return []clauseJoinTarget{{body: node.AsForStatement().Statement, anchor: ")"}}
-  case shimast.KindForInStatement, shimast.KindForOfStatement:
-    return []clauseJoinTarget{{body: node.AsForInOrOfStatement().Statement, anchor: ")"}}
-  case shimast.KindDoStatement:
-    return []clauseJoinTarget{{body: node.AsDoStatement().Statement, anchor: "do"}}
-  case shimast.KindWithStatement:
-    return []clauseJoinTarget{{body: node.AsWithStatement().Statement, anchor: ")"}}
   case shimast.KindLabeledStatement:
     // A label carries no group of its own in Prettier: `label: statement` is
     // one line whatever the statement is, so the body may be a block and may
@@ -151,8 +104,23 @@ func clauseControlledBodies(node *shimast.Node) []clauseJoinTarget {
       anchor:     ":",
       alwaysJoin: true,
     }}
+  case shimast.KindCaseClause, shimast.KindDefaultClause:
+    if block := loneBlock(node.Statements()); block != nil {
+      return []clauseJoinTarget{{body: block, anchor: ":", alwaysJoin: true}}
+    }
+    return nil
   }
-  return nil
+  body, other := controlledBodies(node)
+  first := clauseJoinTarget{body: body, anchor: ")"}
+  if node.Kind == shimast.KindDoStatement {
+    first.anchor = "do"
+  }
+  if other == nil {
+    return []clauseJoinTarget{first}
+  }
+  // Prettier prints an `else if` chain flat, so the alternate being an `if`
+  // joins even when that nested statement spans lines.
+  return []clauseJoinTarget{first, {body: other, anchor: "else", alwaysJoin: other.Kind == shimast.KindIfStatement}}
 }
 
 func joinClauseBody(
@@ -160,15 +128,14 @@ func joinClauseBody(
   src string,
   node *shimast.Node,
   target clauseJoinTarget,
-  printWidth int,
-  tabWidth int,
+  layout formatLayout,
 ) {
   body := target.body
   if body == nil {
     return
   }
-  // A braced body already owns its own line layout, except behind a label,
-  // where Prettier writes `label: {`.
+  // A braced body already owns its own line layout, except behind a label or a
+  // `case`, where Prettier writes `label: {`.
   if body.Kind == shimast.KindBlock && !target.alwaysJoin {
     return
   }
@@ -187,19 +154,15 @@ func joinClauseBody(
     return
   }
   // The gap is the whitespace run immediately before the body. Walk back
-  // over horizontal whitespace and newlines; the bytes before it must be the
+  // over horizontal whitespace and line breaks; the bytes before it must be the
   // clause's own header token so a comment between header and body (which
   // SkipTrivia would have stepped over) can never be swallowed.
-  gapStart := bodyStart
-  for gapStart > 0 && isClauseGapByte(src[gapStart-1]) {
-    gapStart--
-  }
+  gapStart := len(strings.TrimRight(src[:bodyStart], " \t\r\n\u2028\u2029"))
   anchorStart := gapStart - len(target.anchor)
   if anchorStart < 0 || src[anchorStart:gapStart] != target.anchor {
     return
   }
-  gap := src[gapStart:bodyStart]
-  if !strings.Contains(gap, "\n") {
+  if !hasLineBreak(src[gapStart:bodyStart]) {
     return // body already shares the header line
   }
   // The header line is measured from the token that opens the clause. For a
@@ -214,18 +177,17 @@ func joinClauseBody(
     return
   }
   headerLineStart := lineStartOffset(ctx.File, headerStart)
-  if strings.ContainsRune(src[headerLineStart:gapStart], '\n') {
+  if hasLineBreak(src[headerLineStart:gapStart]) {
     return
   }
   if !target.alwaysJoin {
     // The body must be single-line; a multi-line body (e.g. a nested clause
     // not yet joined) waits for the cascade to settle its inner join first.
-    if strings.ContainsRune(src[bodyStart:bodyEnd], '\n') {
+    if hasLineBreak(src[bodyStart:bodyEnd]) {
       return
     }
-    joined := visualWidth(src[headerLineStart:gapStart], tabWidth) + 1 +
-      visualWidth(src[bodyStart:bodyEnd], tabWidth)
-    if joined > printWidth {
+    joined := src[headerLineStart:gapStart] + " " + src[bodyStart:bodyEnd]
+    if displayWidthFromColumn(joined, layout.TabWidth, 0) > layout.PrintWidth {
       return
     }
   }
@@ -234,10 +196,12 @@ func joinClauseBody(
   // line has to move with it, or the join settles on output Prettier would
   // still reindent (#1139). Only an alwaysJoin clause can reach a multi-line
   // body; the others already abstained above.
-  if strings.ContainsRune(src[bodyStart:bodyEnd], '\n') {
-    edits = append(edits, reindentJoinedClauseBody(
-      ctx, src, headerLineStart, bodyStart, bodyEnd, loadFormatLayout(ctx),
-    )...)
+  if hasLineBreak(src[bodyStart:bodyEnd]) {
+    // The first line lands on the header line, and Prettier prints the others
+    // relative to that. Measuring from the anchor token instead would charge
+    // the width of a `} ` prefix.
+    delta := lineLeadingIndent(ctx.File, gapStart, layout.TabWidth) - lineLeadingIndent(ctx.File, bodyStart, layout.TabWidth)
+    edits = append(edits, shiftLines(ctx, bodyStart, bodyEnd, delta, layout)...)
   }
   ctx.ReportRangeFix(
     gapStart,
@@ -247,59 +211,42 @@ func joinClauseBody(
   )
 }
 
-// reindentJoinedClauseBody returns the edits that move a hoisted body's
-// continuation lines by the same column delta its first line travels.
+// shiftLines returns the edits that move the lines behind the first one of a
+// text by delta columns, for a text whose first line moves to another column.
 //
-// The delta is the header line's own indent minus the indent of the line the
-// body currently starts on, because the body's first line lands on the header
-// line and Prettier prints its continuations relative to that. Measuring from
-// the anchor token instead would charge the width of a `} ` prefix and shift
-// every continuation line two columns too far.
-//
-// A line the shift must not touch is skipped, not made to abandon the join.
-// Abandoning is strictly worse: `format/indent` still moves the body's interior
-// to its post-join column, so the file settles on a hybrid layout Prettier never
+// A line the shift must not touch is skipped, not made to abandon the move.
+// Abandoning is strictly worse: `format/indent` still moves the statements in the
+// text to their new column, so the file settles on a hybrid layout Prettier never
 // emits, which is the very property this shift exists to remove. Three kinds of
 // line are skipped: one whose newline sits inside a string, template, or block
 // comment, where the bytes are content rather than layout; a blank one, which
 // has no column; and one whose indent is shorter than an outdent needs.
-func reindentJoinedClauseBody(
-  ctx *Context,
-  src string,
-  headerLineStart int,
-  bodyStart int,
-  bodyEnd int,
-  layout formatLayout,
-) []TextEdit {
-  content := clauseJoinContentOf(ctx)
-  headerIndentEnd := headerLineStart
-  for headerIndentEnd < len(src) &&
-    (src[headerIndentEnd] == ' ' || src[headerIndentEnd] == '\t') {
-    headerIndentEnd++
-  }
-  bodyLineStart := lineStartOffset(ctx.File, bodyStart)
-  delta := visualWidth(src[headerLineStart:headerIndentEnd], layout.tabWidth) -
-    visualWidth(src[bodyLineStart:bodyStart], layout.tabWidth)
+func shiftLines(ctx *Context, start, end, delta int, layout formatLayout) []TextEdit {
   if delta == 0 {
     return nil
   }
+  src, content := ctx.File.Text(), clauseJoinContentOf(ctx)
   var edits []TextEdit
-  for offset := bodyStart; offset < bodyEnd; offset++ {
-    if src[offset] != '\n' {
+  for offset := start; offset < end; {
+    size := sourceLineBreakSize(src, offset)
+    if size == 0 {
+      offset++
       continue
     }
-    if insideRange(content, offset) {
+    lineEnd := offset
+    offset += size
+    if insideRange(content, lineEnd) {
       continue
     }
-    lineStart := offset + 1
+    lineStart := offset
     indentEnd := lineStart
-    for indentEnd < bodyEnd && (src[indentEnd] == ' ' || src[indentEnd] == '\t') {
+    for indentEnd < end && (src[indentEnd] == ' ' || src[indentEnd] == '\t') {
       indentEnd++
     }
-    if indentEnd >= bodyEnd || src[indentEnd] == '\n' || src[indentEnd] == '\r' {
+    if indentEnd >= end || sourceLineBreakSize(src, indentEnd) > 0 {
       continue // a blank line carries no column
     }
-    width := visualWidth(src[lineStart:indentEnd], layout.tabWidth) + delta
+    width := displayWidthFromColumn(src[lineStart:indentEnd], layout.TabWidth, 0) + delta
     if width < 0 {
       continue
     }
@@ -319,12 +266,12 @@ func clauseJoinIndentOfWidth(layout formatLayout, width int) string {
   if width <= 0 {
     return ""
   }
-  if layout.useTabs && layout.tabWidth > 0 {
+  if layout.UseTabs {
     // A width that is not a whole number of tabs keeps the remainder in spaces
     // rather than dropping every tab, which is the respacing this render exists
     // to prevent.
-    return layout.indent(width/layout.tabWidth) +
-      strings.Repeat(" ", width%layout.tabWidth)
+    return layout.indent(width/layout.TabWidth) +
+      strings.Repeat(" ", width%layout.TabWidth)
   }
   return strings.Repeat(" ", width)
 }
@@ -348,7 +295,7 @@ func clauseJoinContentOf(ctx *Context) []byteRange {
     // every continuation line starting with `*`, is realigned by Prettier to the
     // current indentation, so protecting it would leave a well-formed JSDoc
     // block misaligned behind a hoisted body.
-    if kind == shimast.KindMultiLineCommentTrivia && strings.Contains(src[start:end], "\n") &&
+    if kind == shimast.KindMultiLineCommentTrivia && hasLineBreak(src[start:end]) &&
       !isIndentableBlockComment(src, start, end) {
       ranges = append(ranges, byteRange{pos: start, end: end})
     }
@@ -365,23 +312,19 @@ func isIndentableBlockComment(src string, start, end int) bool {
   if start < 0 || end > len(src) || end <= start {
     return false
   }
-  body := src[start:end]
-  if !strings.Contains(body, "\n") {
+  rest := src[start:end]
+  at := lineBreakIndex(rest)
+  if at < 0 {
     return false
   }
-  for _, line := range strings.Split(body, "\n")[1:] {
-    trimmed := strings.TrimLeft(line, " \t\r")
-    if !strings.HasPrefix(trimmed, "*") {
+  for at >= 0 {
+    rest = strings.TrimLeft(rest[at+sourceLineBreakSize(rest, at):], " \t")
+    if !strings.HasPrefix(rest, "*") {
       return false
     }
+    at = lineBreakIndex(rest)
   }
   return true
-}
-
-// isClauseGapByte reports whether `c` is whitespace that may appear in
-// the gap between a clause header and its controlled statement.
-func isClauseGapByte(c byte) bool {
-  return c == ' ' || c == '\t' || c == '\r' || c == '\n'
 }
 
 // isClauseAnchorWord reports whether an anchor is a keyword rather than
@@ -391,26 +334,6 @@ func isClauseGapByte(c byte) bool {
 // and an identifier ending in `else` or `do` cannot reach it.
 func isClauseAnchorWord(anchor string) bool {
   return anchor == "else" || anchor == "do"
-}
-
-// visualWidth returns the display-column width of `s`: a tab expands to a flat
-// `tabWidth` columns and everything else is charged by displayWidth, which is
-// Prettier's own measurement. The only approximation left is the flat tab
-// expansion (no tab-stop rounding), which never changes a real clause-join
-// decision.
-//
-// Split on tabs rather than walked per rune, because displayWidth is not a sum
-// over runes: an emoji sequence is measured whole, and splitting it would
-// charge its parts.
-func visualWidth(s string, tabWidth int) int {
-  width := 0
-  for i, segment := range strings.Split(s, "\t") {
-    if i > 0 {
-      width += tabWidth
-    }
-    width += displayWidth(segment)
-  }
-  return width
 }
 
 func init() {

@@ -40,8 +40,10 @@ func TestDiskTypeScriptCacheReusesUnchangedSourcesAcrossCycles(t *testing.T) {
   bPath := filepath.Join(root, "api", "b.ts")
   inputs := evidenceInputReader{host: reader}
 
-  // Cycle 1: cold disk parse.
+  // Cycle 1: cold disk parse with one shared diskTypeScriptInventoryCache across cycles.
+  diskCache := newDiskTypeScriptInventoryCache()
   firstLoader := newTypeScriptLoader(root, nil, inputs)
+  firstLoader.diskCache = diskCache
   aFirst := firstLoader.inventory("api/a.ts")
   bFirst := firstLoader.inventory("api/b.ts")
   if aFirst == nil || bFirst == nil {
@@ -50,6 +52,7 @@ func TestDiskTypeScriptCacheReusesUnchangedSourcesAcrossCycles(t *testing.T) {
 
   // Cycle 2: fresh loader, unchanged disk bytes -> cache hit while ReadFile still runs.
   secondLoader := newTypeScriptLoader(root, nil, inputs)
+  secondLoader.diskCache = diskCache
   aSecond := secondLoader.inventory("api/a.ts")
   bSecond := secondLoader.inventory("api/b.ts")
   if aSecond != aFirst {
@@ -65,6 +68,7 @@ func TestDiskTypeScriptCacheReusesUnchangedSourcesAcrossCycles(t *testing.T) {
   // Cycle 3: edit api/a.ts -> api/a.ts invalidates, api/b.ts stays cached.
   reader.edit("api/a.ts", "export interface IAfter { id: number; }\n")
   thirdLoader := newTypeScriptLoader(root, nil, inputs)
+  thirdLoader.diskCache = diskCache
   aThird := thirdLoader.inventory("api/a.ts")
   bThird := thirdLoader.inventory("api/b.ts")
   if aThird == nil || aThird == aFirst {

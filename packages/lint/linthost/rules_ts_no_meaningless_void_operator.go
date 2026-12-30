@@ -40,7 +40,7 @@ func (noMeaninglessVoidOperator) Check(ctx *Context, node *shimast.Node) {
 // number` operand still needs the operator to discard the runtime
 // value, so it is left alone.
 func isVoidOnlyType(t *shimchecker.Type) bool {
-  return !slices.ContainsFunc(promiseUnionParts(t), func(part *shimchecker.Type) bool {
+  return !slices.ContainsFunc(unionParts(t), func(part *shimchecker.Type) bool {
     return part.Flags()&shimchecker.TypeFlagsVoid == 0
   })
 }

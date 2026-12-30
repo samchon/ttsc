@@ -8,7 +8,7 @@ import (
  * Verifies a merged identity reports the declaration encountered first.
  *
  * Every diagnostic that names a line for such an identity names this one.
- * `addTypeScriptUnit` creates the unit on the first materialization and returns
+ * `typeScriptScan.addUnit` creates the unit on the first materialization and returns
  * the existing one afterwards, so the reported line is a consequence of
  * statement order rather than a stated rule, and only this case holds it.
  * Making a later declaration win would be a one-line change, and the graph's

@@ -123,7 +123,8 @@ export interface InputObserver {
    * previous spellings for recovery. Current proof can use the `startedAt`
    * observation window when history and scope authority permit; fallback, newly
    * recorded conditions or unavailable history still require disk replay
-   * (samchon/ttsc#1423).
+   * (samchon/ttsc#1423). If an input cannot be registered, the error is thrown
+   * and the owner keeps the inputs it had (#3832).
    *
    * @evidence contracts/common.md#principled-implementation Replacement registers recorded conditions and checks the compile-to-subscribe window; failed delivery retains previous spellings that its exception may omit.
    * @evidence contracts/common.md#clear-and-simple-design One operation updates the owner's conditions instead of exposing separate add/remove steps that could lose shared ownership.

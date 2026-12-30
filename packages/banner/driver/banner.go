@@ -1,25 +1,15 @@
 package banner
 
 import (
-  "bytes"
-  "context"
   _ "embed"
-  "encoding/json"
   "fmt"
-  "os"
-  "os/exec"
   "path/filepath"
-  "runtime"
-  "strconv"
+  "slices"
   "strings"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
-  "github.com/samchon/ttsc/packages/ttsc/driver/compileraliases"
   "github.com/samchon/ttsc/packages/ttsc/driver/configevaluations"
-  "github.com/samchon/ttsc/packages/ttsc/driver/configloaderscratch"
-  "github.com/samchon/ttsc/packages/ttsc/driver/packagemanifest"
-  "github.com/samchon/ttsc/packages/ttsc/driver/resolutioninputs"
-  "github.com/samchon/ttsc/packages/ttsc/driver/windowsjunction"
+  "github.com/samchon/ttsc/packages/ttsc/driver/configloader"
 )
 
 func init() {
@@ -29,34 +19,33 @@ func init() {
 // plugin implements driver.SourcePreamblePlugin for @ttsc/banner.
 type plugin struct{}
 
-// frameworkKeys lists the tsconfig plugin-entry keys that the ttsc host
-// framework owns. They are accepted without error; all other keys are rejected.
-var frameworkKeys = map[string]struct{}{
-  "enabled":   {},
-  "name":      {},
-  "stage":     {},
-  "transform": {},
+// allowedTsconfigKeys lists the tsconfig plugin-entry keys that @ttsc/banner
+// accepts (host framework keys plus the single banner-specific "configFile").
+var allowedTsconfigKeys = []string{
+  "configFile",
+  "enabled",
+  "name",
+  "stage",
+  "transform",
 }
+
+const unsupportedKeyGuidance = `Banner options must be placed in a banner.config.{ts,cts,mts,js,cjs,mjs,json} file. The only accepted key in the tsconfig entry is "configFile" (optional path to the config file).`
 
 // validateBannerConfig rejects any tsconfig plugin entry key that is not a
 // known framework key and is not the single banner-specific "configFile" key.
 func validateBannerConfig(config map[string]any) error {
-  for key := range config {
-    if _, ok := frameworkKeys[key]; ok {
-      continue
-    }
-    if key == "configFile" {
-      continue
-    }
-    return fmt.Errorf(
-      "@ttsc/banner: tsconfig plugin entry contains unsupported key %q. "+
-        "Banner options must be placed in a banner.config.{ts,cts,mts,js,cjs,mjs,json} file. "+
-        "The only accepted key in the tsconfig entry is \"configFile\" (optional path to the config file).",
-      key,
-    )
-  }
-  return nil
+  return driver.ValidatePluginEntryKeys("@ttsc/banner", config, allowedTsconfigKeys, unsupportedKeyGuidance)
 }
+
+// configReader is the source of the module that reads the banner text out of
+// what an executable config exports.
+//
+//go:embed config_reader.cjs
+var configReader string
+
+// configs evaluates the banner configs of this process. The plugin's hook has no
+// owner that outlives one Program, and a value lasts longer.
+var configs = &configloader.Loader{Plugin: "banner", Reader: configReader, Checks: map[string]any{"strict": true}}
 
 // SourcePreamble resolves the banner text from the plugin config and returns it
 // formatted as JSDoc source for the host to prepend before parsing.
@@ -72,18 +61,10 @@ func validateBannerConfig(config map[string]any) error {
 // remapping and removeComments. Discovery probes seven names per ancestor, then
 // parsing and formatting process the config/banner bytes linearly.
 //
-// JSON loads need no child. Executable config uses a child process and TypeScript
-// also owns a temporary directory, removed by defer. The value serves every later
-// Program of this process until an input of the config changes, so an edit of the
-// project starts no child. stderr streams to the parent; stdout has no byte cap and evaluation has no deadline. Cleanup errors
-// are not reported. Successful loader output must carry dependency observations;
-// unsupported public resolution observation is reported separately from input
-// mutation, so fresh evaluation can succeed without claiming reusable inputs.
-//
-// Native paths use filepath; slash conversion is reserved for import/tsconfig
-// spelling. Child arguments are separate from executable paths. A loader's temp
-// directory stays on the config volume, with Windows junctions used when native
-// symlink creation is unavailable.
+// How a config runs, which tools it takes from the project and when its value is
+// reused are rules of configloader.Loader. An observation that the runtime does
+// not support is reported apart from a changed input, so a fresh evaluation can
+// succeed without claiming inputs that a host may reuse it by.
 func (plugin) SourcePreamble(ctx driver.PluginContext) (string, error) {
   preamble, err := parseBanner(ctx.Entry.Config, ctx.Cwd, ctx.Tsconfig, ctx)
   if err != nil {
@@ -99,21 +80,11 @@ func (plugin) SourcePreamble(ctx driver.PluginContext) (string, error) {
   return preamble, nil
 }
 
-// hostInputReporter receives what the resolution of a banner read. A
-// driver.PluginContext is one, so the plugin hands its whole context over and
-// no single report can be left out or exchanged for another.
-type hostInputReporter interface {
-  ReportHostInput(file string)
-  ReportHostInputHash(file string, hash *string)
-  ReportHostInputRealpath(file string, realpath *string)
-  ReportObservationIncomplete()
-}
-
 // parseBanner resolves banner text and formats it as a JSDoc block comment,
 // stripping trailing blank lines first, while forwarding exact config
 // witnesses.
-func parseBanner(config map[string]any, cwd, tsconfigPath string, reporter hostInputReporter) (string, error) {
-  text, err := resolveBannerText(nativeConfigLoaderEdge(), config, cwd, tsconfigPath, reporter)
+func parseBanner(config map[string]any, cwd, tsconfigPath string, reporter configloader.Reporter) (string, error) {
+  text, err := resolveBannerText(config, cwd, tsconfigPath, reporter)
   if err != nil {
     return "", err
   }
@@ -150,16 +121,14 @@ func sanitizeJSDocLine(line string) string {
 // path and loaded; when absent the upward-walk discovery is used. Returns an
 // error when the config is invalid or no banner text can be found.
 //
-// The discovery base directory doubles as the resolution root the config loader
-// anchors its toolchain lookup on; see configToolAnchors. Configuration value
-// loading stays separate from observation capability: an incomplete observation
-// is reported beside the known witnesses, which it neither deletes nor
-// restores, and the evaluated value stays usable.
-func resolveBannerText(edge configLoaderEdge, config map[string]any, cwd, tsconfigPath string, reporter hostInputReporter) (string, error) {
+// The project whose tools run a typed config is the one that the discovery began
+// from. Configuration value loading stays separate from observation capability:
+// an incomplete observation is reported beside the known witnesses, which it
+// neither deletes nor restores, and the evaluated value stays usable.
+func resolveBannerText(config map[string]any, cwd, tsconfigPath string, reporter configloader.Reporter) (string, error) {
   if err := validateBannerConfig(config); err != nil {
     return "", err
   }
-  resolutionRoot := tsconfigBaseDir(cwd, tsconfigPath)
 
   var location string
   if rawConfigFile, ok := config["configFile"]; ok {
@@ -186,8 +155,8 @@ func resolveBannerText(edge configLoaderEdge, config map[string]any, cwd, tsconf
   // A failure has inputs too. A watching host waits for one of them to change,
   // so it must hear about the imported file that is to be repaired
   // (samchon/ttsc#2839).
-  loaded, err := loadBannerConfigFileWithInputs(edge, location, resolutionRoot)
-  reportBannerConfigInputs(loaded, reporter)
+  loaded, err := loadBannerConfig(location, tsconfigBaseDir(cwd, tsconfigPath))
+  configloader.Report(loaded, reporter)
   if err != nil {
     return "", err
   }
@@ -199,6 +168,22 @@ func resolveBannerText(edge configLoaderEdge, config map[string]any, cwd, tsconf
     return "", fmt.Errorf("@ttsc/banner: %s must export an object with a non-empty \"text\" string", location)
   }
   return text, nil
+}
+
+// loadBannerConfig returns the value of the config at location, which must have
+// one of the names that the discovery looks for, with the inputs of its load.
+// bannerTextFromConfigValue validates the value.
+func loadBannerConfig(location, root string) (configevaluations.Evaluation, error) {
+  if !isBannerConfigFileName(filepath.Base(location)) {
+    // The plugin entry alone decides this, and nothing was read.
+    return configevaluations.Evaluation{Complete: true}, fmt.Errorf("@ttsc/banner: config file must be named banner.config.{ts,cts,mts,js,cjs,mjs,json}: %s", location)
+  }
+  return configs.Load(location, root)
+}
+
+// isBannerConfigFileName reports whether name is an allowed banner config file name.
+func isBannerConfigFileName(name string) bool {
+  return slices.Contains(bannerConfigFilenames, name)
 }
 
 // bannerTextFromConfigValue extracts a banner text string from a config value.
@@ -251,31 +236,14 @@ var bannerConfigFilenames = []string{
 // persistent consumer stops serving output built from a config a cold run would
 // no longer choose (samchon/ttsc#1271).
 func findBannerConfigFile(cwd, tsconfigPath string) (string, []driver.ConfigCandidate, error) {
-  discovery := driver.DiscoverConfigFile(tsconfigBaseDir(cwd, tsconfigPath), bannerConfigFilenames)
-  if len(discovery.Matches) > 1 {
-    names := make([]string, len(discovery.Matches))
-    for i, match := range discovery.Matches {
-      names[i] = filepath.Base(match)
-    }
-    return "", discovery.Probed, fmt.Errorf(
-      "@ttsc/banner: multiple banner config files found in %s (%s); set \"configFile\" explicitly in the tsconfig plugin entry",
-      discovery.Directory, strings.Join(names, ", "),
-    )
-  }
-  if len(discovery.Matches) == 1 {
-    return discovery.Matches[0], discovery.Probed, nil
-  }
-  return "", discovery.Probed, nil
+  return driver.DiscoverSingleConfigFile("@ttsc/banner", "banner", tsconfigBaseDir(cwd, tsconfigPath), bannerConfigFilenames)
 }
 
 // resolveBannerConfigPath resolves a config path from the plugin entry.
 // Absolute paths are returned as-is; relative paths are resolved against the
 // tsconfig directory (or cwd when no tsconfig is set).
 func resolveBannerConfigPath(configPath, cwd, tsconfigPath string) string {
-  if filepath.IsAbs(configPath) {
-    return configPath
-  }
-  return filepath.Join(tsconfigBaseDir(cwd, tsconfigPath), configPath)
+  return driver.ResolvePluginConfigPath(configPath, cwd, tsconfigPath)
 }
 
 // tsconfigBaseDir returns the base directory both for resolving an explicit
@@ -287,824 +255,3 @@ func resolveBannerConfigPath(configPath, cwd, tsconfigPath string) string {
 func tsconfigBaseDir(cwd, tsconfigPath string) string {
   return driver.PluginConfigBaseDir(cwd, tsconfigPath)
 }
-
-// loadBannerConfigFileWithInputs loads and evaluates a banner config file and
-// returns its exported value with the input observations of the load. The file
-// must be named banner.config.{ts,cts,mts,js,cjs,mjs,json}; JS/CJS/MJS variants
-// run under Node, TypeScript variants compile and run via ttsx in a temp
-// directory, and JSON files are parsed natively. A process starts only when
-// edge.evaluations holds no current value. The value is validated by
-// bannerTextFromConfigValue, not here. An error comes with the inputs that led
-// to it, and with an incomplete observation when they are unknown.
-//
-// resolutionRoot is the project directory the TypeScript branch anchors its
-// toolchain resolution on when the config file's own ancestry answers nothing;
-// see configToolAnchors. The JSON and JS branches spawn no ttsx and ignore it.
-func loadBannerConfigFileWithInputs(edge configLoaderEdge, location, resolutionRoot string) (configevaluations.Evaluation, error) {
-  if !isBannerConfigFileName(filepath.Base(location)) {
-    // The plugin entry alone decides this, and nothing was read.
-    return configevaluations.Evaluation{Complete: true}, fmt.Errorf("@ttsc/banner: config file must be named banner.config.{ts,cts,mts,js,cjs,mjs,json}: %s", location)
-  }
-  ext := strings.ToLower(filepath.Ext(location))
-  switch ext {
-  case ".json":
-    body, observed, err := configevaluations.ReadConfigFile(location)
-    if err != nil {
-      return observed, fmt.Errorf("@ttsc/banner: read config file %s: %w", location, err)
-    }
-    observed.Value, err = parseBannerJSONConfigFile(location, body)
-    return observed, err
-  case ".js", ".cjs", ".mjs":
-    return edge.evaluations.Evaluate(location, resolutionRoot, func() (configevaluations.Evaluation, error) {
-      output, err := edge.run(bannerScriptConfigLoaderCommand(location))
-      return settleBannerConfigLoader("config file", location, output, err)
-    })
-  }
-  return edge.evaluations.Evaluate(location, resolutionRoot, func() (configevaluations.Evaluation, error) {
-    return loadBannerTypeScriptConfigFileWithInputs(edge, location, resolutionRoot)
-  })
-}
-
-// reportBannerConfigInputs reports every input of one load. An input without a
-// proof is reported by its path alone, which declines its reuse.
-func reportBannerConfigInputs(loaded configevaluations.Evaluation, reporter hostInputReporter) {
-  for _, input := range loaded.Inputs {
-    reporter.ReportHostInput(input)
-    if hash, ok := loaded.Hashes[input]; ok {
-      reporter.ReportHostInputHash(input, hash)
-    }
-    if realpath, ok := loaded.Realpaths[input]; ok {
-      reporter.ReportHostInputRealpath(input, realpath)
-    }
-  }
-  if !loaded.Complete {
-    reporter.ReportObservationIncomplete()
-  }
-}
-
-// isBannerConfigFileName reports whether name is an allowed banner config file name.
-func isBannerConfigFileName(name string) bool {
-  switch name {
-  case "banner.config.json",
-    "banner.config.js",
-    "banner.config.cjs",
-    "banner.config.mjs",
-    "banner.config.ts",
-    "banner.config.cts",
-    "banner.config.mts":
-    return true
-  default:
-    return false
-  }
-}
-
-// parseBannerJSONConfigFile parses a banner config file already read from
-// location. A leading UTF-8 BOM is stripped first so files saved by Windows
-// editors are accepted; object and text validation belong to
-// bannerTextFromConfigValue.
-func parseBannerJSONConfigFile(location string, body []byte) (any, error) {
-  // Strip a leading UTF-8 BOM so files saved by Windows editors round
-  // trip through json.Unmarshal without an opaque "invalid character" failure.
-  body = bytes.TrimPrefix(body, []byte{0xEF, 0xBB, 0xBF})
-  var out any
-  if err := json.Unmarshal(body, &out); err != nil {
-    return nil, fmt.Errorf("@ttsc/banner: parse config file %s: %w", location, err)
-  }
-  return out, nil
-}
-
-// configEvaluation is the CommonJS source of the program both loader processes
-// run the config with.
-//
-//go:embed config_evaluation.cjs
-var configEvaluation string
-
-// configLoaderEdge is everything a config loader does outside this process's
-// memory. nativeConfigLoaderEdge is the one the driver runs with. A unit test
-// passes its own, so it proves the exact request and the reaction to every
-// answer without starting a process.
-type configLoaderEdge struct {
-  // createDirectory creates the private directory of one TypeScript loader.
-  createDirectory func(location string) (string, error)
-  // evaluations keeps the values of earlier processes. nil keeps none.
-  evaluations *configevaluations.Store
-  // linkModules gives a loader directory the node_modules nearest the config.
-  linkModules func(tempDir, sourceDir string) error
-  // run starts a prepared process and returns its standard output at its end.
-  run func(command *exec.Cmd) ([]byte, error)
-  // writeFile writes one file of a loader directory.
-  writeFile func(name string, data []byte, mode os.FileMode) error
-}
-
-// sharedConfigEvaluations belongs to the process, as the plugin's hook has no
-// owner that outlives one Program.
-var sharedConfigEvaluations = &configevaluations.Store{}
-
-func nativeConfigLoaderEdge() configLoaderEdge {
-  return configLoaderEdge{
-    createDirectory: func(location string) (string, error) {
-      return configloaderscratch.CreateLoaderTempDir(location, os.TempDir(), os.Getenv("TTSC_NATIVE_PLUGIN_RECORD_ROOT"), "ttsc-banner-config-")
-    },
-    evaluations: sharedConfigEvaluations,
-    linkModules: linkNearestNodeModules,
-    run:         (*exec.Cmd).Output,
-    writeFile:   os.WriteFile,
-  }
-}
-
-// bannerScriptConfigLoaderCommand builds the Node.js process that evaluates a
-// JS/CJS/MJS banner config file.
-func bannerScriptConfigLoaderCommand(location string) *exec.Cmd {
-  node := os.Getenv("TTSC_NODE_BINARY")
-  if node == "" {
-    node = "node"
-  }
-  // Windows limits the whole process command line to roughly 32 KiB. The
-  // dependency-tracking loader is intentionally larger than that, so keep only
-  // an explicit CommonJS stdin program and remove Node's stdin sentinel before
-  // the loader runs. This preserves the historical process.argv layout seen by
-  // both the loader and the imported user config without using string eval.
-  cmd := exec.Command(node, "--input-type=commonjs", "-", location)
-  cmd.Stdin = strings.NewReader(
-    "process.argv.splice(1, 1);\n(function (module) {\n" + configEvaluation +
-      "\nreturn module.exports;\n})({ exports: {} }).runBannerScriptConfigLoader(\n" +
-      resolutioninputs.CommonJSExpression() + ",\nprocess);\n",
-  )
-  cmd.Env = nodeConfigLoaderEnv(location)
-  // The child's stderr is human output and goes straight to this process's
-  // stderr as it is written. Collecting it only to replay it afterwards is what
-  // made a long evaluation print nothing at all, and what would make a loud one
-  // grow this process's memory without bound.
-  cmd.Stderr = os.Stderr
-  return cmd
-}
-
-// settleBannerConfigLoader turns the end of a loader process into the config it
-// evaluated. kind names the config format in every error.
-//
-// The loader's stack already reached this process's stderr as it ran. What it
-// could not put there is a reason a caller can act on, so that arrives through
-// the payload channel instead, and only a process without one is described by
-// how it ended. The inputs the loader observed come with either error.
-//
-// The answer is the last line of output. A process that the config started may
-// have printed the lines before it (samchon/ttsc#2931).
-func settleBannerConfigLoader(kind, location string, output []byte, failure error) (configevaluations.Evaluation, error) {
-  output = output[bytes.LastIndexByte(output, '\n')+1:]
-  loaded, err := decodeBannerConfigLoaderOutput(output)
-  if failure != nil {
-    if reason := loaderFailureReason(output); reason != "" {
-      return loaded, fmt.Errorf("@ttsc/banner: load %s %s: %s", kind, location, reason)
-    }
-    return loaded, fmt.Errorf("@ttsc/banner: load %s %s: %w", kind, location, failure)
-  }
-  if err != nil {
-    return loaded, fmt.Errorf("@ttsc/banner: parse %s %s output: %w", kind, location, err)
-  }
-  return loaded, nil
-}
-
-// decodeBannerConfigLoaderOutput requires the value and recorder snapshot from
-// the executed loader. Accepting a bare value would report complete dependency
-// observations even though no observations were returned. Missing probe values
-// remain legitimate nullable entries inside the snapshot maps. The error of a
-// loader that named its failure comes with the snapshot it sent.
-func decodeBannerConfigLoaderOutput(output []byte) (configevaluations.Evaluation, error) {
-  var envelope struct {
-    Complete *bool `json:"complete"`
-
-    Error     string             `json:"__ttscLoaderError"`
-    Hashes    map[string]*string `json:"hashes"`
-    Inputs    []string           `json:"inputs"`
-    Realpaths map[string]*string `json:"realpaths"`
-    Value     json.RawMessage    `json:"value"`
-  }
-  if err := json.Unmarshal(output, &envelope); err != nil {
-    return configevaluations.Evaluation{}, err
-  }
-  observed := configevaluations.Evaluation{}
-  if envelope.Complete != nil && envelope.Inputs != nil && envelope.Hashes != nil && envelope.Realpaths != nil {
-    observed = configevaluations.Evaluation{Complete: *envelope.Complete, Hashes: envelope.Hashes, Inputs: envelope.Inputs, Realpaths: envelope.Realpaths}
-  }
-  if envelope.Error != "" {
-    return observed, fmt.Errorf("%s", envelope.Error)
-  }
-  if len(envelope.Value) == 0 || observed.Inputs == nil {
-    return configevaluations.Evaluation{}, fmt.Errorf("config loader must return a value with dependency observations")
-  }
-  if err := json.Unmarshal(envelope.Value, &observed.Value); err != nil {
-    return configevaluations.Evaluation{}, err
-  }
-  return observed, nil
-}
-
-// loadBannerTypeScriptConfigFileWithInputs compiles and runs a TypeScript banner
-// config file using ttsx in a temp directory. A symlink to the nearest
-// node_modules is created so the config file can import its own dependencies. The
-// ttsx build runs with --no-plugins so evaluating the config never triggers the
-// host project's transform/check plugins against the loader tsconfig.
-//
-// Both tools this spawns, the launcher and the compiler handed to it, are
-// resolved from the project rather than from the process environment alone; see
-// configToolAnchors. When TEMP is on another volume, an already-open identity
-// store can hold the loader without changing the config directory's metadata.
-func loadBannerTypeScriptConfigFileWithInputs(edge configLoaderEdge, location, resolutionRoot string) (configevaluations.Evaluation, error) {
-  if !filepath.IsAbs(location) {
-    return configevaluations.Evaluation{}, fmt.Errorf("@ttsc/banner: resolve relative config import %s: expected an absolute config path", location)
-  }
-  tempDir, err := edge.createDirectory(location)
-  if err != nil {
-    return configevaluations.Evaluation{}, fmt.Errorf("@ttsc/banner: create config loader tempdir: %w", err)
-  }
-  defer os.RemoveAll(tempDir)
-
-  loader, tsconfig, err := prepareBannerTypeScriptConfigLoader(edge, tempDir, location)
-  if err != nil {
-    return configevaluations.Evaluation{}, err
-  }
-  output, err := edge.run(bannerTypeScriptConfigLoaderCommand(tempDir, loader, tsconfig, location, resolutionRoot))
-  return settleBannerConfigLoader("TypeScript config file", location, output, err)
-}
-
-// bannerTypeScriptConfigLoaderCommand builds the ttsx process that evaluates a
-// prepared TypeScript loader. The project's compiler is passed explicitly,
-// because the child runs in the loader's directory and cannot find it itself.
-func bannerTypeScriptConfigLoaderCommand(tempDir, loader, tsconfig, location, resolutionRoot string) *exec.Cmd {
-  args := []string{
-    "--project", tsconfig,
-    "--cwd", tempDir,
-    "--cache-dir", filepath.Join(tempDir, "cache"),
-    "--no-plugins",
-  }
-  anchors := configToolAnchors(location, resolutionRoot)
-  if tsgo := resolveConfigTsgo(anchors); tsgo != "" {
-    args = append(args, "--binary", tsgo)
-  }
-  cmd := ttsxCommandContext(context.Background(), anchors, append(args, loader)...)
-  cmd.Env = nodeConfigLoaderEnv(location)
-  // Streamed for the reason bannerScriptConfigLoaderCommand gives.
-  cmd.Stderr = os.Stderr
-  return cmd
-}
-
-// prepareBannerTypeScriptConfigLoader fills the directory of one TypeScript loader:
-// the link to the config's packages, the recorder, the evaluation program, the
-// loader and its tsconfig. The first failure ends it, so no process starts on a
-// partial preparation.
-func prepareBannerTypeScriptConfigLoader(edge configLoaderEdge, tempDir, location string) (string, string, error) {
-  if err := edge.linkModules(tempDir, filepath.Dir(location)); err != nil {
-    return "", "", err
-  }
-
-  loader := filepath.Join(tempDir, "loader.mts")
-  tsconfig := filepath.Join(tempDir, "tsconfig.json")
-  importSpecifier, err := relativeImportSpecifier(tempDir, location)
-  if err != nil {
-    return "", "", err
-  }
-  recorder := filepath.Join(tempDir, "ttsc-resolution-inputs.cjs")
-  if err := edge.writeFile(recorder, []byte(resolutioninputs.Recorder), 0o644); err != nil {
-    return "", "", fmt.Errorf("@ttsc/banner: write config loader: %w", err)
-  }
-  evaluation := filepath.Join(tempDir, "ttsc-config-evaluation.cjs")
-  if err := edge.writeFile(evaluation, []byte(configEvaluation), 0o644); err != nil {
-    return "", "", fmt.Errorf("@ttsc/banner: write config loader: %w", err)
-  }
-  if err := edge.writeFile(loader, []byte(bannerTypeScriptConfigLoaderSource(importSpecifier, recorder, evaluation)), 0o644); err != nil {
-    return "", "", fmt.Errorf("@ttsc/banner: write config loader: %w", err)
-  }
-  if err := edge.writeFile(tsconfig, []byte(typeScriptConfigLoaderTsconfig(loader, location, tempDir)), 0o644); err != nil {
-    return "", "", fmt.Errorf("@ttsc/banner: write config loader tsconfig: %w", err)
-  }
-  return loader, tsconfig, nil
-}
-
-// bannerTypeScriptConfigLoaderSource returns the source of the module ttsx runs to
-// evaluate a TypeScript banner config. importSpecifier names the config relative to
-// that module. recorder and evaluation are the absolute paths of the two
-// CommonJS files written beside it, required before any resolution hook is
-// installed, so neither is an input of the config.
-//
-// Nothing is awaited at the top level: the loader tsconfig's "module" follows
-// the config's own package, and TS1378 rejects top-level await under a CommonJS
-// module option however this .mts file emits. runBannerConfigLoader ends the
-// process itself on a failure.
-func bannerTypeScriptConfigLoaderSource(importSpecifier, recorder, evaluation string) string {
-  literal := func(text string) string {
-    encoded, _ := json.Marshal(text)
-    return string(encoded)
-  }
-  return fmt.Sprintf(`// @ts-nocheck
-import { createRequire } from "node:module";
-
-const recorder = %[2]s;
-const evaluation = %[3]s;
-createRequire(evaluation)(evaluation).runBannerConfigLoader(
-  createRequire(recorder)(recorder),
-  process,
-  () => import(%[1]s),
-);
-`, literal(importSpecifier), literal(recorder), literal(evaluation))
-}
-
-// typeScriptConfigLoaderTsconfig returns the JSON content of a tsconfig that
-// compiles loader and location together so ttsx can execute the loader.
-func typeScriptConfigLoaderTsconfig(loader, location, outDir string) string {
-  content := map[string]any{
-    "compilerOptions": map[string]any{
-      "allowImportingTsExtensions": true,
-      // The config is a Node module, so Node's rule decides its format: the
-      // nearest package.json "type" above it. Hardcoding one answer ran every
-      // ambiguous `.ts` config as ESM and broke __dirname in an ordinary
-      // CommonJS package (#1069). moduleResolution stays "bundler", which tsgo
-      // accepts for both kinds, so extensionless relative imports keep
-      // resolving either way.
-      "module":                          configModuleOption(location),
-      "moduleResolution":                "bundler",
-      "jsx":                             "preserve",
-      "outDir":                          filepath.ToSlash(filepath.Join(outDir, "out")),
-      "rewriteRelativeImportExtensions": true,
-      "rootDir":                         loaderRootDir(outDir),
-      "skipLibCheck":                    true,
-      "strict":                          true,
-      "target":                          "ES2022",
-      // TypeScript 7 includes no ambient type package unless "types" asks for
-      // it, and this Program extends nothing, so without the wildcard a config
-      // could not name a single Node global (#1069). The loader directory links
-      // the config's nearest node_modules, so the default typeRoots walk finds
-      // exactly what the project installed.
-      "types": []string{"*"},
-    },
-    "files": []string{
-      filepath.ToSlash(loader),
-      filepath.ToSlash(location),
-    },
-  }
-  body, _ := json.MarshalIndent(content, "", "  ")
-  return string(body)
-}
-
-// ttsc:config-loader-shared begin
-//
-// One policy in three Go copies: everything between these markers is
-// duplicated verbatim in packages/lint/linthost/config.go,
-// packages/banner/driver/banner.go and packages/strip/driver/config.go. #1169
-// decided against extracting it, so a change to one copy must be made to all
-// three.
-//
-// The code between the markers must stay identical. Comments may differ, the
-// `@ttsc/<pkg>:` error prefix may differ, and @ttsc/strip spells each name with
-// a `strip` prefix. Anything package-specific belongs outside the markers.
-
-// configModuleOption returns the loader tsconfig's "module" for a config file:
-// the module kind Node itself would give that file.
-//
-// An explicit .cts/.cjs or .mts/.mjs extension already decides the emit format
-// on its own, so those keep the ES-module setting and let the extension win —
-// the same precedence tsgo applies. Everything ambiguous walks up for the
-// nearest package.json "type", exactly as Node does when it loads the file.
-func configModuleOption(location string) string {
-  switch strings.ToLower(filepath.Ext(location)) {
-  case ".ts", ".tsx", ".js":
-    if packagemanifest.NearestType(location) == "commonjs" {
-      return "CommonJS"
-    }
-  }
-  return "ESNext"
-}
-
-// loaderRootDir returns the widest rootDir that still contains the loader
-// tsconfig's inputs: the volume root of the loader temp dir (`C:/` on
-// Windows, `/` elsewhere). A literal "/" is not an ancestor of drive-letter
-// paths, so tsgo rejects every input with TS6059 (#299, #304). The temp dir
-// is created on the same volume as the config file (see loaderTempBase), so
-// its volume root spans both `files` entries.
-func loaderRootDir(outDir string) string {
-  vol := filepath.VolumeName(outDir)
-  if vol == "" {
-    return "/"
-  }
-  return filepath.ToSlash(vol + `\`)
-}
-
-// resolveDirLink chases a directory that is itself a symlink or NTFS junction
-// to its target (bounded against link cycles). os.Readlink is the probe:
-// it resolves junctions, which report neither ModeSymlink nor an
-// EvalSymlinks-traversable path.
-func resolveDirLink(dir string) string {
-  for i := 0; i < 8; i++ {
-    target, err := os.Readlink(dir)
-    if err != nil {
-      return dir
-    }
-    if !filepath.IsAbs(target) {
-      target = filepath.Join(filepath.Dir(dir), target)
-    }
-    dir = target
-  }
-  return dir
-}
-
-// realpathIfPossible resolves location through its symlinks, and returns it
-// unchanged when it cannot be evaluated (a path that does not exist, or an
-// NTFS junction filepath.EvalSymlinks refuses to traverse).
-func realpathIfPossible(location string) string {
-  real, err := filepath.EvalSymlinks(location)
-  if err != nil {
-    return location
-  }
-  return real
-}
-
-// Both tools the TypeScript config evaluator needs — the `ttsx` launcher it
-// spawns and the native compiler it hands that launcher — are resolved from
-// the project being compiled, with an explicit environment variable winning
-// and a last resort that invents no path.
-//
-// No automated check holds the three Go copies identical: a change lands in
-// all three by hand, and each package's own config-loader tests exercise it.
-// The JS original — `resolveConfigTsgo` / `resolveTtsxLauncher` in
-// packages/lint/src/index.ts — is a fourth copy in another language; what it
-// owes is that both policies stay describable in one sentence.
-//
-// The environment alone is the wrong place to ask. `ttsx` exports
-// TTSC_TSGO_BINARY and TTSC_TTSX_BINARY to its own descendants, so a host
-// launched under `ttsx` inherited both and a host launched any other way
-// inherited neither. The shipped `ttscserver` binary invoked with its
-// documented `--tsgo <path>` flag keeps that path in a local and exports
-// nothing, and an embedder of the driver package exports nothing either. For
-// those the evaluator spawned a bare `ttsx` that only a global install puts on
-// PATH, and, past that, a compiler-less child that aborted with
-// `ttsc: typescript is required` before a line of the config was read.
-//
-// configToolAnchors lists the file paths those resolutions walk upward from,
-// in order: the config file being evaluated, then the resolution root's
-// manifest. The config comes first because it is the file whose own
-// installation decides which toolchain the config's imports were written
-// against; the resolution root answers for a config that lives outside the
-// project tree (a `configFile` pointed at a shared package), and for one
-// discovered above a workspace that installs its own toolchain.
-func configToolAnchors(configPath, resolutionRoot string) []string {
-  anchors := make([]string, 0, 2)
-  if strings.TrimSpace(configPath) != "" {
-    anchors = append(anchors, configPath)
-  }
-  if strings.TrimSpace(resolutionRoot) != "" {
-    anchors = append(anchors, filepath.Join(resolutionRoot, "package.json"))
-  }
-  return anchors
-}
-
-// resolveConfigTsgo returns the native TypeScript compiler the evaluator hands
-// its ttsx child through `--binary`, or "" to leave the child resolving for
-// itself.
-//
-// The child runs with `--cwd <ephemeral loader dir>`, so it cannot discover
-// `typescript` the way an ordinary invocation does: linkNearestNodeModules is
-// the only thing that puts the project's modules within its reach, and it links
-// nothing when the config's ancestry carries no node_modules. An explicit
-// TTSC_TSGO_BINARY still wins, so an embedder that pins a compiler keeps
-// pinning it. "" is the unchanged last resort: a project that cannot answer
-// here could not answer inside the child either, and the child's own diagnostic
-// is the one that names the missing package.
-func resolveConfigTsgo(anchors []string) string {
-  if explicit := strings.TrimSpace(os.Getenv("TTSC_TSGO_BINARY")); explicit != "" {
-    return explicit
-  }
-  for _, anchor := range anchors {
-    if binary := tsgoBinaryFrom(anchor); binary != "" {
-      return binary
-    }
-  }
-  return ""
-}
-
-// tsgoBinaryFrom returns the platform compiler executable of the `typescript`
-// install `anchor` can see, or "" when this anchor reaches neither the package
-// nor its platform dependency.
-//
-// Mirrors resolveTsgo.ts so the Go plugin and the JS launcher name one file:
-// declared npm aliases before `typescript`, then the native platform package
-// resolved from that manifest, then `lib/tsc` inside it.
-//
-// The install is chased to its real directory before the second hop, because
-// Node resolves a module's own dependencies from its real location. pnpm keeps
-// the real `typescript` directory in its content-addressed store with the
-// platform package beside it and leaves a link in the project's node_modules,
-// so a walk that started at the link would climb straight past the platform
-// package. NTFS junctions defeat filepath.EvalSymlinks, so the link component
-// is chased by hand first, the same order loaderTempBase uses.
-func tsgoBinaryFrom(anchor string) string {
-  names, err := compileraliases.Names(anchor)
-  if err != nil {
-    return ""
-  }
-  manifest := ""
-  for _, name := range names {
-    if name == "typescript" && manifest != "" {
-      break
-    }
-    candidate := nodePackageManifestFrom(anchor, name)
-    if candidate == "" {
-      continue
-    }
-    body, err := os.ReadFile(candidate)
-    var metadata struct {
-      Name    string `json:"name"`
-      Version string `json:"version"`
-    }
-    if err != nil || packagemanifest.Unmarshal(body, &metadata) != nil {
-      return ""
-    }
-    major, err := strconv.Atoi(strings.SplitN(metadata.Version, ".", 2)[0])
-    if err == nil && major < 7 {
-      continue
-    }
-    if name != "typescript" && (metadata.Name != "typescript" || err != nil) {
-      continue
-    }
-    if manifest != "" && realpathIfPossible(resolveDirLink(filepath.Dir(manifest))) != realpathIfPossible(resolveDirLink(filepath.Dir(candidate))) {
-      return ""
-    }
-    manifest = candidate
-  }
-  if manifest == "" {
-    return ""
-  }
-  packageDir := realpathIfPossible(resolveDirLink(filepath.Dir(manifest)))
-  platform, arch := nodePlatformPair()
-  return platformCompilerFrom(packageDir, platform, arch)
-}
-
-// platformCompilerFrom returns the compiler executable in the platform package that
-// the TypeScript install at packageDir resolves for one npm platform pair, or ""
-// when the package or its executable is missing.
-func platformCompilerFrom(packageDir, platform, arch string) string {
-  platformManifest := nodePackageManifestFrom(
-    filepath.Join(packageDir, "package.json"),
-    "@typescript/typescript-"+platform+"-"+arch,
-  )
-  if platformManifest == "" {
-    return ""
-  }
-  name := "tsc"
-  if platform == "win32" {
-    name = "tsc.exe"
-  }
-  binary := filepath.Join(filepath.Dir(platformManifest), "lib", name)
-  if stat, err := os.Stat(binary); err != nil || stat.IsDir() {
-    return ""
-  }
-  return binary
-}
-
-// resolveTtsxLauncher returns the launcher ttsxCommandContext spawns.
-//
-// An explicit TTSC_TTSX_BINARY wins. Otherwise the launcher is derived from the
-// `ttsc` installation one of the anchors can see, because a bare command name
-// only works when a bin link happens to be on PATH — which it is for a global
-// install and is not for the ordinary project-local one. The bare `"ttsx"` name
-// remains the unchanged last resort for an installation no anchor reaches.
-func resolveTtsxLauncher(anchors []string) string {
-  if explicit := strings.TrimSpace(os.Getenv("TTSC_TTSX_BINARY")); explicit != "" {
-    return explicit
-  }
-  for _, anchor := range anchors {
-    if launcher := ttsxLauncherFrom(anchor); launcher != "" {
-      return launcher
-    }
-  }
-  return "ttsx"
-}
-
-// ttsxLauncherFrom returns `lib/launcher/ttsx.js` of the `ttsc` install
-// `anchor` can see, or "" when this anchor reaches no such install. Only the
-// manifest is an exported subpath, so the launcher is derived from where the
-// manifest resolved rather than requested as a subpath of its own.
-func ttsxLauncherFrom(anchor string) string {
-  manifest := nodePackageManifestFrom(anchor, "ttsc")
-  if manifest == "" {
-    return ""
-  }
-  launcher := filepath.Join(filepath.Dir(manifest), "lib", "launcher", "ttsx.js")
-  if stat, err := os.Stat(launcher); err != nil || stat.IsDir() {
-    return ""
-  }
-  return launcher
-}
-
-// nodePackageManifestFrom resolves `<pkg>/package.json` the way Node's
-// require.resolve does from the FILE `anchor`: walk upward from the anchor's
-// directory and return the first `<dir>/node_modules/<pkg>/package.json` that
-// exists. The anchor is treated as a file path, so its own directory is the
-// first candidate's parent, and it need not exist — Node derives the search
-// paths from the string alone.
-//
-// A directory already named `node_modules` contributes no candidate of its own,
-// matching Module._nodeModulePaths, so nothing ever resolves through
-// `node_modules/node_modules`.
-//
-// A relative anchor is resolved against the process directory before the walk,
-// again matching Node. Walking a relative path instead would terminate at "."
-// after one step and silently answer nothing for a config named relatively.
-func nodePackageManifestFrom(anchor, pkg string) string {
-  if strings.TrimSpace(anchor) == "" || pkg == "" {
-    return ""
-  }
-  if absolute, err := filepath.Abs(anchor); err == nil {
-    anchor = absolute
-  }
-  dir := filepath.Dir(filepath.Clean(anchor))
-  for {
-    if filepath.Base(dir) != "node_modules" {
-      candidate := filepath.Join(dir, "node_modules", filepath.FromSlash(pkg), "package.json")
-      if stat, err := os.Stat(candidate); err == nil && !stat.IsDir() {
-        return candidate
-      }
-    }
-    parent := filepath.Dir(dir)
-    if parent == dir {
-      return ""
-    }
-    dir = parent
-  }
-}
-
-// nodePlatformPair is nodePlatformPairFor applied to this build's own target.
-func nodePlatformPair() (string, string) {
-  return nodePlatformPairFor(runtime.GOOS, runtime.GOARCH)
-}
-
-// nodePlatformPairFor maps a Go build target onto the `process.platform` and
-// `process.arch` pair npm spells a platform package with, so the package name
-// this plugin resolves is the same one the JS launcher resolves.
-//
-// Only the members whose two vocabularies disagree are mapped. Every other
-// value is identical on both sides and passes through, which keeps a target
-// neither side publishes yet resolvable rather than silently wrong, and keeps
-// this from becoming a list that has to grow with every new port.
-func nodePlatformPairFor(goos, goarch string) (string, string) {
-  platform := goos
-  switch platform {
-  case "windows":
-    platform = "win32"
-  case "solaris":
-    platform = "sunos"
-  }
-  arch := goarch
-  switch arch {
-  case "amd64":
-    arch = "x64"
-  case "386":
-    arch = "ia32"
-  case "ppc64le":
-    arch = "ppc64"
-  }
-  return platform, arch
-}
-
-// ttsxCommandContext is the context-bound variant used by config loaders. It
-// carries no deadline: evaluating a user config is the user's own code running,
-// and how long that is allowed to take is not this binary's decision.
-//
-// `anchors` are the file paths the launcher is resolved from; see
-// resolveTtsxLauncher.
-func ttsxCommandContext(ctx context.Context, anchors []string, args ...string) *exec.Cmd {
-  ttsx := resolveTtsxLauncher(anchors)
-  if shouldRunTtsxThroughNode(ttsx) {
-    node := os.Getenv("TTSC_NODE_BINARY")
-    if node == "" {
-      node = "node"
-    }
-    return exec.CommandContext(ctx, node, append([]string{ttsx}, args...)...)
-  }
-  return exec.CommandContext(ctx, ttsx, args...)
-}
-
-// shouldRunTtsxThroughNode reports whether binary has a script file extension
-// and therefore must be launched via node rather than executed directly.
-func shouldRunTtsxThroughNode(binary string) bool {
-  switch strings.ToLower(filepath.Ext(binary)) {
-  case ".js", ".cjs", ".mjs", ".ts", ".cts", ".mts":
-    return true
-  default:
-    return false
-  }
-}
-
-// nodeConfigLoaderEnv builds an environment slice for the config-loader Node
-// process. It prepends the nearest node_modules directory to NODE_PATH so
-// the config file can resolve its own package dependencies.
-func nodeConfigLoaderEnv(location string) []string {
-  env := os.Environ()
-  parts := make([]string, 0, 2)
-  if nodeModules := findNearestNodeModules(filepath.Dir(location)); nodeModules != "" {
-    parts = append(parts, nodeModules)
-  }
-  if existing := os.Getenv("NODE_PATH"); existing != "" {
-    parts = append(parts, existing)
-  }
-  if len(parts) == 0 {
-    return env
-  }
-  return setEnv(env, "NODE_PATH", strings.Join(parts, string(os.PathListSeparator)))
-}
-
-// linkNearestNodeModules creates a node_modules symlink inside tempDir pointing
-// to the nearest node_modules ancestor of sourceDir. Does nothing when none is found.
-func linkNearestNodeModules(tempDir, sourceDir string) error {
-  nodeModules := findNearestNodeModules(sourceDir)
-  if nodeModules == "" {
-    return nil
-  }
-  return linkNodeModules(runtime.GOOS, nodeModules, filepath.Join(tempDir, "node_modules"), os.Symlink, createWindowsJunction)
-}
-
-// linkNodeModules makes link name the directory nodeModules. A Windows account may
-// lack the privilege for a symbolic link, so there a junction replaces a refused
-// one. Both ways to link are parameters, because no machine refuses one on demand.
-func linkNodeModules(goos, nodeModules, link string, symlink, junction func(string, string) error) error {
-  err := symlink(nodeModules, link)
-  if err == nil {
-    return nil
-  }
-  if goos == "windows" {
-    jerr := junction(link, nodeModules)
-    if jerr == nil {
-      return nil
-    }
-    err = fmt.Errorf("%w (junction fallback: %v)", err, jerr)
-  }
-  return fmt.Errorf("@ttsc/banner: link config node_modules %s: %w", nodeModules, err)
-}
-
-// createWindowsJunction creates a directory junction on Windows.
-func createWindowsJunction(link, target string) error {
-  return windowsjunction.Create(link, target)
-}
-
-// findNearestNodeModules walks up from start looking for a node_modules directory.
-// Returns the absolute path of the first match, or "" when none is found.
-func findNearestNodeModules(start string) string {
-  dir := filepath.Clean(start)
-  for {
-    candidate := filepath.Join(dir, "node_modules")
-    if stat, err := os.Stat(candidate); err == nil && stat.IsDir() {
-      return candidate
-    }
-    parent := filepath.Dir(dir)
-    if parent == dir {
-      return ""
-    }
-    dir = parent
-  }
-}
-
-// relativeImportSpecifier returns a "./" or "../"-prefixed slash-separated
-// import specifier for location relative to fromDir.
-func relativeImportSpecifier(fromDir, location string) (string, error) {
-  relative, err := filepath.Rel(fromDir, location)
-  if err != nil {
-    return "", fmt.Errorf("@ttsc/banner: resolve relative config import %s: %w", location, err)
-  }
-  relative = filepath.ToSlash(relative)
-  if strings.HasPrefix(relative, "../") || strings.HasPrefix(relative, "./") {
-    return relative, nil
-  }
-  return "./" + relative, nil
-}
-
-// setEnv updates env with key=value. If the key already exists its entry is
-// replaced in-place; otherwise the entry is appended to the returned slice.
-func setEnv(env []string, key, value string) []string {
-  prefix := key + "="
-  for i, entry := range env {
-    if strings.HasPrefix(entry, prefix) {
-      env[i] = prefix + value
-      return env
-    }
-  }
-  return append(env, prefix+value)
-}
-
-// loaderFailureReason reads the failure envelope a config loader writes to its
-// payload channel when it stops on an error it can name.
-//
-// The loader's stack goes to this process's stderr as it runs, which is where a
-// reader wants it. But the *reason* — "config file must export an object with a
-// non-empty text string" — is a fact about the user's config, and a caller
-// deserves it in the error rather than having to go find it in the log. So it
-// travels as data through the same stdout the payload uses, and only a
-// well-formed envelope is honoured: anything else leaves the process status to
-// speak for itself.
-func loaderFailureReason(output []byte) string {
-  var envelope struct {
-    Message string `json:"__ttscLoaderError"`
-  }
-  if json.Unmarshal(output, &envelope) != nil {
-    return ""
-  }
-  return strings.TrimSpace(envelope.Message)
-}
-
-// ttsc:config-loader-shared end

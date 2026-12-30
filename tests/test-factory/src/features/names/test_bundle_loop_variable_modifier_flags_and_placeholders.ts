@@ -1,9 +1,7 @@
 import { TestValidator } from "@nestia/e2e";
+import ts from "ts-legacy";
 
-import factory, {
-  SyntaxKind,
-  TsPrinter,
-} from "../../../../../packages/factory/src/index";
+import factory, { TsPrinter } from "../../../../../packages/factory/src/index";
 import { id, print } from "../../internal/helpers";
 
 /**
@@ -18,11 +16,13 @@ import { id, print } from "../../internal/helpers";
  *
  * 1. Print a two-file bundle and the loop variable.
  * 2. Copy an identifier into a string literal and print the JSX name nodes.
- * 3. Print the placeholder node and expand three modifier masks.
+ * 3. Print the placeholder node and expand three authored modifier masks.
+ * 4. Expand every flag alone, all of them at once and an unknown bit, and compare
+ *    with the pinned legacy factory.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls createBundle, createLoopVariable, createStringLiteralFromNode, createJsxNamespacedName, createJsxSpreadAttribute, createNotEmittedStatement and createModifiersFromModifierFlags, comparing printed text or printed modifier tokens.
- * @evidence contracts/testing.md#independent-expectations Expected texts follow each builder's documentation (blank line between files, `_i`, quoted copy, `a:b`, `{...props}`, empty output); the mask 32|4096 is the legacy Export|Const value and expands to export then const.
- * @evidence contracts/testing.md#distinguishing-cases A single and a combined mask, a zero mask, a bundle of two files, a name copied from an identifier, and empty versus non-empty printed output contrast.
+ * @evidence contracts/testing.md#independent-expectations Expected texts follow each builder's documentation (blank line between files, `_i`, quoted copy, `a:b`, `{...props}`, empty output); the mask 32|4096 is the legacy Export|Const value and expands to export then const, and the pinned legacy factory gives the keywords of every other mask.
+ * @evidence contracts/testing.md#distinguishing-cases Every single flag, all flags together, an unknown bit, a zero mask, a bundle of two files, a name copied from an identifier, and empty versus non-empty printed output contrast.
  * @evidence contracts/testing.md#execution-ownership Factory unit entry calling the builders and TsPrinter in process.
  */
 export const test_bundle_loop_variable_modifier_flags_and_placeholders =
@@ -69,6 +69,16 @@ export const test_bundle_loop_variable_modifier_flags_and_placeholders =
       factory.createModifiersFromModifierFlags(256)?.map((m) => print(m)),
       ["static"],
     );
+    // The pinned compiler's own factory gives the keywords and their order.
+    const flags = Array.from({ length: 15 }, (_, bit) => 1 << bit);
+    for (const mask of [...flags, (1 << 15) - 1, 1 << 20])
+      TestValidator.equals(
+        `mask ${mask}`,
+        factory.createModifiersFromModifierFlags(mask)?.map((m) => print(m)),
+        ts.factory
+          .createModifiersFromModifierFlags(mask)
+          ?.map((m) => ts.tokenToString(m.kind)!),
+      );
     TestValidator.equals(
       "zero mask",
       factory.createModifiersFromModifierFlags(0),

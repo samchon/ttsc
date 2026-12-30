@@ -26,7 +26,7 @@ import (
  *
  * @evidence contracts/testing.md#behavioral-verification decodeGraphConfig accepts Swagger and Prisma references with requireReview and each returned claim's first policy must carry true.
  * @evidence contracts/testing.md#independent-expectations Both supported reference kinds permit the literal review flag; parsed booleans and absence of problems are independent expectations.
- * @evidence contracts/testing.md#distinguishing-cases The two historically refused kinds share one decode call. The loop does not independently assert a two-claim result count, and no external parser is run.
+ * @evidence contracts/testing.md#distinguishing-cases The two historically refused kinds share one decode call. The count of two shows that the loop judges both, and no external parser is run.
  * @evidence contracts/testing.md#execution-ownership TestRequireReviewDecodesOnEveryReferenceKind is a selectable native Go unit entry exercising the owning operations named in its behavioral answer in-process. Its direct fixture values and local comparisons require no installed artifact or product process.
  */
 func TestRequireReviewDecodesOnEveryReferenceKind(t *testing.T) {
@@ -52,9 +52,12 @@ func TestRequireReviewDecodesOnEveryReferenceKind(t *testing.T) {
   if len(problems) != 0 {
     t.Fatalf("expected no configuration problem, got:\n%s", strings.Join(problems, "\n"))
   }
+  if len(config.Claims) != 2 {
+    t.Fatalf("decoded %d claims, want 2", len(config.Claims))
+  }
   for index, claim := range config.Claims {
     if !claim.References[0].Policy.RequireReview {
-      t.Fatalf("claim %d decoded requireReview as false", index+1)
+      t.Errorf("claim %d decoded requireReview as false", index+1)
     }
   }
 }

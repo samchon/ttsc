@@ -19,11 +19,11 @@ func runBoundaryRule(t *testing.T, ruleName, sourcePath, source, optsJSON string
     writeFile(t, filepath.Join(root, filepath.FromSlash(rel)), text)
   }
   file := parseTSFile(t, fullSourcePath, source)
-  resolver := InlineRuleResolver{
-    Rules:   RuleConfig{ruleName: SeverityError},
-    Options: RuleOptionsMap{ruleName: json.RawMessage(optsJSON)},
+  engine, err := newRuleSnapshotEngine(ruleName, json.RawMessage(optsJSON))
+  if err != nil {
+    t.Fatalf("%s: %v", ruleName, err)
   }
-  findings := NewEngineWithResolver(resolver).Run([]*shimast.SourceFile{file}, nil)
+  findings := engine.Run([]*shimast.SourceFile{file}, nil)
   recordFindingBehavioralWitnesses(t, findings, behavioralWitnessProject)
   return findings
 }
@@ -70,12 +70,30 @@ func runBoundaryRuleProgram(
   compilerOptions map[string]any,
 ) []*Finding {
   t.Helper()
-  root := t.TempDir()
+  return runBoundaryRuleProgramIn(t, t.TempDir(), ruleName, sourcePath, source, optsJSON, extraFiles, compilerOptions)
+}
+
+// runBoundaryRuleProgramIn is runBoundaryRuleProgram for a root that already
+// holds what extraFiles cannot say, such as a link. A JSON file is written, and
+// only an import brings it into the Program.
+func runBoundaryRuleProgramIn(
+  t *testing.T,
+  root string,
+  ruleName string,
+  sourcePath string,
+  source string,
+  optsJSON string,
+  extraFiles map[string]string,
+  compilerOptions map[string]any,
+) []*Finding {
+  t.Helper()
   files := make([]string, 0, len(extraFiles)+1)
   files = append(files, filepath.ToSlash(sourcePath))
   writeFile(t, filepath.Join(root, filepath.FromSlash(sourcePath)), source)
   for relative, text := range extraFiles {
-    files = append(files, filepath.ToSlash(relative))
+    if filepath.Ext(relative) != ".json" {
+      files = append(files, filepath.ToSlash(relative))
+    }
     writeFile(t, filepath.Join(root, filepath.FromSlash(relative)), text)
   }
   sort.Strings(files)
@@ -121,8 +139,11 @@ func runBoundaryRuleProgram(
   if len(diagnostics) != 0 {
     t.Fatalf("%s loadProgram diagnostics: %+v", ruleName, diagnostics)
   }
-  if program == nil || !engine.NeedsTypeChecker() {
-    t.Fatalf("%s requires a Program and its checker", ruleName)
+  if program == nil {
+    t.Fatalf("%s requires a Program", ruleName)
+  }
+  if engine.NeedsTypeChecker() {
+    t.Errorf("%s asks for a checker", ruleName)
   }
   return program.runLintCycle(engine)
 }

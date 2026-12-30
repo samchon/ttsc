@@ -90,28 +90,29 @@ export function createViteServeInputWatch(
   const groups = new Map<string, InputGroup>();
   const observer = createInputObserver(
     ({ invalidate, reload, reloadInputs }) => {
-      if (server === undefined) return;
-      const affected = new Set<string>();
-      for (const owner of reload) {
-        const group = groups.get(owner);
-        if (group === undefined) {
-          affected.add(owner);
-          continue;
-        }
-        group.needsRegistration = true;
-        const files = reloadInputs?.get(owner);
-        for (const importer of group.importers.keys())
-          if (files === undefined || dependsOn(group, importer, files)) {
-            affected.add(importer);
-            group.importers.set(importer, true);
+      if (server !== undefined) {
+        const affected = new Set<string>();
+        for (const owner of reload) {
+          const group = groups.get(owner);
+          if (group === undefined) {
+            affected.add(owner);
+            continue;
           }
+          group.needsRegistration = true;
+          const files = reloadInputs?.get(owner);
+          for (const importer of group.importers.keys())
+            if (files === undefined || dependsOn(group, importer, files)) {
+              affected.add(importer);
+              group.importers.set(importer, true);
+            }
+        }
+        if (affected.size !== 0) reloadImporters(server, affected);
+        if (invalidate.size !== 0)
+          invalidateImporters(
+            server,
+            new Set([...invalidate].filter((owner) => !affected.has(owner))),
+          );
       }
-      if (affected.size !== 0) reloadImporters(server, affected);
-      if (invalidate.size !== 0)
-        invalidateImporters(
-          server,
-          new Set([...invalidate].filter((owner) => !affected.has(owner))),
-        );
     },
     operations,
     true,

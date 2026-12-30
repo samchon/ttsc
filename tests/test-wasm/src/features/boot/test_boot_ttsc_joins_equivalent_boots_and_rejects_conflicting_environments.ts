@@ -1,8 +1,4 @@
-import {
-  BootTtscWorkerTerminationError,
-  bootTtsc,
-  createMemFS,
-} from "@ttsc/wasm";
+import { BootTtscWorkerTerminationError, createMemFS } from "@ttsc/wasm";
 import assert from "node:assert/strict";
 
 import { FAKE_API, withBootStubs } from "../../internal/bootHarness";
@@ -45,6 +41,7 @@ export const test_boot_ttsc_joins_equivalent_boots_and_rejects_conflicting_envir
     await withBootStubs(
       joinApi,
       {
+        locationHref: "https://playground.example/app/worker.js",
         onFetch: async () => {
           fetches++;
           await released;
@@ -56,40 +53,40 @@ export const test_boot_ttsc_joins_equivalent_boots_and_rejects_conflicting_envir
           return new Promise<void>(() => undefined);
         },
       },
-      async () => {
+      async ({ boot }) => {
         const host = createMemFS();
-        const first = bootTtsc({
+        const first = boot({
           apiName: joinApi,
-          wasmUrl: "http://local/join/a.wasm",
+          wasmUrl: "https://playground.example/join/a.wasm",
           host,
         });
         assert.equal(
-          bootTtsc({ apiName: joinApi, wasmUrl: "/join/a.wasm" }),
+          boot({ apiName: joinApi, wasmUrl: "/join/a.wasm" }),
           first,
           "a relative spelling joins the absolute one",
         );
         assert.equal(
-          bootTtsc({
+          boot({
             apiName: joinApi,
-            wasmUrl: "http://local/join/./b/../a.wasm",
+            wasmUrl: "../join/./b/../a.wasm",
             host,
           }),
           first,
-          "dot segments resolve before the comparison",
+          "dot segments resolve against locationHref before the comparison",
         );
         await assert.rejects(
-          bootTtsc({
+          boot({
             apiName: joinApi,
-            wasmUrl: "http://local/join/a.wasm",
+            wasmUrl: "https://playground.example/join/a.wasm",
             host: createMemFS(),
           }),
           /already bound to a different host or wasm_exec\.js URL/,
         );
         await assert.rejects(
-          bootTtsc({
+          boot({
             apiName: joinApi,
-            wasmUrl: "http://local/join/a.wasm",
-            wasmExecUrl: "http://local/other/wasm_exec.js",
+            wasmUrl: "https://playground.example/join/a.wasm",
+            wasmExecUrl: "https://playground.example/other/wasm_exec.js",
           }),
           /already bound to a different host or wasm_exec\.js URL/,
         );
@@ -111,12 +108,11 @@ export const test_boot_ttsc_joins_equivalent_boots_and_rejects_conflicting_envir
           return new Promise<void>(() => undefined);
         },
       },
-      async () => {
-        const g = globalThis as Record<string, unknown>;
+      async ({ boot, globals }) => {
         const foreign = { owner: "someone else" };
-        g.fs = foreign;
+        globals.fs = foreign;
         await assert.rejects(
-          bootTtsc({
+          boot({
             apiName: foreignApi,
             wasmUrl: "http://local/foreign.wasm",
           }),
@@ -129,9 +125,13 @@ export const test_boot_ttsc_joins_equivalent_boots_and_rejects_conflicting_envir
             return true;
           },
         );
-        assert.equal(g.fs, foreign, "a foreign filesystem is left in place");
-        delete g.fs;
-        const retried = await bootTtsc({
+        assert.equal(
+          globals.fs,
+          foreign,
+          "a foreign filesystem is left in place",
+        );
+        delete globals.fs;
+        const retried = await boot({
           apiName: foreignApi,
           wasmUrl: "http://local/foreign.wasm",
         });
@@ -148,12 +148,11 @@ export const test_boot_ttsc_joins_equivalent_boots_and_rejects_conflicting_envir
           return new Promise<void>(() => undefined);
         },
       },
-      async () => {
-        const g = globalThis as Record<string, unknown>;
-        const install = g.importScripts as () => void;
-        g.importScripts = (): void => undefined;
+      async ({ boot, globals, runtime }) => {
+        const install = runtime.importScripts;
+        runtime.importScripts = (): void => undefined;
         await assert.rejects(
-          bootTtsc({ apiName: goApi, wasmUrl: "http://local/no-go.wasm" }),
+          boot({ apiName: goApi, wasmUrl: "http://local/no-go.wasm" }),
           (error: unknown) => {
             assert.ok(!(error instanceof BootTtscWorkerTerminationError));
             assert.match(
@@ -164,12 +163,12 @@ export const test_boot_ttsc_joins_equivalent_boots_and_rejects_conflicting_envir
           },
         );
         assert.equal(
-          Object.hasOwn(g, "fs"),
+          Object.hasOwn(globals, "fs"),
           false,
           "the failed attempt removed the filesystem it installed",
         );
-        g.importScripts = install;
-        const retried = await bootTtsc({
+        runtime.importScripts = install;
+        const retried = await boot({
           apiName: goApi,
           wasmUrl: "http://local/no-go.wasm",
         });
@@ -186,9 +185,9 @@ export const test_boot_ttsc_joins_equivalent_boots_and_rejects_conflicting_envir
           return new Promise<void>(() => undefined);
         },
       },
-      async () => {
+      async ({ boot }) => {
         await assert.rejects(
-          bootTtsc({
+          boot({
             apiName: missingApi,
             wasmUrl: "http://local/no-api.wasm",
           }),

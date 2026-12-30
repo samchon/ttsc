@@ -2,7 +2,7 @@ import fs from "node:fs";
 import http from "node:http";
 import type { Socket } from "node:net";
 import path from "node:path";
-import { HeldTerminationSignals } from "ttsc/internal/termination-signals";
+import { HeldTerminationSignals } from "ttsc/internal/process";
 
 import { TtscGraphLauncherArguments } from "./TtscGraphLauncherArguments";
 import { TtscGraphViewSnapshot } from "./TtscGraphViewSnapshot";
@@ -10,9 +10,7 @@ import { GraphHost } from "./internal/GraphHost";
 import type { IGraphHost } from "./internal/IGraphHost";
 import { InstalledGraphBinary } from "./internal/InstalledGraphBinary";
 import { viewResponse } from "./internal/viewResponse";
-import { TtscGraphNativeArguments } from "./model/TtscGraphNativeArguments";
-import { publishArtifacts } from "./model/publishedArtifacts";
-import { captureProcessOutput, ensureExecutable } from "./nativeExecutable";
+import { runNativeDump } from "./model/runNativeDump";
 import { reduce } from "./reduce";
 import { resolveGraphBinary } from "./resolveGraphBinary";
 
@@ -29,7 +27,7 @@ import { resolveGraphBinary } from "./resolveGraphBinary";
  * @evidence contracts/portability.md#os-neutral-implementation Binary selection and Node paths/fs use native abstractions; browser opening isolates Windows start, macOS open and other-host xdg-open commands.
  * @evidence contracts/performance.md#efficient-algorithms Native capture and reduction process the dump once; JSON and viewer assets are materialized once and reused by HTTP responses.
  * @evidence contracts/performance.md#reuse-equivalent-work All requests to this one-shot viewer share the same reduced graph string and asset buffers; a new source snapshot requires another viewer invocation.
- * @evidence contracts/performance.md#bound-retention-and-release-resources Capture descriptors are created after artifact publication, whose plugin wait a signal can end at once, and are disposed in finally. Signal cancellation cancels scheduled preparation or publication, drops the payload and closes owned sockets/server; bind failure releases signal listeners without starting native work. The listeners are held, so a synchronous wait for another process during preparation, such as a plugin build lock, sets them aside and a signal ends the viewer at once; a child the preparation runs keeps them, and its signal is handled once the child returns.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources runNativeDump has released its capture when it returns. Signal cancellation cancels scheduled preparation or publication, drops the payload and closes owned sockets/server; bind failure releases signal listeners without starting native work. The listeners are held, so a synchronous wait for another process during preparation, such as a plugin build lock, sets them aside and a signal ends the viewer at once; a child the preparation runs keeps them, and its signal is handled once the child returns.
  */
 export function runView(
   argv: readonly string[],
@@ -45,13 +43,10 @@ export function runView(
     host.write("stderr", `${InstalledGraphBinary.missingMessage(host)}\n`);
     return 1;
   }
-  ensureExecutable(binary, host.platform);
 
   let prepared: Exclude<ReturnType<typeof prepareView>, number> | undefined;
-  let state: "binding" | "preparing" | "ready" | "closing" | "closed" =
-    "binding";
+  let stopped = false;
   let pending: NodeJS.Immediate | undefined;
-  let closeRequested = false;
   let endpoint = `127.0.0.1:${opts.port}`;
   const connections = new Set<Socket>();
   const server = http.createServer((req, res) => {
@@ -66,8 +61,7 @@ export function runView(
   // The one way out of preparation: a scheduled step runs only while nothing
   // stopped the viewer, so no step has to ask.
   const stop = (): void => {
-    if (state === "closed") return;
-    state = "closing";
+    stopped = true;
     if (pending !== undefined) {
       clearImmediate(pending);
       pending = undefined;
@@ -76,19 +70,13 @@ export function runView(
     for (const connection of connections) connection.destroy();
     // If cancellation preceded the listening event, that event owns closure.
     // Closing fails only for a server that is not listening.
-    if (!server.listening) return;
-    closeRequested = true;
-    server.close();
+    if (server.listening) server.close();
   };
   server.on("connection", (connection) => {
     connections.add(connection);
     connection.once("close", () => connections.delete(connection));
-    if (state === "closing" || state === "closed") connection.destroy();
   });
-  server.once("close", () => {
-    state = "closed";
-    releaseSignals();
-  });
+  server.once("close", releaseSignals);
   server.on("error", (error: NodeJS.ErrnoException) => {
     const detail =
       typeof error.code === "string"
@@ -99,10 +87,9 @@ export function runView(
       `@ttsc/graph: could not serve the 3D viewer at ${endpoint} (${detail}).\n`,
     );
     host.complete(1);
-    if (!server.listening && !closeRequested) {
-      state = "closed";
-      releaseSignals();
-    } else stop();
+    stop();
+    // A server that never listened closes without an event of its own.
+    releaseSignals();
   });
   // Held, so a synchronous wait for another process during preparation, such
   // as a plugin build lock, sets them aside and a signal then ends the viewer
@@ -121,61 +108,53 @@ export function runView(
         stop();
       }),
     );
-  try {
-    server.listen(opts.port, "127.0.0.1", () => {
-      if (state === "closing") {
-        stop();
-        return;
-      }
-      const address = server.address();
-      const port =
-        typeof address === "object" && address ? address.port : opts.port;
-      endpoint = `127.0.0.1:${port}`;
-      state = "preparing";
-      pending = setImmediate(() => {
-        pending = undefined;
-        try {
-          const result = prepareView(opts, binary, host);
-          if (typeof result === "number") {
-            host.complete(result);
-            stop();
-            return;
-          }
-          // Yield after synchronous native preparation so queued cancellation
-          // and transport events are handled before publishing readiness.
-          pending = setImmediate(() => {
-            pending = undefined;
-            prepared = result;
-            state = "ready";
-            const counts = result.payload.counts;
-            const url = `http://${endpoint}/`;
-            host.write(
-              "stderr",
-              `@ttsc/graph: ${counts.nodes.toLocaleString()} nodes / ${counts.links.toLocaleString()} edges` +
-                ` (from ${counts.rawNodes.toLocaleString()} / ${counts.rawEdges.toLocaleString()})\n`,
-            );
-            host.write(
-              "stderr",
-              `@ttsc/graph: serving the 3D viewer at ${url}\n`,
-            );
-            host.write("stderr", "@ttsc/graph: press Ctrl+C to stop.\n");
-            if (opts.open) openBrowser(url, host);
-          });
-        } catch (error) {
+  server.listen(opts.port, "127.0.0.1", () => {
+    if (stopped) {
+      stop();
+      return;
+    }
+    const address = server.address();
+    const port =
+      typeof address === "object" && address ? address.port : opts.port;
+    endpoint = `127.0.0.1:${port}`;
+    pending = setImmediate(() => {
+      pending = undefined;
+      try {
+        const result = prepareView(opts, binary, host);
+        if (typeof result === "number") {
+          host.complete(result);
+          stop();
+          return;
+        }
+        // Yield after synchronous native preparation so queued cancellation
+        // and transport events are handled before publishing readiness.
+        pending = setImmediate(() => {
+          pending = undefined;
+          prepared = result;
+          const counts = result.payload.counts;
+          const url = `http://${endpoint}/`;
           host.write(
             "stderr",
-            `@ttsc/graph: could not prepare the 3D viewer (${String(error)}).\n`,
+            `@ttsc/graph: ${counts.nodes.toLocaleString()} nodes / ${counts.links.toLocaleString()} edges` +
+              ` (from ${counts.rawNodes.toLocaleString()} / ${counts.rawEdges.toLocaleString()})\n`,
           );
-          host.complete(1);
-          stop();
-        }
-      });
+          host.write(
+            "stderr",
+            `@ttsc/graph: serving the 3D viewer at ${url}\n`,
+          );
+          host.write("stderr", "@ttsc/graph: press Ctrl+C to stop.\n");
+          if (opts.open) openBrowser(url, host);
+        });
+      } catch (error) {
+        host.write(
+          "stderr",
+          `@ttsc/graph: could not prepare the 3D viewer (${String(error)}).\n`,
+        );
+        host.complete(1);
+        stop();
+      }
     });
-  } catch (error) {
-    state = "closed";
-    releaseSignals();
-    throw error;
-  }
+  });
 }
 
 /** Prepare one validated native snapshot and its bundled viewer assets. */
@@ -188,60 +167,27 @@ function prepareView(
     "stderr",
     `@ttsc/graph: building the graph for ${opts.cwd} (${opts.tsconfig})...\n`,
   );
-  // The same artifacts the dump, the loader, and the resident session ask for.
-  // Without this the viewer draws a different graph from the one every other
-  // entry point answers with, and it already carries the colours for the nodes
-  // it would be missing. It may wait for another process's plugin build, which
-  // a signal ends at once, so it runs before this run owns any temporary file.
-  const artifacts = publishArtifacts(
+  // The viewer draws the graph every other entry point answers with, its
+  // artifacts included.
+  const dump = runNativeDump(
     {
+      binary,
       cwd: opts.cwd,
       tsconfig: opts.tsconfig,
       runExternalCode: opts.runExternalCode,
     },
     host,
   );
-  // The dump goes to a file rather than a pipe, so no output ceiling applies.
-  const capture = captureProcessOutput(opts.cwd, host.temporary);
-  let dump;
-  let dumpStdout: string;
-  let dumpStderr: string;
-  try {
-    // A wait before it may have set the held listeners aside; the dump runs
-    // with them back, so a signal meanwhile still releases the capture.
-    dump = HeldTerminationSignals.whileChildRuns(() =>
-      host.spawnSync(
-        binary,
-        [
-          "dump",
-          "--cwd",
-          opts.cwd,
-          "--tsconfig",
-          opts.tsconfig,
-          ...(artifacts.file === null ? [] : ["--artifacts", artifacts.file]),
-          ...TtscGraphNativeArguments.permission(opts.runExternalCode),
-        ],
-        {
-          stdio: ["ignore", capture.stdoutFd, capture.stderrFd],
-          windowsHide: true,
-        },
-      ),
-    );
-    dumpStdout = capture.read("stdout");
-    dumpStderr = capture.read("stderr");
-  } finally {
-    capture.dispose();
-  }
   if (dump.error) {
     host.write("stderr", `@ttsc/graph: ${dump.error.message}\n`);
     return 1;
   }
   if (dump.status !== 0) {
-    host.write("stderr", dumpStderr || "@ttsc/graph: dump failed\n");
+    host.write("stderr", dump.stderr || "@ttsc/graph: dump failed\n");
     return dump.status ?? 1;
   }
 
-  const snapshot = TtscGraphViewSnapshot.decode(dumpStdout);
+  const snapshot = TtscGraphViewSnapshot.decode(dump.stdout);
   if (!snapshot.ok) {
     host.write("stderr", snapshot.diagnostic);
     return snapshot.code;

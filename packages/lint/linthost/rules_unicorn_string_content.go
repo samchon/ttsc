@@ -17,8 +17,8 @@
 package linthost
 
 import (
-  "bytes"
   "encoding/json"
+  "errors"
   "fmt"
   "regexp"
   "slices"
@@ -81,9 +81,6 @@ func (unicornStringContent) ValidateOptions(raw json.RawMessage) error {
 }
 
 func (unicornStringContent) Check(ctx *Context, root *shimast.Node) {
-  if ctx == nil || ctx.File == nil || root == nil {
-    return
-  }
   options, err := unicornStringContentOptionsCache.getForContext(ctx)
   if err != nil || len(options.patterns) == 0 {
     // Engine construction already records malformed options as a
@@ -97,101 +94,49 @@ func (unicornStringContent) Check(ctx *Context, root *shimast.Node) {
 }
 
 // parseUnicornStringContentOptions decodes the single `{patterns, selectors}`
-// option slot. The patterns object is decoded with a token stream so the
-// configured replacement order is preserved: upstream applies the FIRST
-// matching pattern per node, so ordering is behavior, not presentation.
+// option slot.
 func parseUnicornStringContentOptions(raw json.RawMessage) (unicornStringContentOptions, error) {
   var options unicornStringContentOptions
-  raw = bytes.TrimSpace(raw)
-  if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
-    return options, nil
+  var patterns []ruleOptionMember
+  if err := readRuleObject(optionsUnlessNull(raw), map[string]func(json.RawMessage) error{
+    "patterns":  memberListOption(&patterns),
+    "selectors": withoutNullEntries(selectorListOption(&options.selectors)),
+  }); err != nil {
+    return options, describeUnicornStringContentError(err)
   }
-  if raw[0] != '{' {
-    return options, fmt.Errorf("unicorn/string-content options must be a single object with %q and/or %q", "patterns", "selectors")
-  }
+  // An error of a pattern names the pattern instead of the option around it.
+  var err error
+  options.patterns, err = parseUnicornStringContentPatterns(patterns)
+  return options, err
+}
 
-  decoder := json.NewDecoder(bytes.NewReader(raw))
-  if _, err := decoder.Token(); err != nil {
-    return options, fmt.Errorf("unicorn/string-content options must be valid JSON: %w", err)
+func describeUnicornStringContentError(err error) error {
+  const rule = "unicorn/string-content"
+  refused := err.(*ruleOptionError)
+  switch {
+  case refused.unknown:
+    return fmt.Errorf("%s options contain unknown key %q (want patterns, selectors)", rule, refused.name)
+  case refused.name == "":
+    return errors.New(rule + ` options must be a single object with "patterns" and/or "selectors"`)
+  case refused.name == "patterns":
+    return errors.New(rule + ` option "patterns" must be an object mapping regex patterns to replacements`)
   }
-  for decoder.More() {
-    keyToken, err := decoder.Token()
-    if err != nil {
-      return options, fmt.Errorf("unicorn/string-content options must be valid JSON: %w", err)
-    }
-    key, ok := keyToken.(string)
-    if !ok {
-      return options, fmt.Errorf("unicorn/string-content options must be valid JSON")
-    }
-    var value json.RawMessage
-    if err := decoder.Decode(&value); err != nil {
-      return options, fmt.Errorf("unicorn/string-content option %q must be valid JSON: %w", key, err)
-    }
-    switch key {
-    case "patterns":
-      patterns, err := parseUnicornStringContentPatterns(value)
-      if err != nil {
-        return options, err
-      }
-      options.patterns = patterns
-    case "selectors":
-      selectors, err := parseUnicornStringContentSelectors(value)
-      if err != nil {
-        return options, err
-      }
-      options.selectors = selectors
-    default:
-      return options, fmt.Errorf("unicorn/string-content options contain unknown key %q (want patterns, selectors)", key)
-    }
-  }
-  if _, err := decoder.Token(); err != nil {
-    return options, fmt.Errorf("unicorn/string-content options must be valid JSON: %w", err)
-  }
-  return options, nil
+  return describeUniqueList(rule, `option "selectors"`, refused.cause)
 }
 
 // parseUnicornStringContentPatterns decodes the `patterns` object in JS
 // property-enumeration order: canonical array-index keys ascending first,
-// then string keys in insertion order (`Object.entries` semantics). A
-// duplicate JSON key keeps its first position with its last value, matching
-// `JSON.parse`.
-func parseUnicornStringContentPatterns(raw json.RawMessage) ([]unicornStringContentPattern, error) {
-  raw = bytes.TrimSpace(raw)
-  if len(raw) == 0 || raw[0] != '{' {
-    return nil, fmt.Errorf("unicorn/string-content option %q must be an object mapping regex patterns to replacements", "patterns")
-  }
-  decoder := json.NewDecoder(bytes.NewReader(raw))
-  if _, err := decoder.Token(); err != nil {
-    return nil, fmt.Errorf("unicorn/string-content option %q must be valid JSON: %w", "patterns", err)
-  }
-  patterns := make([]unicornStringContentPattern, 0)
-  indexes := make(map[string]int)
-  for decoder.More() {
-    keyToken, err := decoder.Token()
-    if err != nil {
-      return nil, fmt.Errorf("unicorn/string-content option %q must be valid JSON: %w", "patterns", err)
-    }
-    match, ok := keyToken.(string)
-    if !ok {
-      return nil, fmt.Errorf("unicorn/string-content option %q must be valid JSON", "patterns")
-    }
-    var value json.RawMessage
-    if err := decoder.Decode(&value); err != nil {
-      return nil, fmt.Errorf("unicorn/string-content pattern %q must be valid JSON: %w", match, err)
-    }
-    pattern, err := parseUnicornStringContentPattern(match, value)
+// then string keys in insertion order (`Object.entries` semantics). Upstream
+// applies the FIRST matching pattern per node, so ordering is behavior, not
+// presentation.
+func parseUnicornStringContentPatterns(members []ruleOptionMember) ([]unicornStringContentPattern, error) {
+  patterns := make([]unicornStringContentPattern, 0, len(members))
+  for _, member := range members {
+    pattern, err := parseUnicornStringContentPattern(member.name, member.value)
     if err != nil {
       return nil, err
     }
-    if index, duplicate := indexes[match]; duplicate {
-      patterns[index] = pattern
-      continue
-    }
-    indexes[match] = len(patterns)
     patterns = append(patterns, pattern)
-  }
-  if _, err := decoder.Token(); err != nil {
-    return nil, fmt.Errorf("unicorn/string-content option %q must be valid JSON: %w", "patterns", err)
   }
   return sortUnicornStringContentPatterns(patterns), nil
 }
@@ -201,46 +146,34 @@ func parseUnicornStringContentPatterns(raw json.RawMessage) ([]unicornStringCont
 // `fix`, `caseSensitive`, and `message` switches.
 func parseUnicornStringContentPattern(match string, raw json.RawMessage) (unicornStringContentPattern, error) {
   pattern := unicornStringContentPattern{match: match, fix: true, caseSensitive: true}
-  raw = bytes.TrimSpace(raw)
-  if len(raw) == 0 {
-    return pattern, fmt.Errorf("unicorn/string-content pattern %q must be a replacement string or an object with %q", match, "suggest")
-  }
   switch raw[0] {
   case '"':
-    if err := decodeStrictJSON(raw, &pattern.suggest); err != nil {
+    if err := textOption(&pattern.suggest)(raw); err != nil {
       return pattern, fmt.Errorf("unicorn/string-content pattern %q must be a replacement string: %w", match, err)
     }
   case '{':
-    object := struct {
-      Suggest       json.RawMessage `json:"suggest"`
-      Fix           json.RawMessage `json:"fix"`
-      CaseSensitive json.RawMessage `json:"caseSensitive"`
-      Message       json.RawMessage `json:"message"`
-    }{}
-    if err := decodeStrictJSON(raw, &object); err != nil {
-      return pattern, fmt.Errorf("unicorn/string-content pattern %q must contain only suggest, fix, caseSensitive, and message: %w", match, err)
+    hasSuggest := false
+    err := readRuleObjectInAnyCase(raw, map[string]func(json.RawMessage) error{
+      "suggest": nullIsAbsent(func(raw json.RawMessage) error {
+        hasSuggest = true
+        return textOption(&pattern.suggest)(raw)
+      }),
+      "fix":           nullIsAbsent(booleanOption(&pattern.fix)),
+      "caseSensitive": nullIsAbsent(booleanOption(&pattern.caseSensitive)),
+      "message": nullIsAbsent(func(raw json.RawMessage) error {
+        pattern.messageSet = true
+        return textOption(&pattern.message)(raw)
+      }),
+    })
+    if refused, isOption := err.(*ruleOptionError); isOption {
+      subject := fmt.Sprintf("unicorn/string-content pattern %q", match)
+      if refused.unknown {
+        return pattern, fmt.Errorf("%s must contain only suggest, fix, caseSensitive, and message: json: unknown field %q", subject, refused.name)
+      }
+      return pattern, withDecoderCause(subject+" "+refused.Error(), refused.cause)
     }
-    if len(object.Suggest) == 0 {
+    if !hasSuggest {
       return pattern, fmt.Errorf("unicorn/string-content pattern %q requires %q", match, "suggest")
-    }
-    if err := decodeStrictJSON(object.Suggest, &pattern.suggest); err != nil {
-      return pattern, fmt.Errorf("unicorn/string-content pattern %q option %q must be a string: %w", match, "suggest", err)
-    }
-    if len(object.Fix) > 0 {
-      if err := decodeStrictJSON(object.Fix, &pattern.fix); err != nil {
-        return pattern, fmt.Errorf("unicorn/string-content pattern %q option %q must be a boolean: %w", match, "fix", err)
-      }
-    }
-    if len(object.CaseSensitive) > 0 {
-      if err := decodeStrictJSON(object.CaseSensitive, &pattern.caseSensitive); err != nil {
-        return pattern, fmt.Errorf("unicorn/string-content pattern %q option %q must be a boolean: %w", match, "caseSensitive", err)
-      }
-    }
-    if len(object.Message) > 0 {
-      if err := decodeStrictJSON(object.Message, &pattern.message); err != nil {
-        return pattern, fmt.Errorf("unicorn/string-content pattern %q option %q must be a string: %w", match, "message", err)
-      }
-      pattern.messageSet = true
     }
   default:
     return pattern, fmt.Errorf("unicorn/string-content pattern %q must be a replacement string or an object with %q", match, "suggest")
@@ -305,34 +238,6 @@ func unicornStringContentArrayIndexKey(key string) (uint64, bool) {
     return 0, false
   }
   return value, true
-}
-
-// parseUnicornStringContentSelectors decodes and compiles the `selectors`
-// list. The upstream schema requires unique string items; each entry is
-// compiled through the shared AST-selector grammar.
-func parseUnicornStringContentSelectors(raw json.RawMessage) ([]*astSelector, error) {
-  raw = bytes.TrimSpace(raw)
-  if len(raw) == 0 || raw[0] != '[' {
-    return nil, fmt.Errorf("unicorn/string-content option %q must be an array of unique strings", "selectors")
-  }
-  var sources []string
-  if err := decodeStrictJSON(raw, &sources); err != nil {
-    return nil, fmt.Errorf("unicorn/string-content option %q must be an array of unique strings: %w", "selectors", err)
-  }
-  seen := make(map[string]struct{}, len(sources))
-  selectors := make([]*astSelector, 0, len(sources))
-  for index, source := range sources {
-    if _, duplicate := seen[source]; duplicate {
-      return nil, fmt.Errorf("unicorn/string-content option %q must not contain duplicate %q", "selectors", source)
-    }
-    seen[source] = struct{}{}
-    selector, err := parseASTSelector(source)
-    if err != nil {
-      return nil, fmt.Errorf("unicorn/string-content selector %d %q is invalid: %w", index+1, source, err)
-    }
-    selectors = append(selectors, selector)
-  }
-  return selectors, nil
 }
 
 // collectUnicornStringContentTargets gathers the string-shaped nodes to
@@ -492,22 +397,16 @@ func unicornStringContentHasIgnoredTag(element *shimast.Node) bool {
   case shimast.KindTemplateHead:
     template = element.Parent
   case shimast.KindTemplateMiddle, shimast.KindTemplateTail:
-    if element.Parent == nil {
-      return false
-    }
     template = element.Parent.Parent
   }
   if template == nil || template.Parent == nil || template.Parent.Kind != shimast.KindTaggedTemplateExpression {
     return false
   }
   tagged := template.Parent.AsTaggedTemplateExpression()
-  if tagged == nil || tagged.Template != template || tagged.Tag == nil {
+  if tagged.Template != template {
     return false
   }
   tag := stripParens(tagged.Tag)
-  if tag == nil {
-    return false
-  }
   if name := identifierText(tag); name != "" {
     _, ignored := unicornStringContentIgnoredIdentifierTags[name]
     return ignored
@@ -515,13 +414,9 @@ func unicornStringContentHasIgnoredTag(element *shimast.Node) bool {
   var object *shimast.Node
   switch tag.Kind {
   case shimast.KindPropertyAccessExpression:
-    if access := tag.AsPropertyAccessExpression(); access != nil {
-      object = access.Expression
-    }
+    object = tag.AsPropertyAccessExpression().Expression
   case shimast.KindElementAccessExpression:
-    if access := tag.AsElementAccessExpression(); access != nil {
-      object = access.Expression
-    }
+    object = tag.AsElementAccessExpression().Expression
   default:
     return false
   }

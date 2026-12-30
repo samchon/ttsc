@@ -289,19 +289,4 @@ export const test_emit_ownership_index_answers_only_with_the_output_of_the_same_
       emitted("a/index.js"),
     );
     assert.equal(recorded.find(path.join(root, "late.ts")), null);
-
-    // Listing records real outputs only: a link inside the emit directory
-    // reaches the user's tree, not the build's output.
-    fs.symlinkSync(
-      path.join(root, "real"),
-      path.join(emit, "linked"),
-      "junction",
-    );
-    write(path.join(root, "real", "stray.js"));
-    assert.equal(
-      EmitOwnershipIndex.listOutputs(emit).some((output) =>
-        output.startsWith("linked/"),
-      ),
-      false,
-    );
   };

@@ -1,8 +1,8 @@
 /**
  * Shared helpers for plugin-corpus feature tests. Provides project scaffolding
- * (Go plugin source, package fixtures, lint project setup), lint diagnostic
- * parsing, and re-exports of the ttsc CLI paths and workspace constants used
- * across the plugin-corpus feature suite.
+ * (Go plugin source, package fixtures, lint project setup) and re-exports of
+ * the ttsc CLI paths and workspace constants used across the plugin-corpus
+ * feature suite.
  */
 import {
   TestProject,
@@ -19,43 +19,6 @@ import { E2eProcessTrace } from "../../../../../utils/src/E2eProcessTrace";
 import { ProjectFixtures } from "./ProjectFixtures";
 
 const child_process = { ...nodeChildProcessForTrace, ...E2eProcessTrace };
-
-const INTERNAL_DIR = path.join(
-  TestProject.WORKSPACE_ROOT,
-  "tests",
-  "test-ttsc",
-  "src",
-  "internal",
-);
-
-interface ILintExpectation {
-  rule: string;
-  severity: "warn" | "error";
-  line: number;
-}
-
-interface ILintDiagnostic {
-  rule: string;
-  severity: "warn" | "error";
-  line: number;
-}
-
-function pluginProject(
-  pluginEntries: unknown[],
-  pluginFiles: Record<string, string>,
-) {
-  return TestProject.commonJsProject(
-    {
-      ...pluginFiles,
-      "src/main.ts": `export const value: string = goUpper("plugin");\nconsole.log(value);\n`,
-    },
-    {
-      compilerOptions: {
-        plugins: pluginEntries,
-      },
-    },
-  );
-}
 
 /** Absolute identity of an immutable native producer shared by CLI consumers. */
 function nativePluginSource(
@@ -107,13 +70,6 @@ function nativePluginSource(
   );
 }
 
-function nativePlugin(): string {
-  return `module.exports = (context) => ({
-    name: context.plugin.name,
-    source: ${JSON.stringify(nativePluginSource())},
-  });`;
-}
-
 function copyDirectory(from: string, to: string): void {
   fs.cpSync(from, to, { recursive: true });
 }
@@ -123,13 +79,13 @@ function copyDirectory(from: string, to: string): void {
  * excluding the lock-coordination directories `buildSourcePlugin` leaves beside
  * them.
  *
- * A source-plugin build creates the PERSISTENT `<key>.lock.v2` coordination
- * directory (and can leave `<key>.lock` / `<key>.lock.retired-*` tombstones) as
- * SIBLINGS of the `<key>` binary directory. ttsc's own cache GC
- * (`prunePluginCacheRoot.ts::collectPluginCacheEntries`) skips exactly these
- * when it enumerates cache entries, so a test that counts cache entries must do
- * the same. Otherwise the persistent v2 lock directory is miscounted as a
- * second content-keyed binary and a one-plugin build looks like two.
+ * A source-plugin build creates the PERSISTENT `<key>.lock.v3` coordination
+ * directory as a SIBLING of the `<key>` binary directory. ttsc's own cache GC
+ * (`prunePluginCacheRoot.ts::collectPluginCacheEntries`) skips every name of
+ * the `.lock` family when it enumerates cache entries, so a test that counts
+ * cache entries must do the same. Otherwise the persistent lock directory is
+ * miscounted as a second content-keyed binary and a one-plugin build looks like
+ * two.
  */
 function pluginCacheEntryDirs(pluginCacheRoot: string): string[] {
   return fs
@@ -151,105 +107,6 @@ function isPluginCacheEntryDir(name: string): boolean {
     !name.endsWith(".lock") &&
     !name.includes(".lock.")
   );
-}
-
-function writeRelativePackagePlugin(
-  root: string,
-  name: string,
-  config: Record<string, unknown>,
-): void {
-  const packageRoot = path.join(root, "node_modules", name);
-  fs.mkdirSync(packageRoot, { recursive: true });
-  fs.writeFileSync(
-    path.join(packageRoot, "package.json"),
-    JSON.stringify({
-      name,
-      version: "0.1.0",
-      ttsc: {
-        plugin: {
-          transform: "./plugin.cjs",
-          ...config,
-        },
-      },
-    }),
-  );
-  fs.writeFileSync(
-    path.join(packageRoot, "plugin.cjs"),
-    `const path = require("node:path");
-module.exports = (context) => ({
-  name: context.plugin.name,
-  source: path.resolve(
-    context.dirname,
-    "..",
-    "..",
-    "go-plugin",
-    "cmd",
-    "ttsc-go-transformer"
-  ),
-});
-`,
-  );
-}
-
-// parseExpectations reads `// expect: <rule> <severity>` annotations and
-// returns the line each one anchors to (the next non-comment, non-blank
-// line after the annotation).
-function parseExpectations(filePath: string): ILintExpectation[] {
-  const lines = fs.readFileSync(filePath, "utf8").split(/\r?\n/);
-  const expected: ILintExpectation[] = [];
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i] ?? "";
-    const match = line.match(
-      /\/\/\s*expect:\s*([\w][\w/-]*)\s+(error|warn)\s*$/,
-    );
-    if (!match) continue;
-    const rule = match[1];
-    const severity = match[2] as "warn" | "error" | undefined;
-    if (!rule || !severity) continue;
-    let target = i + 1;
-    while (
-      target < lines.length &&
-      (/^\s*$/.test(lines[target] ?? "") ||
-        /^\s*\/\//.test(lines[target] ?? ""))
-    ) {
-      target++;
-    }
-    if (target < lines.length) {
-      expected.push({ rule, severity, line: target + 1 });
-    }
-  }
-  return expected;
-}
-
-// parseDiagnostics turns the renderer's stderr into structured records
-// for the given file. Strips ANSI color escapes before matching since
-// pretty diagnostics are colored when stdout is a TTY.
-//
-// The renderer uses the `path:LINE:COL - <category> TS<code>: <msg>`
-// shape — same one tsgo's `tsc --noEmit` prints.
-function parseDiagnostics(stderr: string, filePath: string): ILintDiagnostic[] {
-  const ansi = /\x1b\[[0-9;]*[A-Za-z]/g;
-  const stripped = stderr.replace(ansi, "");
-  const lines = stripped.split(/\r?\n/);
-  const fileBase = path.basename(filePath).replace(/\./g, "\\.");
-  const banner = new RegExp(
-    `(?:^|[\\s/])[^\\s:]*${fileBase}:(\\d+):(\\d+)\\s+-\\s+(error|warning)\\s+TS\\d+:\\s*\\[([\\w][\\w/-]*)\\]`,
-  );
-  const out: ILintDiagnostic[] = [];
-  for (const line of lines) {
-    const match = line.match(banner);
-    if (!match) continue;
-    const lineNo = match[1];
-    const category = match[3];
-    const rule = match[4];
-    if (!lineNo || !category || !rule) continue;
-    out.push({
-      rule,
-      severity: category === "warning" ? "warn" : "error",
-      line: parseInt(lineNo, 10),
-    });
-  }
-  return out;
 }
 
 // setupLintProject copies a project fixture out to a tempdir and seeds a
@@ -300,29 +157,20 @@ const TTSX_BIN = TestProject.TTSX_BIN;
 const WORKSPACE_ROOT = TestProject.WORKSPACE_ROOT;
 
 export {
-  INTERNAL_DIR as __dirname,
   assert,
-  child_process,
   commonJsProject,
   copyDirectory,
   copyProject,
   fs,
   goPath,
-  NATIVE_BINARY as nativeBinary,
-  nativePlugin,
   nativePluginSource,
   os,
-  parseDiagnostics,
-  parseExpectations,
   path,
   pluginCacheEntryDirs,
-  pluginProject,
-  REQUIRE_FROM_TEST as requireFromTest,
   setupLintProject,
   spawn,
   TSGO_BINARY as tsgoBinary,
   TTSC_BIN as ttscBin,
   TTSX_BIN as ttsxBin,
   WORKSPACE_ROOT as workspaceRoot,
-  writeRelativePackagePlugin,
 };

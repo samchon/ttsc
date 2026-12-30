@@ -4,9 +4,19 @@ import (
   "testing"
 )
 
-// TestUnicornPreventAbbreviationsHonorsNegativeReplacementAndAllowListPatches verifies that the actual fixer checks each authored negative-patch transform and clean default.
+// TestUnicornPreventAbbreviationsHonorsNegativeReplacementAndAllowListPatches
+// verifies that `false` removes a single default replacement or a single
+// allowed name.
 //
-// Supported false entries remove one replacement or allow-list exemption independently of full-table replacement.
+// The options patch the defaults. A patch that replaced the whole table would
+// change every other word.
+//
+//  1. Remove the replacement `event` of `e` and require the one that remains
+//     as an automatic fix.
+//  2. Lint the allowed name `defaultProps` under the defaults and require
+//     silence.
+//  3. Remove that name, then the whole default list, and require the rename
+//     each time.
 //
 // @evidence contracts/testing.md#behavioral-verification The actual fixer checks each authored negative-patch transform and clean default.
 // @evidence contracts/testing.md#independent-expectations Supported false entries remove one replacement or allow-list exemption independently of full-table replacement.

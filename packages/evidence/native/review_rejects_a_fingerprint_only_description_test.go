@@ -37,7 +37,7 @@ export interface ISale {
 `),
     "Malformed @evidenceReview for 'docs/spec.md#pricing'",
   )
-  assertSilent(t, runReviewRule(t, "src/IFind.ts", `
+  assertNoProblems(t, runReviewRule(t, "src/IFind.ts", `
 /**
  * @evidence docs/spec.md#search Renders the standard product card.
  * @evidenceReview docs/spec.md#search #req-search-policies names the card fields; all three render.

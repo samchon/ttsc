@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { createInputObserver } from "../../../../../packages/unplugin/src/core/observer/createInputObserver";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { observerWaves } from "../../internal/observerWaves";
 
@@ -23,7 +24,7 @@ import { observerWaves } from "../../internal/observerWaves";
  * @evidence contracts/testing.md#execution-ownership This source unit executes the owning observer and native filesystem proofs with supported watch/poll/case seams. It starts no native watcher, compiler, installed consumer or Vite server. Each scenario owns its observer and checks every close attempt; TestProject owns temporary directories.
  */
 export async function test_input_observer_retires_replaced_project_roots(): Promise<void> {
-  const failures: Error[] = [];
+  const ledger = new TestFailureLedger();
   const scenarios = [
     "poll",
     "ancestor",
@@ -195,7 +196,7 @@ export async function test_input_observer_retires_replaced_project_roots(): Prom
         );
       }
     } catch (cause) {
-      failures.push(new Error(scenario, { cause }));
+      ledger.add(new Error(scenario, { cause }));
     } finally {
       await observer.dispose();
       const sequence = observer.begin();
@@ -203,23 +204,18 @@ export async function test_input_observer_retires_replaced_project_roots(): Prom
         handle.event("rename", null);
         handle.fail();
         if (handle.closed !== 1)
-          failures.push(
-            new Error(`${scenario}: close attempts ${handle.closed}`),
-          );
+          ledger.add(new Error(`${scenario}: close attempts ${handle.closed}`));
       }
       for (const listener of polls) listener();
       if (observer.begin() !== sequence)
-        failures.push(
+        ledger.add(
           new Error(`${scenario}: retired callbacks changed the epoch`),
         );
       if (pollCloses !== polls.length)
-        failures.push(
-          new Error(`${scenario}: poll ownership was not released`),
-        );
+        ledger.add(new Error(`${scenario}: poll ownership was not released`));
     }
   };
   // Each scenario owns its directory and observer, so their waits overlap.
   await Promise.all(scenarios.map(run));
-  if (failures.length !== 0)
-    throw new AggregateError(failures, "project root notification authority");
+  ledger.throwIfFailed("project root notification authority");
 }

@@ -10,14 +10,12 @@ import (
 
 func reactPerfFindingLines(t *testing.T, ruleName, fileName, source string, options json.RawMessage) []int {
   t.Helper()
-  resolver := InlineRuleResolver{
-    Rules: RuleConfig{ruleName: SeverityError},
-  }
-  if len(options) > 0 {
-    resolver.Options = RuleOptionsMap{ruleName: options}
+  engine, err := newRuleSnapshotEngine(ruleName, options)
+  if err != nil {
+    t.Fatal(err)
   }
   file := parseTSXFile(t, fileName, source)
-  findings := NewEngineWithResolver(resolver).Run([]*shimast.SourceFile{file}, nil)
+  findings := engine.Run([]*shimast.SourceFile{file}, nil)
   kind := behavioralWitnessEngine
   if len(options) != 0 {
     kind = behavioralWitnessOptions

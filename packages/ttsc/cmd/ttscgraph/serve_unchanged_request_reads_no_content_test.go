@@ -24,11 +24,13 @@ import (
 //     a rewrite during that read must be observed and applied on the next request.
 //  3. Rewrite the declaration with the same size and modification time, and
 //     expect it to be read and reported.
-//  4. Create an absent resolution candidate and expect a reload.
+//  4. Create a source and expect a reload that reads no other one, for the
+//     compiler or for a hash. The Program lends every other source to its
+//     successor, so their recorded hashes stand.
 //
 // @evidence contracts/testing.md#behavioral-verification The actual graph session answers requests over a real project; only its read operation is wrapped, and it still reads the real files.
-// @evidence contracts/testing.md#independent-expectations Zero reads for an unchanged project, one for a stable edited source, and the authored response modes follow from the issue. The invalidation and disk digests distinguish the original overlay from a second physical edit during the read.
-// @evidence contracts/testing.md#distinguishing-cases An unchanged request, a stable edit, a racing edit, a rewrite that keeps size and modification time and a created candidate are separate phases.
+// @evidence contracts/testing.md#independent-expectations Zero reads for an unchanged project, one for a stable edited source or a new one, and the authored response modes follow from the issue. The invalidation and disk digests distinguish the original overlay from a second physical edit during the read.
+// @evidence contracts/testing.md#distinguishing-cases An unchanged request, a stable edit, a racing edit, a rewrite that keeps size and modification time and a created source are separate phases.
 // @evidence contracts/testing.md#execution-ownership Go unit test: a compiler session runs in process over a temporary project; no native product binary is built or started.
 func TestServeUnchangedRequestReadsNoContent(t *testing.T) {
   root := t.TempDir()
@@ -182,4 +184,8 @@ func TestServeUnchangedRequestReadsNoContent(t *testing.T) {
 
   settle(write("src/added.ts", "export const added = 1;\n"))
   complete(serveModeReload)
+  // The compiler parses its configuration and the manifest again.
+  if reads["added.ts"] != 1 || reads["main.ts"] != 0 || reads["other.ts"] != 0 || reads["index.d.ts"] != 0 {
+    t.Fatalf("a reload for one new source read %v", reads)
+  }
 }

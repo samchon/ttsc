@@ -82,9 +82,9 @@ export type FilesystemPathIdentityOperations = {
   readdir?(directory: string): string[];
 
   /**
-   * Physical path of an existing entry. Defaults to `fs.realpathSync.native`,
-   * which, unlike the JavaScript implementation, also expands Windows 8.3 short
-   * names.
+   * Physical path of an existing entry. Defaults to `nativeRealpath`, which,
+   * unlike `fs.realpathSync`, also expands Windows 8.3 short names and keeps a
+   * file on its mapped network drive.
    *
    * @evidence contracts/common.md#principled-implementation Physical resolution identifies the existing prefix used to anchor unresolved suffixes; operation errors remain available to the creator's strict or best-effort policy rather than being silently converted by the signature.
    * @evidence contracts/common.md#clear-and-simple-design One physical-path primitive delegates alias expansion to the filesystem and leaves memoization, missing ancestors and error classification with the creator.

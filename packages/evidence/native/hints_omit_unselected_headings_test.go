@@ -26,7 +26,7 @@ func TestHintsOmitUnselectedHeadings(t *testing.T) {
     "docs/pricing.md": "## Sale Price {#sale-price}\n\n### Rounding {#rounding}\n",
     "src/sale.ts":     hintsSatisfiedSource,
   }, hintsMarkdownConfig)
-  assertSilent(t, messages)
+  assertNoProblems(t, messages)
   inserts := targetInserts(hints)
   if contains(inserts, "docs/pricing.md#rounding") {
     t.Fatalf("an unselected heading must not be offered:\n%s", strings.Join(inserts, "\n"))

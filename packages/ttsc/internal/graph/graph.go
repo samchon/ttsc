@@ -72,10 +72,10 @@ type Node struct {
   // split exact instead of guessing.
   Simple string
 
-  // HasSimple records an actual compiler-bound declaration name, including the
-  // valid empty string member name. Nonempty Simple remains sufficient for
-  // callers that construct ordinary nodes without this presence flag.
-  HasSimple bool
+  // Doc is the prose of the documentation comment the parser attached to the
+  // declaration, up to its first tag, in one line. Of several declarations with
+  // this identity the first documented one speaks. Empty when none has prose.
+  Doc string
 
   Kind NodeKind
   File string
@@ -157,10 +157,11 @@ type Node struct {
 
   End int
 
-  // SignatureEnd is the earliest usable modeled AST outline boundary. It can
-  // refer to an arrow or nested block/object/array/class expression rather than
-  // the declaration's own body. Zero means no usable cut, which omits the wire
-  // signature rather than treating the whole declaration as a certified head.
+  // SignatureEnd is the offset where the declaration's own body opens. For a
+  // variable or property that is the first body inside its value: an arrow, a
+  // function block, an object, an array or a class expression. Zero means no
+  // usable cut, which omits the wire signature rather than treating the whole
+  // declaration as a certified head.
   SignatureEnd int
 
   ImplementationFile string
@@ -367,9 +368,9 @@ type Graph struct {
   // Decorators is.
   DocTags []*DocTag
 
-  // docTagPositions deduplicates DocTags by where each tag is written, so a
-  // declaration presented to putDeclaredNode more than once contributes its tags
-  // once. Build-only, like bodyNodes.
+  // docTagPositions deduplicates DocTags by where each tag is written, since two
+  // declarations of a name can share a documentation block. Build-only, like
+  // bodyNodes.
   docTagPositions map[docTagKey]struct{}
 
   // docHosts are the declarations the node pass found documentation on, paired
@@ -379,8 +380,6 @@ type Graph struct {
   // per file so a project's whole documented population is never rescanned for
   // each one. Build-only.
   docHosts map[string][]docHost
-
-  docHostPositions map[docTagKey]struct{}
 
   // bodyNodes tracks whether a callable node's display span is the overload
   // implementation rather than an overload signature. It is build-only metadata

@@ -31,8 +31,9 @@ import { readPosixDirectoryEntries } from "./readPosixDirectoryEntries";
 export function ensureExecutableGoToolchain(
   goBinary: string,
   normalizeBundledPermissions: boolean,
+  platform: NodeJS.Platform = process.platform,
 ): void {
-  if (process.platform === "win32" || !path.isAbsolute(goBinary)) return;
+  if (platform === "win32" || !path.isAbsolute(goBinary)) return;
   if (!ensureExecutableFile(goBinary, normalizeBundledPermissions, true))
     return;
   const root = GoSourceInputs.inferGoRoot(goBinary);

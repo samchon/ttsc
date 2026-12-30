@@ -8,6 +8,16 @@ import (
 
 const unitFolds = true
 
+// unitIsWindowsDevice reports whether place is a Windows non-filesystem device
+// (`\\.\NUL` or a named pipe `\\.\pipe\...`). Drive-letter device paths such as
+// `\\.\C:\...` target real files and must remain guarded.
+//
+//go:linkname unitIsWindowsDevice
+func unitIsWindowsDevice(place string) bool {
+  return unitSame(place, `\\.\NUL`) ||
+    (len(place) >= 9 && unitSame(place[:9], `\\.\pipe\`))
+}
+
 // unitPhysical returns the absolute path of a name as the system spells it, with
 // every link in it followed and no short name, or nothing for a device, which
 // keeps no file.
@@ -18,8 +28,11 @@ func unitPhysical(_, name string, follow bool) string {
   if err != nil {
     return name
   }
-  if unitBegins(place, `\\.\`) {
+  if unitIsWindowsDevice(place) {
     return ""
+  }
+  if len(place) > 6 && unitBegins(place, `\\.\`) && place[5] == ':' {
+    place = place[4:]
   }
   for links := 0; follow && links < 64; links++ {
     if spelled := unitSpelling(place); spelled != "" {
@@ -32,7 +45,7 @@ func unitPhysical(_, name string, follow bool) string {
       break
     }
     target := string(buffer[:size])
-    if size > 1 && target[0] != '\\' && target[1] != ':' {
+    if size > 0 && !IsPathSeparator(target[0]) && (size == 1 || target[1] != ':') {
       target = place[:unitParent(place)] + `\` + target
     }
     if place, err = syscall.FullPath(target); err != nil {
@@ -79,11 +92,23 @@ func unitSpelling(place string) string {
     return ""
   }
   buffer := make([]uint16, syscall.MAX_LONG_PATH)
-  size, err := windows.GetFinalPathNameByHandle(handle, &buffer[0], uint32(len(buffer)), 0)
-  syscall.CloseHandle(handle)
-  if err != nil {
-    return ""
+  var size uint32
+  for {
+    size, err = windows.GetFinalPathNameByHandle(handle, &buffer[0], uint32(len(buffer)), 0)
+    if err != nil {
+      syscall.CloseHandle(handle)
+      return ""
+    }
+    if size < uint32(len(buffer)) {
+      break
+    }
+    if size > 1<<16 {
+      syscall.CloseHandle(handle)
+      return ""
+    }
+    buffer = make([]uint16, size+1)
   }
+  syscall.CloseHandle(handle)
   spelled := syscall.UTF16ToString(buffer[:size])
   if len(spelled) > 6 && unitBegins(spelled, `\\?\`) && spelled[5] == ':' {
     return spelled[4:]

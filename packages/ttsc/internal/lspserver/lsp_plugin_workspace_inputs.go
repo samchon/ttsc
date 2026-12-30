@@ -10,6 +10,7 @@ import (
   "path/filepath"
   "runtime"
   "slices"
+  "strings"
   "unicode/utf8"
 )
 
@@ -62,6 +63,10 @@ func (input pluginWorkspaceFile) currentWithBuffer(buffer *[]byte) bool {
   if !input.metadataCurrent() {
     return false
   }
+  return input.digestCurrent(buffer)
+}
+
+func (input pluginWorkspaceFile) digestCurrent(buffer *[]byte) bool {
   if input.Digest == "" {
     return true
   }
@@ -114,9 +119,10 @@ func (input pluginWorkspaceFile) currentWithBuffer(buffer *[]byte) bool {
 // gone. The caller compares two descriptions, since a file still being written
 // changes between them.
 func (inputs pluginSelectionInputs) compilerReplacement() string {
-  replacement := ""
+  var buffer []byte
+  var replacement strings.Builder
   for _, file := range inputs.compilerFiles {
-    if file.current() {
+    if file.currentWithBuffer(&buffer) {
       continue
     }
     info, err := os.Stat(file.location)
@@ -126,16 +132,17 @@ func (inputs pluginSelectionInputs) compilerReplacement() string {
       }
       continue
     }
-    replacement += fmt.Sprintf("%s\x00%d\x00%d\x00", file.location, info.Size(), info.ModTime().UnixNano())
+    fmt.Fprintf(&replacement, "%s\x00%d\x00%d\x00", file.location, info.Size(), info.ModTime().UnixNano())
   }
-  return replacement
+  return replacement.String()
 }
 
 // compilerStands reports whether the compiler the session runs is still the
 // installed one.
 func (inputs pluginSelectionInputs) compilerStands() bool {
+  var buffer []byte
   for _, file := range inputs.compilerFiles {
-    if !file.current() {
+    if !file.currentWithBuffer(&buffer) {
       return false
     }
   }

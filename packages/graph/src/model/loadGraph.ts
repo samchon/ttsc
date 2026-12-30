@@ -2,12 +2,13 @@ import { GraphHost } from "../internal/GraphHost";
 import { GraphWireGuard } from "../internal/GraphWireGuard";
 import type { IGraphHost } from "../internal/IGraphHost";
 import { InstalledGraphBinary } from "../internal/InstalledGraphBinary";
-import { captureProcessOutput, ensureExecutable } from "../nativeExecutable";
 import { resolveGraphBinary } from "../resolveGraphBinary";
 import { ITtscGraphDump } from "../structures/ITtscGraphDump";
-import { TtscGraphMemory } from "./TtscGraphMemory";
-import { TtscGraphNativeArguments } from "./TtscGraphNativeArguments";
-import { publishArtifacts } from "./publishedArtifacts";
+import {
+  TtscGraphMemory,
+  UNDOCUMENTED_SCHEMA_VERSION,
+} from "./TtscGraphMemory";
+import { runNativeDump } from "./runNativeDump";
 
 /**
  * The dump schema version this client reads.
@@ -20,7 +21,7 @@ import { publishArtifacts } from "./publishedArtifacts";
  * the body's are independent, so a producer can speak this protocol and still
  * send a body from another schema.
  */
-export const DUMP_SCHEMA_VERSION = 8;
+export const DUMP_SCHEMA_VERSION = 9;
 
 /**
  * Build the resident {@link TtscGraphMemory} for a project by running `ttscgraph
@@ -33,13 +34,13 @@ export const DUMP_SCHEMA_VERSION = 8;
  * answering from an empty graph.
  *
  * @evidence contracts/common.md#principled-implementation The selected native producer builds the target project and its JSON is schema-version checked and structurally validated before model construction.
- * @evidence contracts/common.md#clear-and-simple-design One-shot process execution, capture ownership and parse validation have separate helpers; the resident MCP path remains a different lifetime owner.
+ * @evidence contracts/common.md#clear-and-simple-design runNativeDump owns the producer run and its capture, and parseDump the validation; the resident MCP path remains a different lifetime owner.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Failed resolution or native execution throws rather than returning an invented empty graph.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs state direct/viewer usage, project/binary defaults and every externally visible failure boundary.
  * @evidence contracts/portability.md#os-neutral-implementation Native argv carries cwd, tsconfig and artifact paths without a shell; installation-anchored binary resolution and permission repair account for host execution differences.
  * @evidence contracts/performance.md#efficient-algorithms One native dump is followed by linear JSON parsing/validation and model indexing; output is file-backed rather than constrained by a guessed pipe budget.
  * @evidence contracts/performance.md#reuse-equivalent-work Direct loads intentionally build the requested current project anew; callers needing repeated equivalent snapshots use TtscGraphSession's resident producer and model.
- * @evidence contracts/performance.md#bound-retention-and-release-resources The operation owns two capture descriptors until the finally block disposes them; returned graph ownership transfers to the caller, while artifact storage remains process/project scoped.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources runNativeDump has released its capture when it returns; returned graph ownership transfers to the caller, while artifact storage remains process/project scoped.
  */
 export function loadGraph(
   options: {
@@ -63,66 +64,28 @@ export function loadGraph(
 ): TtscGraphMemory {
   const cwd = options.cwd ?? process.cwd();
   const tsconfig = options.tsconfig ?? "tsconfig.json";
-  const permission = TtscGraphNativeArguments.permission(
-    options.runExternalCode,
-  );
   // The producer belongs to this package's installation; the selected project
   // becomes the native process's --cwd and, by its TypeScript line, picks
   // which of the installation's producers runs.
   const binary = options.binary ?? resolveGraphBinary(host.env, cwd, host);
   if (binary === null)
     throw new Error(InstalledGraphBinary.missingMessage(host));
-  ensureExecutable(binary, host.platform);
-
-  // The dump goes to a file rather than a pipe, so no output ceiling applies:
-  // a graph is as large as the repository is, and any limit named here would be
-  // a guess about someone else's monorepo. See `captureProcessOutput`.
-  const capture = captureProcessOutput(cwd, host.temporary);
-  let result;
-  let stdout: string;
-  let stderr: string;
-  try {
-    // Ask the project's lint install for the artifacts a citation can name
-    // before the dump runs, so the producer can resolve a documentation target
-    // into a relation rather than leaving it a token. A project with no lint
-    // install, or none that publishes, contributes no file and no claim.
-    const artifacts = publishArtifacts(
-      { cwd, tsconfig, runExternalCode: options.runExternalCode },
-      host,
-    );
-    result = host.spawnSync(
-      binary,
-      [
-        "dump",
-        "--cwd",
-        cwd,
-        "--tsconfig",
-        tsconfig,
-        ...(artifacts.file === null ? [] : ["--artifacts", artifacts.file]),
-        ...permission,
-      ],
-      {
-        stdio: ["ignore", capture.stdoutFd, capture.stderrFd],
-        windowsHide: true,
-      },
-    );
-    stdout = capture.read("stdout");
-    stderr = capture.read("stderr");
-  } finally {
-    capture.dispose();
-  }
-  if (result.error) {
+  const dump = runNativeDump(
+    { binary, cwd, tsconfig, runExternalCode: options.runExternalCode },
+    host,
+  );
+  if (dump.error) {
     throw new Error(
-      `@ttsc/graph: ttscgraph dump failed: ${result.error.message}`,
+      `@ttsc/graph: ttscgraph dump failed: ${dump.error.message}`,
     );
   }
-  if (result.status !== 0) {
+  if (dump.status !== 0) {
     throw new Error(
-      `@ttsc/graph: ttscgraph dump exited with ${result.status}: ${stderr.trim()}`,
+      `@ttsc/graph: ttscgraph dump exited with ${dump.status}: ${dump.stderr.trim()}`,
     );
   }
 
-  return TtscGraphMemory.from(parseDump(stdout));
+  return TtscGraphMemory.from(parseDump(dump.stdout));
 }
 
 /**
@@ -136,7 +99,8 @@ export function loadGraph(
  * complaint about a contract that producer never agreed to. A dump also
  * outlives the process that wrote it — this is the one-shot path, and the JSON
  * on disk may be from any build — so the version is the first question to ask
- * of it.
+ * of it. A saved dump of schema 8 is read too; its model tells that the dump
+ * holds no documentation.
  *
  * @evidence contracts/common.md#principled-implementation Parsing to unknown, reading schema version first and then asserting the full wire type reject mismatched producers before interpreting their shape.
  * @evidence contracts/common.md#clear-and-simple-design This boundary owns dump decoding and validation for direct loads; model construction remains separate.
@@ -159,7 +123,10 @@ export function parseDump(json: string): ITtscGraphDump {
     );
   }
   const version: number | undefined = GraphWireGuard.schemaVersion(value);
-  if (version !== DUMP_SCHEMA_VERSION) {
+  if (
+    version !== DUMP_SCHEMA_VERSION &&
+    version !== UNDOCUMENTED_SCHEMA_VERSION
+  ) {
     throw new Error(
       `@ttsc/graph: ttscgraph dump is schema ${
         version === undefined ? "unknown" : `v${String(version)}`
@@ -172,7 +139,7 @@ export function parseDump(json: string): ITtscGraphDump {
   } catch (error) {
     throw new Error(
       `@ttsc/graph: dump output does not match schema v${String(
-        DUMP_SCHEMA_VERSION,
+        version,
       )}: ${error instanceof Error ? error.message : String(error)}`,
       { cause: error },
     );

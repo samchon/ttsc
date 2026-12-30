@@ -11,7 +11,7 @@ import (
 // cannot both describe the same run. This validation must happen during flag
 // parsing before any tsconfig work starts.
 //
-// This scenario covers the shared parseSubcommandFlags branch used by check and
+// This scenario covers the shared parseSubcommandFlagsWithIO branch used by check and
 // build. The error text is part of the command contract because callers need to
 // distinguish usage failures from TypeScript diagnostics.
 //

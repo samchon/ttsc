@@ -17,6 +17,8 @@ import (
   "time"
   "unicode/utf16"
   "unicode/utf8"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/pathidentity"
 )
 
 // ErrCommandNotHandled is returned by PluginSource.ExecuteCommand for commands
@@ -410,9 +412,6 @@ type documentOverlaySource interface {
 // documentOverlays lists buffers the editor has not saved. The daemon lints
 // those texts from an overlay and does not write them to disk.
 func (p *Proxy) documentOverlays() []DocumentOverlay {
-  if p == nil {
-    return nil
-  }
   p.diagnosticsMu.Lock()
   defer p.diagnosticsMu.Unlock()
   if len(p.dirtyDocuments) == 0 || len(p.documentText) == 0 {
@@ -654,6 +653,7 @@ func (p *Proxy) handleEditorEnvelope(env Envelope, body []byte) (bool, error) {
           // Plugins answered about the other documents from the text that the
           // editor just gave up.
           p.movePluginState()
+          p.refreshPluginCompletionHints()
           p.followOpenDocuments()
         }
       }
@@ -760,33 +760,14 @@ func constrainInitializePositionEncoding(env Envelope, body []byte) []byte {
     // Absent, null, empty, and UTF-16-only offers all already mean UTF-16.
     return body
   }
-  constrained, err := json.Marshal([]string{positionEncodingUTF16})
-  if err != nil {
-    return body
-  }
   // Preserve sibling JSON values in the rebuilt parameter subtrees. Marshaling
   // can change their byte spelling/whitespace and serializes the parsed Envelope;
   // only the earlier pass-through branches preserve the complete original bytes.
-  general["positionEncodings"] = constrained
-  encodedGeneral, err := json.Marshal(general)
-  if err != nil {
-    return body
-  }
-  capabilities["general"] = encodedGeneral
-  encodedCapabilities, err := json.Marshal(capabilities)
-  if err != nil {
-    return body
-  }
-  params["capabilities"] = encodedCapabilities
-  encodedParams, err := json.Marshal(params)
-  if err != nil {
-    return body
-  }
-  env.Params = encodedParams
-  encoded, err := json.Marshal(env)
-  if err != nil {
-    return body
-  }
+  general["positionEncodings"], _ = json.Marshal([]string{positionEncodingUTF16})
+  capabilities["general"], _ = json.Marshal(general)
+  params["capabilities"], _ = json.Marshal(capabilities)
+  env.Params, _ = json.Marshal(params)
+  encoded, _ := json.Marshal(env)
   return encoded
 }
 
@@ -948,17 +929,7 @@ func (p *Proxy) handleCodeActionRequest(env Envelope) (bool, error) {
     p.pendingMu.Unlock()
     go func() {
       defer p.releaseEdit(pending.generation)
-      if !p.isDocumentCleanAt(pending.generation) {
-        if !finish() {
-          return
-        }
-        p.reportAsyncError(p.writeResult(env.ID, []LSPCodeAction{}))
-        return
-      }
       actions := p.sourceCodeActions(request, pending)
-      if !p.isDocumentCleanAt(pending.generation) {
-        actions = []LSPCodeAction{}
-      }
       if !finish() {
         return
       }
@@ -1135,8 +1106,10 @@ type requestSource interface {
   executeCommandFor(request context.Context, command string, args []json.RawMessage, content string, hasContent bool) (*LSPWorkspaceEdit, error)
 }
 
+// sourceCodeActions asks the plugins for the actions of a request, unless the
+// editor has cancelled it or changed its document since.
 func (p *Proxy) sourceCodeActions(request context.Context, pending pendingCodeActionRequest) []LSPCodeAction {
-  if request.Err() != nil {
+  if request.Err() != nil || !p.isDocumentCleanAt(pending.generation) {
     return nil
   }
   if source, ok := p.source.(requestSource); ok {
@@ -1216,7 +1189,7 @@ func (p *Proxy) completeFormattingRequest(request context.Context, finish func()
   // overloaded as the no-buffer sentinel: a cache hit always yields
   // hasContent=true even when the buffer is "".
   if !hasContent {
-    if file, fileOK := filePathFromURI(uri); fileOK {
+    if file, err := pathidentity.FromURI(uri); err == nil {
       if disk, err := os.ReadFile(file); err == nil {
         // Preserve the existing disk-fallback behavior: pipe the disk bytes
         // via stdin so the sidecar formats exactly what the proxy read.
@@ -1277,6 +1250,12 @@ func formattingTextEdits(edit *LSPWorkspaceEdit, uri string) []LSPTextEdit {
 // ownsCommand reports whether command is registered with the PluginSource
 // and should be handled locally rather than forwarded to upstream tsgo.
 func (p *Proxy) ownsCommand(command string) bool {
+  type commandOwner interface {
+    ownsCommand(string) bool
+  }
+  if owner, ok := p.source.(commandOwner); ok {
+    return owner.ownsCommand(command)
+  }
   for _, id := range p.source.CommandIDs() {
     if id == command {
       return true
@@ -1379,7 +1358,7 @@ func (p *Proxy) lockEditReply(observation *editObservation) {
 // for the editor, live buffers and documents outside the file scheme.
 func editKey(uri string) string {
   if len(uri) >= 5 && strings.EqualFold(uri[:5], "file:") {
-    if path, ok := filePathFromURI(uri); ok {
+    if path, err := pathidentity.FromURI(uri); err == nil {
       return projectInputFileURI(path)
     }
   }
@@ -1547,14 +1526,12 @@ func (p *Proxy) augmentUpstream(env Envelope, body []byte) []byte {
 
 func (p *Proxy) completeCodeActionResponse(request context.Context, finish func() bool, env Envelope, body []byte, pending pendingCodeActionRequest) {
   defer p.releaseEdit(pending.generation)
-  if augmented, ok := p.appendCodeActions(request, env, pending); ok {
-    if !finish() {
-      return
-    }
-    p.reportAsyncError(p.writeAugmentedCodeActionFrameIfCurrent(pending, augmented, body))
+  augmented, ok := p.appendCodeActions(request, env, pending)
+  if !finish() {
     return
   }
-  if !finish() {
+  if ok {
+    p.reportAsyncError(p.writeAugmentedCodeActionFrameIfCurrent(pending, augmented, body))
     return
   }
   p.reportAsyncError(p.writeEditorFrame(body))
@@ -1635,9 +1612,9 @@ func (p *Proxy) shownURILocked(uri string) string {
 // in the case of letters alone do so when the file system says it, because a
 // folder can distinguish case on every platform.
 func namesSameFile(left string, right string) bool {
-  leftPath, leftOK := filePathFromURI(left)
-  rightPath, rightOK := filePathFromURI(right)
-  if !leftOK || !rightOK || !strings.EqualFold(leftPath, rightPath) {
+  leftPath, leftErr := pathidentity.FromURI(left)
+  rightPath, rightErr := pathidentity.FromURI(right)
+  if leftErr != nil || rightErr != nil || !strings.EqualFold(leftPath, rightPath) {
     return false
   }
   if leftPath == rightPath {
@@ -1726,9 +1703,6 @@ func (p *Proxy) writePluginDiagnosticsIfCurrent(
   generation uint64,
   diagnostics []LSPDiagnostic,
 ) error {
-  if uri == "" {
-    return nil
-  }
   rawDiagnostics := marshalLSPDiagnostics(diagnostics)
   p.writeMu.Lock()
   defer p.writeMu.Unlock()
@@ -1964,9 +1938,6 @@ func (p *Proxy) cacheDidOpenText(params documentNotification) {
 // proxy cannot patch reliably, so it drops the entry and the formatting handler
 // falls back to reading disk.
 func (p *Proxy) cacheDidChangeText(params documentNotification) {
-  if len(params.ContentChanges) == 0 {
-    return
-  }
   uri := params.TextDocument.URI
   p.diagnosticsMu.Lock()
   defer p.diagnosticsMu.Unlock()
@@ -2031,9 +2002,6 @@ func lspPositionToByteOffset(text string, pos lspPositionWire) (int, bool) {
       return len(text), false
     }
     r, size := utf8.DecodeRuneInString(text[i:])
-    if r == utf8.RuneError && size == 0 {
-      return len(text), false
-    }
     if r == '\r' {
       i += size
       if i < len(text) && text[i] == '\n' {
@@ -2056,20 +2024,13 @@ func lspPositionToByteOffset(text string, pos lspPositionWire) (int, bool) {
       return len(text), false
     }
     r, size := utf8.DecodeRuneInString(text[i:])
-    if r == utf8.RuneError && size == 0 {
-      return len(text), false
-    }
     if r == '\n' || r == '\r' {
       // The character offset ran past the end of this line's content. LSP
       // clients should not address columns beyond the line, so treat it as a
       // divergence rather than silently wrapping onto the next line.
       return i, false
     }
-    n := utf16.RuneLen(r)
-    if n <= 0 {
-      n = 1
-    }
-    units += n
+    units += utf16.RuneLen(r)
     i += size
   }
   return i, true
@@ -2215,8 +2176,8 @@ func (p *Proxy) describesUnsavedTextLocked(uri string, version *int) bool {
 }
 
 func documentTextMatchesDisk(uri string, text string) bool {
-  file, ok := filePathFromURI(uri)
-  if !ok {
+  file, err := pathidentity.FromURI(uri)
+  if err != nil {
     return false
   }
   disk, err := os.ReadFile(file)
@@ -2228,29 +2189,6 @@ func documentTextMatchesDisk(uri string, text string) bool {
   // then misclassify an unedited file as dirty and suppress plugin diagnostics
   // until the first save, so a single leading BOM is dropped from both sides.
   return strings.TrimPrefix(string(disk), utf8BOM) == strings.TrimPrefix(text, utf8BOM)
-}
-
-func filePathFromURI(raw string) (string, bool) {
-  parsed, err := url.Parse(raw)
-  if err != nil || parsed.Scheme != "file" {
-    return "", false
-  }
-  path := parsed.Path
-  // RFC 8089 gives localhost the same local meaning as an absent authority.
-  if parsed.Host != "" && !strings.EqualFold(parsed.Host, "localhost") {
-    path = "//" + parsed.Host + path
-  }
-  if path == "" {
-    return "", false
-  }
-  if os.PathSeparator == '\\' && strings.HasPrefix(path, "/") && len(path) >= 3 && path[2] == ':' {
-    path = path[1:]
-  }
-  abs, err := filepath.Abs(path)
-  if err != nil {
-    return "", false
-  }
-  return abs, true
 }
 
 func (p *Proxy) nextDiagnosticsGenerations(uri string) (uint64, uint64) {
@@ -2269,9 +2207,6 @@ func (p *Proxy) nextDiagnosticsGenerationsLocked(uri string) (uint64, uint64) {
 // its first request number, even across the two issuers (#3346).
 func (p *Proxy) nextDocumentDiagnosticLocked(uri string) uint64 {
   p.diagnosticSequence++
-  if p.diagnosticSequence == 0 {
-    p.diagnosticSequence++
-  }
   p.diagnosticGeneration[uri] = p.diagnosticSequence
   return p.diagnosticSequence
 }
@@ -2448,7 +2383,13 @@ func (p *Proxy) pluginCodeActionKinds() []string {
 // Optional-interface assertion for the same reason CodeActionKinds uses it: a
 // PluginSource that predates this — NullPluginSource included — must keep
 // compiling and must contribute nothing rather than break.
+//
+// The callers only read the corpus, and every completion request needs it, so
+// the shipped source lends its published one instead of a copy.
 func (p *Proxy) pluginCompletionHints() []LSPCompletionHint {
+  if native, ok := p.source.(*NativePluginSource); ok {
+    return native.publishedCompletionHints()
+  }
   type completionHintSource interface {
     CompletionHints() []LSPCompletionHint
   }
@@ -2519,9 +2460,6 @@ func (p *Proxy) completionHintsRefreshed() {
 // initialize response, because until then every trigger is still in time.
 func (p *Proxy) takeUnadvertisedCompletionTriggers() []string {
   triggers := p.pluginCompletionTriggerCharacters()
-  if len(triggers) == 0 {
-    return nil
-  }
   p.capabilityMu.Lock()
   defer p.capabilityMu.Unlock()
   if !p.initializeAnswered {
@@ -2576,7 +2514,7 @@ func (p *Proxy) rememberAdvertisedCompletionTriggers(upstream any, added []strin
 // than window/showMessage: this is a state the user may want to act on, not an
 // interruption of what they are doing.
 func (p *Proxy) writeLateCompletionTriggerNotice(character string) error {
-  params, err := json.Marshal(map[string]any{
+  params, _ := json.Marshal(map[string]any{
     "type": lspMessageTypeInfo,
     "message": fmt.Sprintf(
       "ttscserver: a plugin now publishes completion after %q, which was not advertised when this session started. "+
@@ -2584,13 +2522,7 @@ func (p *Proxy) writeLateCompletionTriggerNotice(character string) error {
       character,
     ),
   })
-  if err != nil {
-    return nil
-  }
-  body, err := json.Marshal(Envelope{JSONRPC: "2.0", Method: methodLogMessage, Params: params})
-  if err != nil {
-    return nil
-  }
+  body, _ := json.Marshal(Envelope{JSONRPC: "2.0", Method: methodLogMessage, Params: params})
   return p.writeEditorFrame(body)
 }
 
@@ -2628,13 +2560,6 @@ func (p *Proxy) invalidateResidentPluginsForURIs(uris ...string) {
   }
 }
 
-type watchedResidentInvalidator interface {
-  InvalidateResidentProgramsForWatchedChanges(
-    changedURIs []string,
-    externalURIs []string,
-  )
-}
-
 type ownedWatchedResidentInvalidator interface {
   InvalidateResidentProgramsForOwnedWatchedChanges(
     changedURIs []string,
@@ -2653,13 +2578,6 @@ func (p *Proxy) invalidateResidentPluginsForWatchedChanges(
       changedURIs,
       externalURIs,
       externalOwners,
-    )
-    return
-  }
-  if source, ok := p.source.(watchedResidentInvalidator); ok {
-    source.InvalidateResidentProgramsForWatchedChanges(
-      changedURIs,
-      externalURIs,
     )
     return
   }
@@ -2906,21 +2824,12 @@ func (p *Proxy) withdrawPluginDiagnosticsForDeletedDocument(uris ...string) erro
 // delivered to the resident daemon as a changed URI, rather than forcing it to
 // drop the warm Program and reload.
 func watchedFileChangeIsLocalizable(uri string, changeType *int) bool {
-  if uri == "" || changeType == nil {
-    return false
-  }
-  switch *changeType {
-  case fileChangeTypeChanged:
-    // A configuration edit can change the compiler options and the selected root
-    // files at once, which is not a single-file update however it is spelled.
-    return !isProjectConfigURI(uri)
-  case fileChangeTypeCreated, fileChangeTypeDeleted:
-    // The root set moved, which tsgo's per-file UpdateProgram cannot express.
-    return false
-  default:
-    // A FileChangeType outside the enum LSP defines.
-    return false
-  }
+  // A created or deleted file moves the root set, which tsgo's per-file
+  // UpdateProgram cannot express. A configuration edit can change the compiler
+  // options and the selected root files at once, which is not a single-file
+  // update however it is spelled.
+  return uri != "" && changeType != nil &&
+    *changeType == fileChangeTypeChanged && !isProjectConfigURI(uri)
 }
 
 type projectInputMatcher interface {
@@ -3007,15 +2916,12 @@ func projectInputReloadMatchesChange(
 
 func (p *Proxy) writePluginSelectionChanged() error {
   p.pluginSelectionChangeOnce.Do(func() {
-    body, err := json.Marshal(Envelope{
+    body, _ := json.Marshal(Envelope{
       JSONRPC: "2.0",
       Method:  methodPluginSelectionChanged,
       Params:  json.RawMessage(`{"reason":"projectInputChanged"}`),
     })
-    if err == nil {
-      err = p.writeEditorFrame(body)
-    }
-    p.pluginSelectionChangeErr = err
+    p.pluginSelectionChangeErr = p.writeEditorFrame(body)
   })
   return p.pluginSelectionChangeErr
 }
@@ -3137,13 +3043,12 @@ func (p *Proxy) refreshProjectDiagnostics(uint64) {
       owners = nil
     }
     refresh = source.ProjectDiagnosticsForOwners(owners)
-  } else if source, ok := p.source.(projectDiagnosticsSource); ok {
-    refresh.publication = source.ProjectDiagnostics()
+  } else {
+    // A refresh is pending only for a source that has one of the two shapes.
+    refresh.publication = p.source.(projectDiagnosticsSource).ProjectDiagnostics()
     refresh.complete =
       refresh.publication != nil && refresh.publication.URI != ""
     refresh.selected = 1
-  } else {
-    return
   }
   if refresh.selected == 0 {
     if refresh.complete {
@@ -3244,7 +3149,7 @@ func externalWatchedChangeRetainsProgram(
   if uri == "" || changeType == nil || isProjectConfigURI(uri) {
     return false
   }
-  if _, ok := filePathFromURI(uri); !ok {
+  if _, err := pathidentity.FromURI(uri); err != nil {
     return false
   }
   switch *changeType {
@@ -3263,8 +3168,8 @@ func externalWatchedChangeRetainsProgram(
 }
 
 func watchedURIIsPackageJSON(uri string) bool {
-  location, ok := filePathFromURI(uri)
-  return ok && strings.EqualFold(filepath.Base(location), "package.json")
+  location, err := pathidentity.FromURI(uri)
+  return err == nil && strings.EqualFold(filepath.Base(location), "package.json")
 }
 
 func watchedURIHasProgramInputExtension(uri string) bool {
@@ -3277,8 +3182,8 @@ func watchedURIHasProgramInputExtension(uri string) bool {
       return false
     }
   }
-  location, ok := filePathFromURI(uri)
-  return ok && isProgramInputExtension(filepath.Ext(location))
+  location, err := pathidentity.FromURI(uri)
+  return err == nil && isProgramInputExtension(filepath.Ext(location))
 }
 
 func isProgramInputExtension(ext string) bool {
@@ -3330,32 +3235,19 @@ func (p *Proxy) shutdownResidentPlugins() {
     }
     if source, ok := p.source.(io.Closer); ok {
       _ = source.Close()
-      return
-    }
-    type residentShutdown interface{ shutdownResidents() }
-    if source, ok := p.source.(residentShutdown); ok {
-      source.shutdownResidents()
     }
   })
 }
 
+// mergeCommandIDs adds identifiers to a list of a decoded capability.
 func mergeCommandIDs(existing any, additions []string) []string {
   seen := map[string]struct{}{}
   out := make([]string, 0, len(additions))
-  switch list := existing.(type) {
-  case []any:
-    for _, value := range list {
-      if id, ok := value.(string); ok && id != "" {
-        seen[id] = struct{}{}
-        out = append(out, id)
-      }
-    }
-  case []string:
-    for _, id := range list {
-      if id != "" {
-        seen[id] = struct{}{}
-        out = append(out, id)
-      }
+  list, _ := existing.([]any)
+  for _, value := range list {
+    if id, ok := value.(string); ok && id != "" {
+      seen[id] = struct{}{}
+      out = append(out, id)
     }
   }
   for _, id := range additions {
@@ -3410,9 +3302,6 @@ func copyRawDiagnostics(diagnostics []json.RawMessage) []json.RawMessage {
 // rather than corrupting it).
 func (p *Proxy) appendCodeActions(request context.Context, env Envelope, pending pendingCodeActionRequest) ([]byte, bool) {
   if env.IsErrorResponse() {
-    return nil, false
-  }
-  if !p.isDocumentCleanAt(pending.generation) {
     return nil, false
   }
   trimmed := bytes.TrimSpace(env.Result)

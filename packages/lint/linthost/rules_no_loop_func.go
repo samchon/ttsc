@@ -34,13 +34,12 @@ type noLoopFuncBinding struct {
 }
 
 type noLoopFuncAnalysis struct {
-  ctx                    *Context
-  declarationIdentifiers map[*shimast.Node]struct{}
-  writeIdentifiers       map[*shimast.Node]struct{}
-  functionReferences     map[*shimast.Node][]noLoopFuncReference
-  writesBySymbol         map[*shimast.Symbol][]noLoopFuncReference
-  bindings               map[*shimast.Symbol]noLoopFuncBinding
-  skippedIIFEs           map[*shimast.Node]struct{}
+  ctx                *Context
+  writeIdentifiers   map[*shimast.Node]struct{}
+  functionReferences map[*shimast.Node][]noLoopFuncReference
+  writesBySymbol     map[*shimast.Symbol][]noLoopFuncReference
+  bindings           map[*shimast.Symbol]noLoopFuncBinding
+  skippedIIFEs       map[*shimast.Node]struct{}
 }
 
 func (noLoopFunc) Name() string           { return "no-loop-func" }
@@ -58,13 +57,12 @@ func (noLoopFunc) Check(ctx *Context, node *shimast.Node) {
   }
 
   analysis := &noLoopFuncAnalysis{
-    ctx:                    ctx,
-    declarationIdentifiers: make(map[*shimast.Node]struct{}),
-    writeIdentifiers:       make(map[*shimast.Node]struct{}),
-    functionReferences:     make(map[*shimast.Node][]noLoopFuncReference),
-    writesBySymbol:         make(map[*shimast.Symbol][]noLoopFuncReference),
-    bindings:               make(map[*shimast.Symbol]noLoopFuncBinding),
-    skippedIIFEs:           make(map[*shimast.Node]struct{}),
+    ctx:                ctx,
+    writeIdentifiers:   make(map[*shimast.Node]struct{}),
+    functionReferences: make(map[*shimast.Node][]noLoopFuncReference),
+    writesBySymbol:     make(map[*shimast.Symbol][]noLoopFuncReference),
+    bindings:           make(map[*shimast.Symbol]noLoopFuncBinding),
+    skippedIIFEs:       make(map[*shimast.Node]struct{}),
   }
   analysis.collectSyntax(node)
   analysis.collectReferences()
@@ -73,12 +71,6 @@ func (noLoopFunc) Check(ctx *Context, node *shimast.Node) {
 
 func (a *noLoopFuncAnalysis) collectSyntax(source *shimast.Node) {
   walkDescendants(source, func(node *shimast.Node) {
-    if node.Kind != shimast.KindShorthandPropertyAssignment {
-      for _, identifier := range noLoopFuncNamedIdentifiers(node.Name()) {
-        a.declarationIdentifiers[identifier] = struct{}{}
-      }
-    }
-
     for _, identifier := range writeTargetIdentifiers(node) {
       a.writeIdentifiers[identifier] = struct{}{}
     }
@@ -87,15 +79,11 @@ func (a *noLoopFuncAnalysis) collectSyntax(source *shimast.Node) {
       return
     }
     declaration := node.AsVariableDeclaration()
-    if declaration == nil {
-      return
-    }
     initialized := declaration.Initializer != nil
     if !initialized && node.Parent != nil && node.Parent.Kind == shimast.KindVariableDeclarationList &&
       node.Parent.Parent != nil &&
       (node.Parent.Parent.Kind == shimast.KindForInStatement || node.Parent.Parent.Kind == shimast.KindForOfStatement) {
-      statement := node.Parent.Parent.AsForInOrOfStatement()
-      initialized = statement != nil && statement.Initializer == node.Parent
+      initialized = node.Parent.Parent.AsForInOrOfStatement().Initializer == node.Parent
     }
     if initialized {
       for _, identifier := range bindingIdentifierNodes(declaration.Name()) {
@@ -103,24 +91,6 @@ func (a *noLoopFuncAnalysis) collectSyntax(source *shimast.Node) {
       }
     }
   })
-}
-
-// noLoopFuncNamedIdentifiers returns identifier-shaped names without asking
-// the AST to reinterpret arbitrary declaration names as binding patterns.
-// Computed names contain evaluated expressions and must remain available to
-// reference analysis, while ordinary named declarations and members are not
-// runtime references to their own spelling.
-func noLoopFuncNamedIdentifiers(name *shimast.Node) []*shimast.Node {
-  if name == nil {
-    return nil
-  }
-  switch name.Kind {
-  case shimast.KindIdentifier:
-    return []*shimast.Node{name}
-  case shimast.KindObjectBindingPattern, shimast.KindArrayBindingPattern:
-    return bindingIdentifierNodes(name)
-  }
-  return nil
 }
 
 func (a *noLoopFuncAnalysis) collectReferences() {
@@ -135,7 +105,7 @@ func (a *noLoopFuncAnalysis) collectReferences() {
       }
     }
 
-    if !a.isRuntimeReference(node) {
+    if !isValueReference(node) {
       return
     }
     symbol := canonicalValueSymbol(a.ctx, node)
@@ -148,31 +118,11 @@ func (a *noLoopFuncAnalysis) collectReferences() {
       scope:  noLoopFuncVariableScope(node),
     }
     for ancestor := node.Parent; ancestor != nil; ancestor = ancestor.Parent {
-      if noLoopFuncIsCheckedFunction(ancestor) && noLoopFuncReferenceBelongsToFunction(node, ancestor) {
+      if isFunctionLikeKind(ancestor) && noLoopFuncReferenceBelongsToFunction(node, ancestor) {
         a.functionReferences[ancestor] = append(a.functionReferences[ancestor], reference)
       }
     }
   })
-}
-
-func (a *noLoopFuncAnalysis) isRuntimeReference(node *shimast.Node) bool {
-  if _, declaration := a.declarationIdentifiers[node]; declaration {
-    return false
-  }
-  if shimast.IsPartOfTypeNode(node) || noLoopFuncInsideTypeQuery(node) {
-    return false
-  }
-  if !isValueReferenceIdentifier(node) {
-    return false
-  }
-  parent := node.Parent
-  if parent != nil && parent.Kind == shimast.KindBindingElement {
-    binding := parent.AsBindingElement()
-    if binding != nil && binding.PropertyName == node {
-      return false
-    }
-  }
-  return true
 }
 
 func (a *noLoopFuncAnalysis) checkFunctions() {
@@ -214,11 +164,8 @@ func (a *noLoopFuncAnalysis) checkFunctions() {
     if len(unsafeNames) == 0 {
       return
     }
-    quoted := make([]string, len(unsafeNames))
-    for index, name := range unsafeNames {
-      quoted[index] = "'" + name + "'"
-    }
-    a.ctx.Report(function, "Function declared in a loop contains unsafe references to variable(s) "+strings.Join(quoted, ", ")+".")
+    a.ctx.Report(function, "Function declared in a loop contains unsafe references to variable(s) "+
+      strings.Join(quoteEach(unsafeNames, "'"), ", ")+".")
   })
 }
 
@@ -322,13 +269,12 @@ func noLoopFuncRootVariableDeclaration(node *shimast.Node) *shimast.Node {
 
 func noLoopFuncVariableScope(node *shimast.Node) *shimast.Node {
   for ancestor := node; ancestor != nil; ancestor = ancestor.Parent {
-    if noLoopFuncIsAnyFunction(ancestor) || ancestor.Kind == shimast.KindSourceFile ||
+    if isFunctionLikeKind(ancestor) || ancestor.Kind == shimast.KindSourceFile ||
       ancestor.Kind == shimast.KindClassStaticBlockDeclaration {
       return ancestor
     }
     if ancestor.Kind == shimast.KindPropertyDeclaration {
-      property := ancestor.AsPropertyDeclaration()
-      if property != nil && noLoopFuncNodeContains(property.Initializer, node) {
+      if treeHolds(ancestor.AsPropertyDeclaration().Initializer, node) {
         return ancestor
       }
     }
@@ -343,17 +289,15 @@ func noLoopFuncContainingLoop(node *shimast.Node, skippedIIFEs map[*shimast.Node
     case shimast.KindWhileStatement, shimast.KindDoStatement:
       return parent
     case shimast.KindForStatement:
-      statement := parent.AsForStatement()
-      if statement == nil || statement.Initializer != child {
+      if parent.AsForStatement().Initializer != child {
         return parent
       }
     case shimast.KindForInStatement, shimast.KindForOfStatement:
-      statement := parent.AsForInOrOfStatement()
-      if statement == nil || statement.Expression != child {
+      if parent.AsForInOrOfStatement().Expression != child {
         return parent
       }
     default:
-      if noLoopFuncIsAnyFunction(parent) {
+      if isFunctionLikeKind(parent) {
         if _, skipped := skippedIIFEs[parent]; !skipped {
           return nil
         }
@@ -376,43 +320,8 @@ func noLoopFuncTopLoop(loop, excluded *shimast.Node, skippedIIFEs map[*shimast.N
 }
 
 func noLoopFuncIsEligibleIIFE(function *shimast.Node) bool {
-  if function.Kind != shimast.KindFunctionExpression && function.Kind != shimast.KindArrowFunction {
-    return false
-  }
-  if function.ModifierFlags()&shimast.ModifierFlagsAsync != 0 || noLoopFuncIsGenerator(function) {
-    return false
-  }
-  expression := function
-  parent := expression.Parent
-  for parent != nil && parent.Kind == shimast.KindParenthesizedExpression && parent.Expression() == expression {
-    expression = parent
-    parent = parent.Parent
-  }
-  if parent == nil || parent.Kind != shimast.KindCallExpression {
-    return false
-  }
-  call := parent.AsCallExpression()
-  return call != nil && stripParens(call.Expression) == function
-}
-
-func noLoopFuncIsGenerator(function *shimast.Node) bool {
-  if function.Kind == shimast.KindFunctionExpression {
-    expression := function.AsFunctionExpression()
-    return expression != nil && expression.AsteriskToken != nil
-  }
-  return false
-}
-
-func noLoopFuncInsideTypeQuery(node *shimast.Node) bool {
-  for ancestor := node.Parent; ancestor != nil; ancestor = ancestor.Parent {
-    if ancestor.Kind == shimast.KindTypeQuery {
-      return true
-    }
-    if noLoopFuncIsAnyFunction(ancestor) || ancestor.Kind == shimast.KindSourceFile {
-      return false
-    }
-  }
-  return false
+  return isFunctionExpression(function) && !hasAsyncModifier(function) && !isGeneratorFunction(function) &&
+    callOfFunction(function) != nil
 }
 
 func noLoopFuncReferenceBelongsToFunction(reference, function *shimast.Node) bool {
@@ -430,38 +339,7 @@ func noLoopFuncReferenceBelongsToFunction(reference, function *shimast.Node) boo
     return false
   }
   parameter := child.AsParameterDeclaration()
-  return parameter != nil &&
-    (noLoopFuncNodeContains(parameter.Name(), reference) || noLoopFuncNodeContains(parameter.Initializer, reference))
-}
-
-func noLoopFuncNodeContains(container, node *shimast.Node) bool {
-  for current := node; current != nil; current = current.Parent {
-    if current == container {
-      return true
-    }
-  }
-  return false
-}
-
-func noLoopFuncIsCheckedFunction(node *shimast.Node) bool {
-  if node == nil {
-    return false
-  }
-  switch node.Kind {
-  case shimast.KindArrowFunction,
-    shimast.KindFunctionExpression,
-    shimast.KindFunctionDeclaration,
-    shimast.KindMethodDeclaration,
-    shimast.KindGetAccessor,
-    shimast.KindSetAccessor,
-    shimast.KindConstructor:
-    return true
-  }
-  return false
-}
-
-func noLoopFuncIsAnyFunction(node *shimast.Node) bool {
-  return node != nil && isFunctionLikeKind(node)
+  return treeHolds(parameter.Name(), reference) || treeHolds(parameter.Initializer, reference)
 }
 
 func init() {

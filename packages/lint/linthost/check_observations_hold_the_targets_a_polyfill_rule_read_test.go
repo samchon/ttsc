@@ -8,8 +8,6 @@ import (
   "os"
   "path/filepath"
   "testing"
-
-  "github.com/microsoft/typescript-go/shim/vfs/osvfs"
 )
 
 // TestCheckObservationsHoldTheTargetsAPolyfillRuleRead verifies that a check
@@ -86,7 +84,7 @@ func TestCheckObservationsHoldTheTargetsAPolyfillRuleRead(t *testing.T) {
   // The compiler looks for some of the same names, so only a reader of its own
   // tells whether the rule recorded them.
   writeFile(t, manifest, `{"browserslist":["chrome 80"]}`)
-  reader := newProjectInputReader(newInputObservationFS(osvfs.FS()))
+  reader := newDiskInputReader()
   ctx := &Context{
     File:             parseTSFile(t, filepath.ToSlash(filepath.Join(root, "main.ts")), source),
     CurrentDirectory: root,
@@ -99,7 +97,7 @@ func TestCheckObservationsHoldTheTargetsAPolyfillRuleRead(t *testing.T) {
     "package.json": "file", "browserslist": "missing", ".browserslistrc": "missing", "browserslist-stats.json": "missing",
   } {
     path := filepath.Join(root, name)
-    if proof, failure := reader.compiler.predicateProof(path); failure != "" || proof.Stat == nil || *proof.Stat != want {
+    if proof, failure := reader.compiler.Prove(path); failure != "" || proof.Stat == nil || *proof.Stat != want {
       t.Errorf("%s has the record %+v (%s), want %s", path, proof, failure, want)
     }
   }

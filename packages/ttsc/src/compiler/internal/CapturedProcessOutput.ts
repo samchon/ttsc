@@ -58,7 +58,7 @@ export interface CapturedProcessOutput {
   /**
    * Path of the standard-error file inside the per-call private directory. A
    * descriptor-exhaustion retry reopens it by name (see
-   * {@link spawnSyncResilient}).
+   * {@link runSynchronously}).
    */
   stderrPath: string;
 

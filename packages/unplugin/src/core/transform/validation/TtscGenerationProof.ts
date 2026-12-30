@@ -1,3 +1,4 @@
+import { GenerationAuthority } from "../cache/GenerationAuthority";
 import type { TtscCachedProjectTransform } from "../cache/TtscCachedProjectTransform";
 import type { TtscTransformCache } from "../cache/TtscTransformCache";
 import { disposeCachedTransform } from "../cache/disposeCachedTransform";
@@ -221,9 +222,7 @@ export namespace TtscGenerationProof {
     if (
       epoch === undefined ||
       cached.deliveryEpoch !== epoch ||
-      (cached.projectSnapshotComplete !== true &&
-        cached.passDeliveryOnly !== true) ||
-      (cached.freshDeliveryOnly === true && cached.passDeliveryOnly !== true)
+      !GenerationAuthority.canSharePass(cached)
     )
       return false;
     const identities = envelopeDerivation(cached).identityContext;
@@ -263,7 +262,9 @@ export namespace TtscGenerationProof {
     epoch: number | undefined,
     hooks: TtscTransformHooks | undefined,
   ): void {
-    if (cached.freshDeliveryOnly !== true) return;
+    const authority = GenerationAuthority.of(cached);
+    if (authority.kind !== "fresh-pass" && authority.kind !== "fresh-single")
+      return;
     const authorized =
       hooks?.watching === false &&
       hooks.markVolatile !== undefined &&
@@ -273,7 +274,7 @@ export namespace TtscGenerationProof {
       authorized &&
       epoch !== undefined &&
       cached.deliveryEpoch === epoch &&
-      cached.passDeliveryOnly === true;
+      authority.kind === "fresh-pass";
     disposeCachedTransform(cached);
     if (!retain) evictGeneration(cache, key, generation);
     if (cached.result.type === "success" && !authorized)

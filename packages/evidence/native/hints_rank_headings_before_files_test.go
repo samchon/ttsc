@@ -26,7 +26,7 @@ func TestHintsRankHeadingsBeforeFiles(t *testing.T) {
     "docs/pricing.md": "## Sale Price {#sale-price}\n",
     "src/sale.ts":     hintsSatisfiedSource,
   }, hintsMarkdownConfig)
-  assertSilent(t, messages)
+  assertNoProblems(t, messages)
   inserts := targetInserts(targetHintsAt(hints, "@evidence "))
   heading := indexOf(inserts, "docs/pricing.md#sale-price")
   file := indexOf(inserts, "docs/pricing.md")

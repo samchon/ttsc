@@ -10,6 +10,11 @@ import { TsconfigReadTransaction } from "./TsconfigReadTransaction";
  * configuration diagnostics. Unresolved file candidates remain observed
  * inputs.
  *
+ * A selector answers undefined for a config that declares nothing, and null for
+ * one that clears the value. The compiler merges options so: that config
+ * inherits no value, and it hides the bases before it from a config that
+ * extends it directly. Further up it counts as one that declares nothing.
+ *
  * A supplied transaction shares source, identity and edge observations across
  * keys. A decoded-source map remains supported for callers that own that map;
  * its graph/selection work is scoped to this query. Neither may outlive its
@@ -17,8 +22,8 @@ import { TsconfigReadTransaction } from "./TsconfigReadTransaction";
  *
  * @evidence contracts/common.md#principled-implementation
  *   The shared evaluator searches own then reverse-priority bases and returns
- *   the lexical declaring anchor. Wrapping selected values preserves null as
- *   an actual selector value, distinct from an undefined absence.
+ *   the lexical declaring anchor. A cleared value is told from an absent one,
+ *   because only the first masks the bases before it.
  * @evidence contracts/common.md#clear-and-simple-design
  *   This adapter keeps selector validity separate from contextual inheritance;
  *   the transaction owns graph observations, cycle guards and completed answers.
@@ -46,7 +51,8 @@ import { TsconfigReadTransaction } from "./TsconfigReadTransaction";
  */
 export function findDeclaredValue<T>(
   tsconfig: string,
-  select: (parsed: object) => T | undefined,
+  /** Reads one config's own declaration; `file` is the config's lexical path. */
+  select: (parsed: object, file: string) => T | undefined | null,
   seen: Set<string>,
   /** Accumulated input observations, separate from branch-cycle ancestry. */
   collect?: Set<string>,
@@ -56,16 +62,5 @@ export function findDeclaredValue<T>(
     configs instanceof TsconfigReadTransaction
       ? configs
       : new TsconfigReadTransaction(configs);
-  const declared = transaction.find(
-    tsconfig,
-    (parsed) => {
-      const value = select(parsed);
-      return value === undefined ? undefined : { value };
-    },
-    seen,
-    collect,
-  );
-  return declared === null
-    ? null
-    : { baseDir: declared.baseDir, value: declared.value.value };
+  return transaction.find(tsconfig, select, seen, collect);
 }

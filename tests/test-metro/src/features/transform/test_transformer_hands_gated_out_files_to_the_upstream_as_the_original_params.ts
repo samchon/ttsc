@@ -5,9 +5,9 @@ import { assertGatedOutFilesReachTheUpstreamAsTheOriginalParams } from "../../in
  * object Metro supplied, which only a bypass of the ttsc pass produces.
  *
  * Equal source text reaching the upstream cannot tell a bypass from a pass that
- * returned its input, so the other pass-through entries cannot catch a gate
- * that stopped rejecting. The ttsc pass forwards a fresh `{ ...params, src }`,
- * so identity with the object given to `transform` is the observable.
+ * returned its input, so it cannot catch a gate that stopped rejecting. The
+ * ttsc pass forwards a fresh `{ ...params, src }`, so identity with the object
+ * given to `transform` is the observable.
  *
  * 1. Install an upstream that records the params it receives.
  * 2. Transform a JavaScript file, a declaration, an excluded file, a file outside

@@ -3,7 +3,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { evaluateConfigWithTtsx } from "../../../../../packages/lint/src/createTtscPlugin";
+import { evaluateConfigWithTtsx } from "../../../../../packages/lint/src/internal/evaluateLintConfig";
+import { findNearestNodeModules } from "../../../../../packages/lint/src/internal/findNearestNodeModules";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { LintConfigCase } from "../internal/LintConfigCase";
 
 type Host = NonNullable<Parameters<typeof evaluateConfigWithTtsx>[3]>;
@@ -33,11 +35,12 @@ type Request = {
  * 3. Answer the interpreter probe in every way, on each platform, and require the
  *    first capable candidate or the refusal.
  * 4. Give every class of answer to the evaluation and require the payload or the
- *    exact failure.
+ *    exact failure. Require of each failure the files to watch, from its record
+ *    or from one listing of the compiler.
  *
  * @evidence contracts/testing.md#behavioral-verification Runs the production evaluation up to each process start and through everything after it.
  * @evidence contracts/testing.md#independent-expectations The documented ttsx command line, Node's package-scope rule, literal result files and authored messages define the contract.
- * @evidence contracts/testing.md#distinguishing-cases A script launcher contrasts with a native one, a capable interpreter with six that are not, and a case-insensitive variable with a case-sensitive one. A status with a reason, one without, a signal, a failed start and three unusable files are separate.
+ * @evidence contracts/testing.md#distinguishing-cases A script launcher contrasts with a native one, a capable interpreter with six that are not, and a case-insensitive variable with a case-sensitive one. A status with a reason, one without, a signal, a failed start and three unusable files are separate. A record contrasts with a malformed one and with none, and in a listing a source contrasts with a declaration, an installed file, the loader and an error.
  * @evidence contracts/testing.md#execution-ownership The process is a supplied function, so the case starts none. The loader the request names is run by test_lint_config_loaders_answer_through_their_private_file.
  */
 export function test_lint_config_evaluator_request_and_every_answer(): void {
@@ -72,8 +75,13 @@ export function test_lint_config_evaluator_request_and_every_answer(): void {
     props: {
       answer?: (output: string) => Answer;
       env?: NodeJS.ProcessEnv;
+      execPath?: string;
+      inProcessRegisterHooks?: boolean;
+      /** The lines that the compiler lists for the project of a failure. */
+      listed?: (directory: string) => string[];
       platform?: NodeJS.Platform;
       probe?: (candidate: string) => Answer;
+      probeCache?: Map<string, string | null>;
       /** The directories that anchor both tools, instead of the project. */
       sites?: { config: string; descriptor: string; project: string };
     } = {},
@@ -85,7 +93,8 @@ export function test_lint_config_evaluator_request_and_every_answer(): void {
       /** Where the `node_modules` of the private directory leads. */
       modules?: string;
     })[] = [];
-    let failure: Error | undefined;
+    const listings: Request[] = [];
+    let failure: (Error & { hostInputs?: string[] }) | undefined;
     let payload: LintConfigCase.Result | undefined;
     try {
       payload = evaluateConfigWithTtsx(
@@ -104,8 +113,10 @@ export function test_lint_config_evaluator_request_and_every_answer(): void {
             TTSC_TSGO_BINARY: "pinned-tsgo",
             ...props.env,
           },
-          execPath: "/host/runtime",
+          execPath: props.execPath ?? "/host/runtime",
+          inProcessRegisterHooks: props.inProcessRegisterHooks,
           platform: props.platform ?? "linux",
+          probeCache: props.probeCache,
           run: (command, args, options) => {
             const request = { command, args, options };
             if (args[0] === "-e") {
@@ -115,6 +126,14 @@ export function test_lint_config_evaluator_request_and_every_answer(): void {
               );
             }
             const directory = String(options.cwd);
+            if (args.includes("--listFilesOnly")) {
+              listings.push(request);
+              return {
+                ...ended,
+                status: 2,
+                stdout: (props.listed?.(directory) ?? []).join("\r\n"),
+              };
+            }
             requests.push({
               ...request,
               files: Object.fromEntries(
@@ -140,10 +159,11 @@ export function test_lint_config_evaluator_request_and_every_answer(): void {
       ["keep.txt"],
       `${name} left its private directory`,
     );
-    return { config, failure, payload, probes, requests };
+    return { config, failure, listings, payload, probes, requests };
   };
 
   // The request, and what it may write to.
+  const failures = new TestFailureLedger();
   const before = snapshot(project);
   for (const [name, module] of [
     ["lint.config.ts", "CommonJS"],
@@ -152,22 +172,19 @@ export function test_lint_config_evaluator_request_and_every_answer(): void {
     ["module/lint.config.ts", "ESNext"],
     ["module/untyped/lint.config.ts", "CommonJS"],
     ["module/broken/lint.config.js", "CommonJS"],
-  ] as const) {
-    const { config, failure, payload, probes, requests } = evaluate(name);
-    assert.equal(failure, undefined, name);
-    assert.deepEqual(payload, { entries: [] });
-    assert.equal(probes.length, 1);
-    assert.equal(requests.length, 1);
-    const { args, command, files, modules, options } = requests[0]!;
-    assert.equal(modules, path.join(project, "node_modules"), name);
-    const directory = String(options.cwd);
-    assert.equal(path.dirname(directory), path.join(record, "identities"));
-    assert.equal(command, node);
-    // The name lies in the values, so a failure shows both of them.
-    assert.deepEqual(
-      [name, ...args],
-      [
-        name,
+  ] as const)
+    failures.row(name, () => {
+      const { config, failure, payload, probes, requests } = evaluate(name);
+      assert.equal(failure, undefined);
+      assert.deepEqual(payload, { entries: [] });
+      assert.equal(probes.length, 1);
+      assert.equal(requests.length, 1);
+      const { args, command, files, modules, options } = requests[0]!;
+      assert.equal(modules, path.join(project, "node_modules"));
+      const directory = String(options.cwd);
+      assert.equal(path.dirname(directory), path.join(record, "identities"));
+      assert.equal(command, node);
+      assert.deepEqual(args, [
         launcher,
         "--binary",
         "pinned-tsgo",
@@ -180,42 +197,40 @@ export function test_lint_config_evaluator_request_and_every_answer(): void {
         "--no-plugins",
         "--no-cache",
         path.join(directory, "loader.mts"),
-      ],
-    );
-    assert.deepEqual(options, {
-      cwd: directory,
-      env: {
-        NODE_PATH: [
-          path.join(project, "node_modules"),
-          "inherited-modules",
-        ].join(path.delimiter),
-        TTSC_PLUGIN_DESCRIPTOR_INPUTS_ACTIVE: "0",
-        TTSC_PLUGIN_RECORD_ROOT: record,
-        TTSC_TSGO_BINARY: "pinned-tsgo",
-      },
-      // Both outputs of the child are for a reader. The factory's stdout
-      // carries compiler JSON or LSP frames.
-      stdio: ["ignore", 2, 2],
-      windowsHide: true,
-    });
-    for (const input of [
-      pathToFileURL(config).href,
-      path.join(directory, "result.json"),
-      project,
-      ["outer.json", config],
-    ])
-      assert.ok(
-        files["loader.mts"]!.includes(JSON.stringify(input)),
-        `${name}: the loader lacks ${JSON.stringify(input)}`,
-      );
-    assert.doesNotMatch(files["loader.mts"]!, /%CONFIG_/);
-    const tsconfig = JSON.parse(files["tsconfig.json"]!);
-    const slashed = (file: string) => file.replaceAll("\\", "/");
-    // TestLoaderModuleOptionFollowsTheConfigPackageType holds the native host to
-    // the same project.
-    assert.deepEqual(
-      tsconfig,
-      {
+      ]);
+      assert.deepEqual(options, {
+        cwd: directory,
+        env: {
+          NODE_PATH: [
+            path.join(project, "node_modules"),
+            "inherited-modules",
+          ].join(path.delimiter),
+          TTSC_PLUGIN_DESCRIPTOR_INPUTS_ACTIVE: "0",
+          TTSC_PLUGIN_RECORD_ROOT: record,
+          TTSC_TSGO_BINARY: "pinned-tsgo",
+        },
+        // Both outputs of the child are for a reader. The factory's stdout
+        // carries compiler JSON or LSP frames.
+        stdio: ["ignore", 2, 2],
+        windowsHide: true,
+      });
+      for (const input of [
+        pathToFileURL(config).href,
+        path.join(directory, "result.json"),
+        project,
+        ["outer.json", config],
+      ])
+        assert.ok(
+          files["loader.mts"]!.includes(JSON.stringify(input)),
+          `the loader lacks ${JSON.stringify(input)}`,
+        );
+      assert.doesNotMatch(files["loader.mts"]!, /%CONFIG_/);
+      const tsconfig = JSON.parse(files["tsconfig.json"]!);
+      const slashed = (file: string) => file.replaceAll("\\", "/");
+      // TestAConfigIsCompiledAsNodeRunsIt and
+      // TestTheChecksOfAPluginJudgeItsConfigs hold the native host to the same
+      // project.
+      assert.deepEqual(tsconfig, {
         compilerOptions: {
           allowImportingTsExtensions: true,
           allowJs: true,
@@ -236,68 +251,73 @@ export function test_lint_config_evaluator_request_and_every_answer(): void {
           path.join(directory, "loader.mts"),
           ...(name.endsWith(".json") ? [] : [config]),
         ].map(slashed),
-      },
-      name,
-    );
-  }
-  assert.deepEqual(snapshot(project), before, "the project changed");
+      });
+    });
+  failures.row("the project", () =>
+    assert.deepEqual(snapshot(project), before, "the project changed"),
+  );
 
-  // The compiler and the launcher, from the nearest anchor that has them. A
-  // project's own compiler serves a config outside it, its launcher does not.
+  // The compiler and the launcher, from the nearest anchor that has them. Both
+  // come from the project when a config outside it has none (samchon/ttsc#3683).
   const platform = `@typescript/typescript-${process.platform}-${process.arch}`;
   const executable = process.platform === "win32" ? "tsc.exe" : "tsc";
   for (const [name, installed, compiler, ttsx] of [
     ["everywhere", ["config", "project", "descriptor"], "config", "config"],
-    ["beside-the-config", ["project", "descriptor"], "project", "descriptor"],
+    ["project-only", ["project"], "project", "project"],
+    [
+      "project-before-descriptor",
+      ["project", "descriptor"],
+      "project",
+      "project",
+    ],
     ["descriptor-only", ["descriptor"], "descriptor", "descriptor"],
     ["nowhere", [], undefined, undefined],
-  ] as const) {
-    const sites = {
-      config: path.join(root, name, "config"),
-      descriptor: path.join(root, name, "descriptor"),
-      project: path.join(root, name, "project"),
-    };
-    for (const [file, text] of Object.entries({
-      "config/lint.config.ts": "export default {};\n",
-      "project/package.json": "{}\n",
-      ...Object.fromEntries(
-        ["config_loader.mts", "config_evaluation.cjs"].map((loader) => [
-          `descriptor/linthost/${loader}`,
-          fs.readFileSync(path.join(LintConfigCase.LOADERS, loader), "utf8"),
-        ]),
-      ),
-      ...Object.assign(
-        {},
-        ...installed.map((site) => ({
-          [`${site}/node_modules/ttsc/package.json`]: '{"name":"ttsc"}\n',
-          [`${site}/node_modules/ttsc/lib/launcher/ttsx.js`]: "",
-          [`${site}/node_modules/typescript/package.json`]:
-            '{"name":"typescript","version":"7.0.0"}\n',
-          [`${site}/node_modules/${platform}/package.json`]: "{}\n",
-          [`${site}/node_modules/${platform}/lib/${executable}`]: "",
-        })),
-      ),
-    } as Record<string, string>)) {
-      const location = path.join(root, name, file);
-      fs.mkdirSync(path.dirname(location), { recursive: true });
-      fs.writeFileSync(location, text);
-    }
-    const { failure, probes, requests } = evaluate("lint.config.ts", {
-      env: { TTSC_TSGO_BINARY: " " },
-      sites,
-    });
-    assert.equal(failure, undefined, name);
-    const { args, command, modules } = requests[0]!;
-    assert.equal(
-      modules,
-      name === "everywhere"
-        ? path.join(sites.config, "node_modules")
-        : undefined,
-      `${name}: another anchor's installation is linked`,
-    );
-    assert.deepEqual(
-      args.slice(0, args.indexOf("--project")),
-      [
+  ] as const)
+    failures.row(name, () => {
+      const sites = {
+        config: path.join(root, name, "config"),
+        descriptor: path.join(root, name, "descriptor"),
+        project: path.join(root, name, "project"),
+      };
+      for (const [file, text] of Object.entries({
+        "config/lint.config.ts": "export default {};\n",
+        "project/package.json": "{}\n",
+        ...Object.fromEntries(
+          ["config_loader.mts", "config_evaluation.cjs"].map((loader) => [
+            `descriptor/linthost/${loader}`,
+            fs.readFileSync(path.join(LintConfigCase.LOADERS, loader), "utf8"),
+          ]),
+        ),
+        ...Object.assign(
+          {},
+          ...installed.map((site) => ({
+            [`${site}/node_modules/ttsc/package.json`]: '{"name":"ttsc"}\n',
+            [`${site}/node_modules/ttsc/lib/launcher/ttsx.js`]: "",
+            [`${site}/node_modules/typescript/package.json`]:
+              '{"name":"typescript","version":"7.0.0"}\n',
+            [`${site}/node_modules/${platform}/package.json`]: "{}\n",
+            [`${site}/node_modules/${platform}/lib/${executable}`]: "",
+          })),
+        ),
+      } as Record<string, string>)) {
+        const location = path.join(root, name, file);
+        fs.mkdirSync(path.dirname(location), { recursive: true });
+        fs.writeFileSync(location, text);
+      }
+      const { failure, probes, requests } = evaluate("lint.config.ts", {
+        env: { TTSC_TSGO_BINARY: " " },
+        sites,
+      });
+      assert.equal(failure, undefined);
+      const { args, command, modules } = requests[0]!;
+      assert.equal(
+        modules,
+        name === "everywhere"
+          ? path.join(sites.config, "node_modules")
+          : findNearestNodeModules(root),
+        "another anchor's installation is linked",
+      );
+      assert.deepEqual(args.slice(0, args.indexOf("--project")), [
         ...(ttsx === undefined
           ? []
           : [path.join(sites[ttsx], "node_modules/ttsc/lib/launcher/ttsx.js")]),
@@ -313,20 +333,20 @@ export function test_lint_config_evaluator_request_and_every_answer(): void {
                 executable,
               ),
             ]),
-      ],
-      name,
-    );
-    assert.equal(command, ttsx === undefined ? "ttsx" : node, name);
-    assert.equal(probes.length, ttsx === undefined ? 0 : 1, name);
-  }
+      ]);
+      assert.equal(command, ttsx === undefined ? "ttsx" : node);
+      assert.equal(probes.length, ttsx === undefined ? 0 : 1);
+    });
 
   // The interpreter. A native launcher needs none.
-  const native = evaluate("lint.config.ts", {
-    env: { TTSC_TTSX_BINARY: "native-ttsx" },
+  failures.row("a native launcher", () => {
+    const native = evaluate("lint.config.ts", {
+      env: { TTSC_TTSX_BINARY: "native-ttsx" },
+    });
+    assert.equal(native.probes.length, 0);
+    assert.equal(native.requests[0]!.command, "native-ttsx");
+    assert.equal(native.requests[0]!.args[0], "--binary");
   });
-  assert.equal(native.probes.length, 0);
-  assert.equal(native.requests[0]!.command, "native-ttsx");
-  assert.equal(native.requests[0]!.args[0], "--binary");
   const incapable: Record<string, Answer> = {
     absent: { ...ended, error: new Error("ENOENT"), pid: 0, status: null },
     bun: {
@@ -357,50 +377,131 @@ export function test_lint_config_evaluator_request_and_every_answer(): void {
       }),
     },
   };
-  for (const [name, answer] of Object.entries(incapable)) {
-    const next = evaluate("lint.config.ts", {
-      env: { TTSC_NODE_BINARY: "pinned-node" },
-      probe: (candidate) =>
-        candidate === "node" ? { ...ended, stdout: capable } : answer,
+  for (const [name, answer] of Object.entries(incapable))
+    failures.row(`the interpreter: ${name}`, () => {
+      const next = evaluate("lint.config.ts", {
+        env: { TTSC_NODE_BINARY: "pinned-node" },
+        probe: (candidate) =>
+          candidate === "node" ? { ...ended, stdout: capable } : answer,
+      });
+      assert.deepEqual(
+        next.probes.map((probe) => probe.command),
+        ["pinned-node", "/host/runtime", "node"],
+      );
+      assert.equal(next.requests[0]?.command, node);
+      const none = evaluate("lint.config.ts", { probe: () => answer });
+      assert.match(
+        none.failure?.message ?? "",
+        /requires Node\.js with module\.registerHooks/,
+      );
+      assert.equal(none.requests.length, 0);
     });
-    assert.deepEqual(
-      next.probes.map((probe) => probe.command),
-      ["pinned-node", "/host/runtime", "node"],
-      name,
-    );
-    assert.equal(next.requests[0]?.command, node, name);
-    const none = evaluate("lint.config.ts", { probe: () => answer });
-    assert.match(
-      none.failure?.message ?? "",
-      /requires Node\.js with module\.registerHooks/,
-      name,
-    );
-    assert.equal(none.requests.length, 0, name);
-  }
   for (const [platform, first] of [
     ["win32", "pinned-node"],
     ["linux", "/host/runtime"],
     ["darwin", "/host/runtime"],
   ] as const)
-    assert.equal(
-      evaluate("lint.config.ts", {
-        env: { Ttsc_Node_Binary: "pinned-node" },
-        platform,
-      }).probes[0]!.command,
-      first,
-      platform,
+    failures.row(`the variable's case: ${platform}`, () =>
+      assert.equal(
+        evaluate("lint.config.ts", {
+          env: { Ttsc_Node_Binary: "pinned-node" },
+          platform,
+        }).probes[0]!.command,
+        first,
+      ),
     );
+  failures.row("the interpreter: in-process Node skips the probe", () => {
+    const direct = evaluate("lint.config.ts", {
+      execPath: node,
+      inProcessRegisterHooks: true,
+    });
+    assert.equal(direct.probes.length, 0);
+    assert.equal(direct.requests[0]?.command, node);
+    const pinned = evaluate("lint.config.ts", {
+      env: { TTSC_NODE_BINARY: "pinned-node" },
+      execPath: node,
+      inProcessRegisterHooks: true,
+    });
+    assert.deepEqual(
+      pinned.probes.map((probe) => probe.command),
+      ["pinned-node"],
+    );
+  });
+  failures.row(
+    "the interpreter: shared probe cache runs once across bases",
+    () => {
+      const cache = new Map<string, string | null>();
+      const first = evaluate("lint.config.ts", { probeCache: cache });
+      const second = evaluate("lint.config.mts", { probeCache: cache });
+      assert.equal(first.probes.length, 1);
+      assert.equal(second.probes.length, 0);
+      assert.equal(second.requests[0]?.command, node);
+    },
+  );
 
-  // The answers.
+  // The answers. A failure names the files that a repair may touch: what the
+  // evaluation read until then or, when no record says it, the sources of its
+  // project (samchon/ttsc#3903).
   const config = path.join(project, "lint.config.ts");
+  const rules = path.join(project, "rules.ts");
+  const probed = path.join(project, "rules.js");
+  const declared = path.join(project, "declared.d.ts");
+  const installed = path.join(project, "node_modules/demo/index.ts");
+  fs.mkdirSync(path.dirname(installed));
+  for (const file of [rules, declared, installed]) fs.writeFileSync(file, "");
+  const listed = (directory: string) => [
+    "../rules.ts(1,1): error TS1109: Expression expected.",
+    `${rules}(1,1): error TS1109: Expression expected.`,
+    ...[
+      declared,
+      installed,
+      rules,
+      config,
+      path.join(directory, "loader.mts"),
+    ].map((file) => file.replaceAll("\\", "/")),
+    "",
+  ];
   const payload = { dependencies: [], entries: [], value: { rules: {} } };
-  for (const [name, text, answer, failure] of [
+  const dependencies = [
+    LintConfigCase.fileRecord(config),
+    LintConfigCase.fileRecord(rules),
+    { ...LintConfigCase.fileRecord(installed), scope: "cache" },
+    {
+      digest: LintConfigCase.sha256("listing"),
+      entries: { "rules.js": LintConfigCase.sha256("missing\0") },
+      identityStable: true,
+      kind: "directory",
+      path: project,
+      realpath: project,
+      scope: "watch",
+    },
+  ];
+  for (const [name, text, answer, failure, recorded] of [
     ["a complete result", JSON.stringify(payload), ended, undefined],
     [
       "a status with its reason",
       '{"__ttscLoaderError":"extends cycle detected"}',
       { ...ended, status: 1 },
       `@ttsc/lint: lint config ${config} evaluation failed with exit code 1\nextends cycle detected`,
+    ],
+    [
+      "a status with its reason and what it read",
+      JSON.stringify({ __ttscLoaderError: "not ready", dependencies }),
+      { ...ended, status: 1 },
+      `@ttsc/lint: lint config ${config} evaluation failed with exit code 1\nnot ready`,
+      true,
+    ],
+    [
+      "a status with its reason and a malformed record",
+      JSON.stringify({
+        __ttscLoaderError: "not ready",
+        dependencies: [
+          ...dependencies,
+          { ...LintConfigCase.fileRecord(config), path: "lint.config.ts" },
+        ],
+      }),
+      { ...ended, status: 1 },
+      `@ttsc/lint: lint config ${config} evaluation failed with exit code 1\nnot ready`,
     ],
     [
       "a status without a file",
@@ -444,20 +545,67 @@ export function test_lint_config_evaluator_request_and_every_answer(): void {
       ended,
       `@ttsc/lint: lint config ${config} evaluator returned invalid JSON: `,
     ],
-  ] as [string, string | undefined, Answer, string | undefined][]) {
-    const answered = evaluate("lint.config.ts", {
-      answer: (output) => {
-        if (text !== undefined) fs.writeFileSync(output, text);
-        return answer;
+  ] as [string, string | undefined, Answer, string | undefined, true?][])
+    failures.row(name, () => {
+      const answered = evaluate("lint.config.ts", {
+        answer: (output) => {
+          if (text !== undefined) fs.writeFileSync(output, text);
+          return answer;
+        },
+        listed,
+      });
+      const { listings } = answered;
+      if (failure === undefined) {
+        assert.equal(answered.failure, undefined);
+        assert.deepEqual(answered.payload, payload);
+        assert.equal(listings.length, 0);
+        return;
+      }
+      if (failure.includes("invalid JSON"))
+        assert.ok(
+          answered.failure?.message.startsWith(failure),
+          answered.failure?.message,
+        );
+      else assert.equal(answered.failure?.message, failure);
+      assert.deepEqual(
+        answered.failure?.hostInputs?.sort(),
+        [config, rules, ...(recorded ? [probed] : [])].sort(),
+      );
+      assert.equal(listings.length, recorded ? 0 : 1);
+      if (recorded) return;
+      // The compiler of the evaluation answers for the same project, and prints
+      // nothing to the user, who has read the errors.
+      const directory = String(answered.requests[0]!.options.cwd);
+      const { args, command, options } = listings[0]!;
+      assert.equal(command, "pinned-tsgo");
+      assert.deepEqual(args, [
+        "--project",
+        path.join(directory, "tsconfig.json"),
+        "--pretty",
+        "false",
+        "--listFilesOnly",
+      ]);
+      assert.equal(options.cwd, directory);
+      assert.equal(options.stdio, undefined);
+    });
+
+  // Without a compiler there is no list, and the failure stays.
+  failures.row("no compiler to list the project", () => {
+    const unlisted = evaluate("lint.config.ts", {
+      answer: () => ({ ...ended, status: 7 }),
+      env: { TTSC_TSGO_BINARY: " " },
+      listed,
+      sites: {
+        config: path.join(root, "nowhere", "config"),
+        descriptor: path.join(root, "nowhere", "descriptor"),
+        project: path.join(root, "nowhere", "project"),
       },
     });
-    if (failure === undefined) {
-      assert.equal(answered.failure, undefined, name);
-      assert.deepEqual(answered.payload, payload, name);
-    } else if (failure.includes("invalid JSON"))
-      assert.ok(answered.failure?.message.startsWith(failure), name);
-    else assert.equal(answered.failure?.message, failure, name);
-  }
+    assert.match(unlisted.failure?.message ?? "", /failed with exit code 7$/);
+    assert.deepEqual(unlisted.failure?.hostInputs, []);
+    assert.equal(unlisted.listings.length, 0);
+  });
+  failures.throwIfFailed("Requests or answers were judged wrongly.");
 }
 
 /** The target of a link, or nothing when no entry has the name. */

@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
-import { configEvaluatorFailureReason } from "../../../../../packages/lint/src/internal/configEvaluatorFailure";
+import { readConfigEvaluatorFailure } from "../../../../../packages/lint/src/internal/configEvaluatorFailure";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -20,8 +21,10 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 1. Point the reader at each shape the result file can hold.
  * 2. Assert only the envelope yields text, trimmed.
  * 3. Assert an absent file and every other shape yield the empty string.
+ * 4. Assert that the record of the inputs is handed on as it stands, from an
+ *    envelope and from a payload alike.
  *
- * @evidence contracts/testing.md#behavioral-verification The authored configEvaluatorFailureReason reads actual temporary result files and returns trimmed loader-error text only for a string envelope.
+ * @evidence contracts/testing.md#behavioral-verification The authored readConfigEvaluatorFailure reads actual temporary result files and returns trimmed loader-error text only for a string envelope.
  * @evidence contracts/testing.md#independent-expectations The result-file protocol reserves __ttscLoaderError for a textual failure; ordinary payloads, JSON primitives and malformed bytes cannot be failure explanations.
  * @evidence contracts/testing.md#distinguishing-cases Absent, blank, nested nonstring, payload, array, scalar, null, half-written and empty files return no reason; a valid whitespace-padded message is trimmed.
  * @evidence contracts/testing.md#execution-ownership This named source unit uses a disposable filesystem with finally cleanup, not a child evaluator. The real exit-without-envelope case remains an E2E transport owner.
@@ -29,31 +32,50 @@ import { TestProject } from "../../../../utils/src/TestProject";
 export function test_config_evaluator_reason_honours_only_a_well_formed_envelope(): void {
   const root = TestProject.tmpdir("ttsc-lint-reason-");
   try {
-    assert.equal(
-      configEvaluatorFailureReason(path.join(root, "absent.json")),
-      "",
-      "an evaluation that never wrote a result file names no reason",
+    const failures = new TestFailureLedger();
+    failures.row("absent", () =>
+      assert.deepEqual(
+        readConfigEvaluatorFailure(path.join(root, "absent.json")),
+        { dependencies: undefined, reason: "" },
+      ),
     );
 
-    for (const [name, content, expected] of [
+    for (const [name, content, reason, dependencies] of [
       [
         "envelope",
         '{"__ttscLoaderError":"  the config said why  "}',
         "the config said why",
+        undefined,
       ],
-      ["blank-envelope", '{"__ttscLoaderError":"   "}', ""],
-      ["non-string-envelope", '{"__ttscLoaderError":{"message":"nested"}}', ""],
-      ["payload", '{"dependencies":[],"entries":[]}', ""],
-      ["array", '[{"__ttscLoaderError":"not at the root"}]', ""],
-      ["scalar", '"__ttscLoaderError"', ""],
-      ["null", "null", ""],
-      ["half-written", '{"__ttscLoaderError":"cut off', ""],
-      ["empty", "", ""],
-    ] as const) {
-      const location = path.join(root, `${name}.json`);
-      fs.writeFileSync(location, content, "utf8");
-      assert.equal(configEvaluatorFailureReason(location), expected, name);
-    }
+      [
+        "recorded-envelope",
+        '{"__ttscLoaderError":"why","dependencies":[{"path":"rules.ts"}]}',
+        "why",
+        [{ path: "rules.ts" }],
+      ],
+      ["blank-envelope", '{"__ttscLoaderError":"   "}', "", undefined],
+      [
+        "non-string-envelope",
+        '{"__ttscLoaderError":{"message":"nested"}}',
+        "",
+        undefined,
+      ],
+      ["payload", '{"dependencies":[],"entries":[]}', "", []],
+      ["array", '[{"__ttscLoaderError":"not at the root"}]', "", undefined],
+      ["scalar", '"__ttscLoaderError"', "", undefined],
+      ["null", "null", "", undefined],
+      ["half-written", '{"__ttscLoaderError":"cut off', "", undefined],
+      ["empty", "", "", undefined],
+    ] as const)
+      failures.row(name, () => {
+        const location = path.join(root, `${name}.json`);
+        fs.writeFileSync(location, content, "utf8");
+        assert.deepEqual(readConfigEvaluatorFailure(location), {
+          dependencies,
+          reason,
+        });
+      });
+    failures.throwIfFailed("Result files were read wrongly.");
   } finally {
     fs.rmSync(root, { force: true, recursive: true });
   }

@@ -9,6 +9,7 @@ import { writeProjectRecordFile } from "../../../../packages/unplugin/src/core/b
 import { captureCompilerArguments } from "../../../../packages/unplugin/src/core/transform/tsconfig/captureCompilerArguments";
 import { resolveCompilerEnvironment } from "../../../../packages/unplugin/src/core/transform/tsconfig/resolveCompilerEnvironment";
 import { TestProject } from "../../../utils/src/TestProject";
+import { environmentDigest } from "../../../utils/src/internal/environmentDigest";
 
 /**
  * Verifies a persisted project record stands for its output only while every
@@ -57,14 +58,20 @@ export function test_project_record_moves_when_a_recorded_environment_read_chang
 
   assert.equal(
     projectRecordMoved(
-      roundTrip({ ...base, environmentInputs: { [name]: null } }),
+      roundTrip({
+        ...base,
+        environmentInputs: { [name]: environmentDigest(null) },
+      }),
     ),
     undefined,
     "a recorded absence still holds",
   );
   assert.equal(
     projectRecordMoved(
-      roundTrip({ ...base, environmentInputs: { [name]: "production" } }),
+      roundTrip({
+        ...base,
+        environmentInputs: { [name]: environmentDigest("production") },
+      }),
     ),
     root,
     "a recorded value the process no longer has moves the record",

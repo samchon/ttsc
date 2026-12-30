@@ -10,15 +10,15 @@ Source: [`eslint-plugin-functional`](https://github.com/eslint-functional/eslint
 
 Each rule name links to the detailed section below.
 
-Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tree/master/tests/test-lint/src/cases) or package-level rule tests when project layout matters.
+Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tree/master/packages/lint/test/testdata/corpus) or package-level rule tests when project layout matters.
 
 - [`functional/functional-parameters`](#rule-functional-functional-parameters): Enforce functional parameter style: reject `arguments`, reject rest parameters.
-- [`functional/immutable-data`](#rule-functional-immutable-data): Reject property assignment, element assignment, and `Map`/`Set` mutation methods.
-- [`functional/no-class-inheritance`](#rule-functional-no-class-inheritance): Reject `abstract` classes and `extends` clauses on class declarations.
+- [`functional/immutable-data`](#rule-functional-immutable-data): Reject property assignment, element assignment, and array and `Map`/`Set` mutation methods.
+- [`functional/no-class-inheritance`](#rule-functional-no-class-inheritance): Reject `abstract` classes and `extends` clauses on classes.
 - [`functional/no-classes`](#rule-functional-no-classes): Reject `class` declarations and class expressions altogether.
 - [`functional/no-conditional-statements`](#rule-functional-no-conditional-statements): Reject `if` and `switch` _statements_.
-- [`functional/no-expression-statements`](#rule-functional-no-expression-statements): Reject expression statements that exist purely for their side effects.
-- [`functional/no-let`](#rule-functional-no-let): Reject `let` declarations so every binding is `const`.
+- [`functional/no-expression-statements`](#rule-functional-no-expression-statements): Reject expression statements other than `yield` and directives.
+- [`functional/no-let`](#rule-functional-no-let): Reject `let` declarations.
 - [`functional/no-loop-statements`](#rule-functional-no-loop-statements): Reject `for`, `while`, and `do/while` loop statements.
 - [`functional/no-mixed-types`](#rule-functional-no-mixed-types): Reject interfaces and type literals that mix functions with other members.
 - [`functional/no-promise-reject`](#rule-functional-no-promise-reject): Reject any call to `Promise.reject(...)`; resolve with an `Option` / `Result` shape.
@@ -26,12 +26,12 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 - [`functional/no-this-expressions`](#rule-functional-no-this-expressions): Reject any `this` expression.
 - [`functional/no-throw-statements`](#rule-functional-no-throw-statements): Reject `throw` statements; functional code surfaces failures through return values instead.
 - [`functional/no-try-statements`](#rule-functional-no-try-statements): Reject `try/catch` and `try/finally` statements as a corollary of `functional/no-throw-statements`.
-- [`functional/prefer-immutable-types`](#rule-functional-prefer-immutable-types): Require declared variable, parameter, and property types.
+- [`functional/prefer-immutable-types`](#rule-functional-prefer-immutable-types): Require declared variable, parameter and property types to be readonly.
 - [`functional/prefer-property-signatures`](#rule-functional-prefer-property-signatures): Prefer function-property signatures over method shorthand in interfaces and type literals.
 - [`functional/prefer-readonly-type`](#rule-functional-prefer-readonly-type): Prefer `readonly` array, tuple, collection, and property types over their mutable counterparts.
 - [`functional/prefer-tacit`](#rule-functional-prefer-tacit): Reject trivial wrappers such as `x => f(x)`.
 - [`functional/readonly-type`](#rule-functional-readonly-type): Enforce one consistent spelling for readonly types, `readonly T[]` vs `ReadonlyArray<T>`, across the project.
-- [`functional/type-declaration-immutability`](#rule-functional-type-declaration-immutability): Enforce readonly/immutable type declarations by _declaration name_ policy, for projects.
+- [`functional/type-declaration-immutability`](#rule-functional-type-declaration-immutability): Require readonly members in the type declarations that a _declaration name_ policy selects.
 
 ## Configuration example
 
@@ -106,6 +106,8 @@ Reject property assignment (`obj.x = ...`), element assignment (`arr[0] = ...`),
 
 A method called on an array, map or set created in the same expression, such as `[...a].sort()`, changes no existing value and is allowed. So is `this.x = ...` directly in a constructor, which builds the new object.
 
+The rule asks for no type. A method counts by its name, whatever its receiver is.
+
 Options:
 
 - `ignoreMapsAndSets?: boolean`
@@ -146,7 +148,7 @@ obj.value = 2;
 
 ### `functional/no-class-inheritance`
 
-Reject `abstract` classes and `extends` clauses on class declarations; prefer composition and structural typing.
+Reject `abstract` classes and `extends` clauses on classes; prefer composition and structural typing.
 
 Example:
 
@@ -198,7 +200,9 @@ if (flag) {
 
 ### `functional/no-expression-statements`
 
-Reject expression statements that exist purely for their side effects (`mutate(x);`); pure code is built up from expressions with assigned or returned results. A `yield` and a directive such as `"use strict"` are allowed.
+Reject expression statements such as `mutate(x);`; pure code is built up from expressions with assigned or returned results.
+
+A `yield` and a directive such as `"use strict"` are allowed. The rule does not judge whether an expression has a side effect.
 
 Example:
 
@@ -211,7 +215,7 @@ console.log("saved");
 
 ### `functional/no-let`
 
-Reject `let` declarations so every binding is `const`. The shared ignore-pattern options can carve out specific identifier shapes (test locals, loop counters) when a full ban is too aggressive.
+Reject `let` declarations. `var` is not rejected. The shared ignore-pattern options can carve out specific identifier shapes (test locals, loop counters) when a full ban is too aggressive.
 
 Options:
 
@@ -412,7 +416,9 @@ try {
 
 ### `functional/prefer-immutable-types`
 
-Require declared variable, parameter, and property types to be `readonly` or otherwise structurally immutable.
+Require declared variable, parameter and property types to be readonly.
+
+Arrays, tuples, `Array`, `Map`, `Set`, `WeakMap` and `WeakSet` need a readonly form, and the properties of a type literal need `readonly`. Any other named type is not followed to its declaration.
 
 Options:
 
@@ -547,7 +553,7 @@ type Values = ReadonlyArray<string>;
 
 ### `functional/type-declaration-immutability`
 
-Enforce readonly/immutable type declarations by _declaration name_ policy, for projects that want only types matching certain naming conventions to be locked down.
+Require readonly members and readonly collection types in interfaces and type aliases. A _declaration name_ policy can select the declarations to check.
 
 Options:
 

@@ -19,7 +19,7 @@ import (
  * @evidence contracts/testing.md#behavioral-verification loadPrismaInventories reports one warning when selected warning schema encounters missing Node while error reference matches nothing.
  * @evidence contracts/testing.md#independent-expectations The warning/error declarations and one existing source fix which input owns the failure.
  * @evidence contracts/testing.md#distinguishing-cases An unmatched error reference cannot promote a selected warning-source process failure.
- * @evidence contracts/testing.md#execution-ownership TestPrismaFailureSeverityUsesLoadedSources calls the native loader directly in the shared Go unit process over authored files and cache state. The bridge of the configuration has no program, so an attempt to ask the loader is visible as its diagnostic and starts nothing.
+ * @evidence contracts/testing.md#execution-ownership TestPrismaFailureSeverityUsesLoadedSources calls the native loader directly in the shared Go unit process over authored files and cache state. The bridge of the session has no program, so an attempt to ask the loader is visible as its diagnostic and starts nothing.
  */
 func TestPrismaFailureSeverityUsesLoadedSources(t *testing.T) {
   project := newMemoryProject("", map[string]string{"schema.prisma": "model Item {\n  id Int @id\n}\n"})
@@ -28,7 +28,7 @@ func TestPrismaFailureSeverityUsesLoadedSources(t *testing.T) {
     {"type":"prisma","files":["absent.prisma"],"severity":"error"}
   ]}]}`)
   resolveGraphSeverities(&config, rule.SeverityError)
-  _, findings := loadPrismaInventories(project.root, config)
+  _, findings := loadPrismaInventories(project.root, config, newPrismaCapture(project.session()))
   if len(findings) != 1 || findings[0].Severity != rule.SeverityWarn {
     t.Fatalf("unmatched reference promoted loader failure: %#v", findings)
   }

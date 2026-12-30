@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
+import { TestFailureLedger } from "../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../utils/src/TestProject";
 
 /**
@@ -25,7 +26,7 @@ import { TestProject } from "../../../utils/src/TestProject";
  *
  * @evidence contracts/testing.md#behavioral-verification Calls actual loadSwaggerOperations source over raw documents, using the real YAML parser and version upgrader, plus one marked 3.2 shared-anchor comparison. Exact operation digests distinguish original targets from final-token decoys; selected edits change the literal expected contract while decoy and unrelated edits leave it intact. Tuple relocation, allOf object merging, recursive guard identity and reference-shaped data are observable through those operation digests. The existing normalized-fragment test retains its pointer matrix with the default-server/no-authentication digest envelope.
  * @evidence contracts/testing.md#independent-expectations RFC 6901 establishes original local pointer selection and invalid escapes. Expected SHA-256 hashes use independently written canonical operation JSON with the OpenAPI default server and no-authentication envelope, not loader output or its serializer. Literal merged object properties and finite recursive boundaries state the selected contracts. Foreign/non-component allOf controls assert only that unrelated local edits cannot affect them: the standard upgrader's unresolved-allOf representation is not claimed to preserve a literal reference. This entry does not certify unsupported raw dialects or webhook operation materialization.
- * @evidence contracts/testing.md#distinguishing-cases Both raw versions cover plain/encoded prefixes and keys, plain/encoded nested targets, escaped names, missing/malformed/foreign/non-component references, a raw tuple item, plain/encoded self and mutual cycles, allOf selected objects and unresolved controls. Author-written alias keys and alias-looking data contrast with private allocation; example/default/const/enum/extension objects containing $ref remain data. A YAML anchor shares one reference object between a schema and example data: only the schema occurrence resolves. Inline and component callbacks, a callback's component path item and a component link, all of which the converter copies, resolve while the example data in them stays data. Request/response content, path/operation/component parameters, response/component headers and body/response components carry schema references; 3.2 itemSchema and each dialect's additional operations retain their real holders. Unrelated component and webhook additions must not move selected or sibling digests.
+ * @evidence contracts/testing.md#distinguishing-cases Both raw versions cover plain/encoded prefixes and keys, plain/encoded nested targets, escaped names, missing/malformed/foreign/non-component references, a pointer through a scalar, a raw tuple item, plain/encoded self and mutual cycles, keys beside a reference that lead back to its target directly and through another schema, allOf selected objects and unresolved controls. Author-written alias keys and alias-looking data contrast with private allocation; example/default/const/enum/extension objects containing $ref remain data. A YAML anchor shares one reference object between a schema and example data: only the schema occurrence resolves. Inline and component callbacks, a callback's component path item and a component link, all of which the converter copies, resolve while the example data in them stays data. A callback also holds a dependent schema, and examples, media and headers that are null. Request/response content, path/operation/component parameters, response/component headers and body/response components carry schema references; 3.2 itemSchema and each dialect's additional operations retain their real holders. Unrelated component and webhook additions must not move selected or sibling digests.
  * @evidence contracts/testing.md#execution-ownership The matching named src/features export uses maintained source directly in the unit runner's Node process, with no installed consumer, native build or product child. Each row/version/edit has its own load and failure label. Failed admission blocks only that load's dependent assertions; independent inputs continue. Unresolved-allOf comparisons blocked by a missing baseline are not coverage. Cleanup removes only this invocation's tracked temporary root and collects removal and absence failures separately. The function claim's existing src/features glob will select the added entry; runtime execution and exact scanner census must be verified separately when execution is authorized.
  */
 export async function test_swagger_source_loader_preserves_raw_reference_provenance(): Promise<void> {
@@ -148,6 +149,7 @@ export async function test_swagger_source_loader_preserves_raw_reference_provena
     ),
     pointer("non-component", "#/unrelated/Target", false),
     pointer("missing", "#/components/schemas/Missing", false),
+    pointer("through-scalar", "#/components/schemas/Target/type/0", false),
     pointer("malformed-percent", "#/components/schemas/%ZZ", false),
     pointer("malformed-tilde", "#/components/schemas/bad~2", false),
     {
@@ -212,6 +214,65 @@ export async function test_swagger_source_loader_preserves_raw_reference_provena
           '},"type":"object"},"value":' +
           scalarText(selected) +
           '},"type":"object"}',
+      ),
+  });
+  rows.push({
+    name: "keys-beside-reference",
+    version: "3.2.0",
+    input: (selected) => ({
+      normalized: true,
+      schema: {
+        $ref: "#/components/schemas/Node",
+        description: "Own",
+        properties: { again: ref("#/components/schemas/Node") },
+      },
+      schemas: {
+        Node: {
+          type: "object",
+          description: selected,
+          properties: { value: scalar("string") },
+        },
+      },
+    }),
+    // The keys override those of the target here alone. The reference in them
+    // names the target as it is declared.
+    expected: (selected) =>
+      postText(
+        '{"description":"Own","properties":{"again":{"description":' +
+          JSON.stringify(selected) +
+          ',"properties":{"value":{"type":"string"}},"type":"object"}},"type":"object"}',
+      ),
+  });
+  rows.push({
+    name: "keys-beside-mutual-reference",
+    version: "3.2.0",
+    input: (selected) => ({
+      normalized: true,
+      schema: {
+        $ref: "#/components/schemas/A",
+        description: "Own",
+        properties: { again: ref("#/components/schemas/B") },
+      },
+      schemas: {
+        A: {
+          type: "object",
+          description: selected,
+          properties: { next: ref("#/components/schemas/B") },
+        },
+        B: {
+          type: "object",
+          properties: { parent: ref("#/components/schemas/A") },
+        },
+      },
+    }),
+    // `B` has the text that it has everywhere, down to the reference to itself.
+    expected: (selected) =>
+      postText(
+        '{"description":"Own","properties":{"again":{"properties":{"parent":{"description":' +
+          JSON.stringify(selected) +
+          ',"properties":{"next":' +
+          literalRefText("#/components/schemas/B") +
+          '},"type":"object"}},"type":"object"}},"type":"object"}',
       ),
   });
   for (const [name, reference, resolves] of [
@@ -535,12 +596,18 @@ export async function test_swagger_source_loader_preserves_raw_reference_provena
       responses: ok,
     },
   });
+  const callingText = (posted: string): string =>
+    '{"callbacks":{"done":{"{$url}":{"post":' +
+    posted +
+    '}}},"responses":{"200":{"description":"OK"}}}';
   const hookText = (selected: string, before = ""): string =>
-    '{"callbacks":{"done":{"{$url}":{"post":{"requestBody":{"content":{"application/json":{' +
-    before +
-    '"schema":' +
-    scalarText(selected) +
-    '}}},"responses":{"200":{"description":"OK"}}}}}},"responses":{"200":{"description":"OK"}}}';
+    callingText(
+      '{"requestBody":{"content":{"application/json":{' +
+        before +
+        '"schema":' +
+        scalarText(selected) +
+        '}}},"responses":{"200":{"description":"OK"}}}',
+    );
   const calling = (done: unknown) => ({ callbacks: { done }, responses: ok });
   rows.push(
     {
@@ -584,6 +651,60 @@ export async function test_swagger_source_loader_preserves_raw_reference_provena
       expected: (selected) => hookText(selected),
     },
     {
+      name: "callback-dependent-schema",
+      input: (selected, decoy) => ({
+        schemas: tuple(selected, decoy),
+        operation: calling({
+          "{$url}": {
+            post: post({
+              type: "object",
+              dependentSchemas: {
+                name: ref("#/components/schemas/Tuple/items/0"),
+              },
+            }),
+          },
+        }),
+      }),
+      expected: (selected) =>
+        callingText(
+          postText(
+            '{"dependentSchemas":{"name":' +
+              scalarText(selected) +
+              '},"type":"object"}',
+          ),
+        ),
+    },
+    {
+      // A key without a value reads as null in YAML. It says nothing, and the
+      // schema beside it still counts.
+      name: "callback-null-members",
+      input: (selected, decoy) => ({
+        schemas: tuple(selected, decoy),
+        operation: calling({
+          "{$url}": {
+            post: {
+              requestBody: {
+                content: {
+                  "application/json": {
+                    schema: ref("#/components/schemas/Tuple/items/0"),
+                    examples: { none: null },
+                  },
+                  "text/plain": null,
+                },
+              },
+              responses: { "200": { description: "OK", headers: { X: null } } },
+            },
+          },
+        }),
+      }),
+      expected: (selected) =>
+        callingText(
+          '{"requestBody":{"content":{"application/json":{"examples":{"none":null},"schema":' +
+            scalarText(selected) +
+            '},"text/plain":null}},"responses":{"200":{"description":"OK","headers":{"X":null}}}}',
+        ),
+    },
+    {
       name: "component-link",
       input: (selected) => ({
         components: { links: { Next: { operationId: selected } } },
@@ -603,14 +724,8 @@ export async function test_swagger_source_loader_preserves_raw_reference_provena
     },
   );
   const root = TestProject.tmpdir("swagger-raw-provenance-");
-  const failures: Error[] = [];
-  const check = (label: string, operation: () => void): void => {
-    try {
-      operation();
-    } catch (cause) {
-      failures.push(new Error(label, { cause }));
-    }
-  };
+  const failures = new TestFailureLedger();
+  const check = failures.row.bind(failures);
   const hash = (text: string): string =>
     createHash("sha256")
       .update(
@@ -735,7 +850,7 @@ components: ${JSON.stringify(document.components)}
               ),
             );
           } catch (cause) {
-            failures.push(new Error(label + ":load", { cause }));
+            failures.add(new Error(label + ":load", { cause }));
           }
         }
       }
@@ -746,9 +861,5 @@ components: ${JSON.stringify(document.components)}
     );
     check("cleanup:absence", () => assert.equal(fs.existsSync(root), false));
   }
-  if (failures.length)
-    throw new AggregateError(
-      failures,
-      "Raw Swagger reference provenance failed.",
-    );
+  failures.throwIfFailed("Raw Swagger reference provenance failed.");
 }

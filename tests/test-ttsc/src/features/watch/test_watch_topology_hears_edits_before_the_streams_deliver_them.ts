@@ -23,9 +23,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    each platform's watches: only macOS with streams opens early watches, one
  *    for the project and one for the outside directory.
  * 2. Edit a member and let the early watch name it, then its directory: the edit
- *    is reported once. The same holds for equal bytes, which are announced as
- *    one rewrite.
- * 3. Name a file that did not move, one outside the Program and none at all:
+ *    is reported once. The same holds for a member whose name is not ASCII, and
+ *    for equal bytes, which are announced as one rewrite.
+ * 3. Name a file that did not move, two outside the Program and none at all:
  *    nothing is reported.
  * 4. Remove a member: it is reported as with a watch of its own.
  * 5. Let the early watch fail: no error is told, the directory still reports an
@@ -58,7 +58,8 @@ export async function test_watch_topology_hears_edits_before_the_streams_deliver
       "library",
       "index.d.ts",
     );
-    const members = [main, peer, deep, outside, installed];
+    const accented = path.join(root, "src", "caf\u00e9.ts");
+    const members = [main, peer, deep, accented, outside, installed];
     for (const file of members) {
       fs.mkdirSync(path.dirname(file), { recursive: true });
       fs.writeFileSync(file, "export {};\n");
@@ -146,11 +147,13 @@ export async function test_watch_topology_hears_edits_before_the_streams_deliver
       if (!hastens) continue;
 
       // 2.
-      fs.writeFileSync(deep, "export const a = 1;\n");
-      name(deep);
-      assert.deepEqual(changes, [{ kind: "compiler", path: deep }]);
-      deliver(deep, "change");
-      assert.deepEqual(await told(), [{ kind: "compiler", path: deep }]);
+      for (const file of [deep, accented]) {
+        fs.writeFileSync(file, "export const a = 1;\n");
+        name(file);
+        assert.deepEqual(changes, [{ kind: "compiler", path: file }]);
+        deliver(file, "change");
+        assert.deepEqual(await told(), [{ kind: "compiler", path: file }]);
+      }
 
       const moved = Date.now() / 1_000 + 60;
       fs.writeFileSync(main, "export {};\n");
@@ -161,9 +164,11 @@ export async function test_watch_topology_hears_edits_before_the_streams_deliver
       assert.deepEqual(rewrites, [main]);
 
       // 3.
-      const unknown = path.join(root, "notes.txt");
-      fs.writeFileSync(unknown, "text\n");
-      for (const location of [main, unknown, null]) name(location);
+      const unknown = ["notes.txt", "r\u00e9sum\u00e9.txt"].map((file) =>
+        path.join(root, file),
+      );
+      for (const file of unknown) fs.writeFileSync(file, "text\n");
+      for (const location of [main, ...unknown, null]) name(location);
       assert.deepEqual(await told(), []);
       assert.deepEqual(rewrites, [main]);
 

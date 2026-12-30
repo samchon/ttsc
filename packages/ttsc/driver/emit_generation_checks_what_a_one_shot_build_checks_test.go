@@ -25,6 +25,7 @@ func TestEmitGenerationChecksWhatAOneShotBuildChecks(t *testing.T) {
   }
   const library = `"lib":["es5"]`
   changing := []PluginEntry{{Name: "changing", Stage: "transform", Plugin: planProgramHook{}}}
+  projecting := []PluginEntry{{Name: "projecting", Stage: "transform", Plugin: selectedProjection{}}}
   for _, row := range []struct {
     name, options, text string
     plugins             []PluginEntry
@@ -37,6 +38,8 @@ func TestEmitGenerationChecksWhatAOneShotBuildChecks(t *testing.T) {
     {"a syntax error", library, "export const = 1;\n", changing, true, 0},
     {"a wrong option", library + `,"declarationMap":true`, "export const value = 1;\n", changing, true, 0},
     {"a missing global type", `"noLib":true`, "export const value = 1;\n", changing, true, 0},
+    {"a source projection", library, "export const value = 1;\n", projecting, true, 0},
+    {"a source projection beside an import call", library + `,"module":"esnext","moduleResolution":"bundler"`, "export const value = import(\"./index\");\n", projecting, true, 0},
     {"a Program that is not kept", library, "export const value = 1;\n", changing, false, 0},
   } {
     root := newMemoryProject(t)

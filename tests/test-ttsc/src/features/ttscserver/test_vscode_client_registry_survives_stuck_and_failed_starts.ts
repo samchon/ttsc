@@ -21,7 +21,7 @@ import type { ManagedClient } from "../../../../../packages/vscode/src/ManagedCl
  * @evidence contracts/testing.md#behavioral-verification ClientRegistry runs plans while a start is pending, ends the old client before the plan opens its successor, reports a failed start once and opens it again only on request, and releases every client's resources once.
  * @evidence contracts/testing.md#independent-expectations The ordered log of launches, stops, releases and reports is written by the authored clients and compared with literals that follow from the documented lifetime.
  * @evidence contracts/testing.md#distinguishing-cases A pending against a ready, a failed and a late start; a stop that ends the start, one that comes too late and one that never does; a start that failed against one that was stopped; the same against another launcher; an open against a stopped entry; a plan that runs while the registry closes against one that comes later.
- * @evidence contracts/testing.md#execution-ownership This unit runs the real registry with scripted clients in process. No editor, client library or server starts, and the one timeout is a millisecond on a promise that never settles.
+ * @evidence contracts/testing.md#execution-ownership This unit runs the real registry with scripted clients in process. No editor, client library or server starts, and every idle and stop timeout is driven deterministically through the injected clock.
  */
 export const test_vscode_client_registry_survives_stuck_and_failed_starts =
   async (): Promise<void> => {
@@ -152,10 +152,22 @@ export const test_vscode_client_registry_survives_stuck_and_failed_starts =
       onStartFailure: () => assert.fail("a stopped start is not a failure"),
       onStopFailure: (root) => log.push(`stop failed ${root}`),
       onTaskFailure: (error) => assert.fail(String(error)),
-      stopTimeout: 1,
+      stopTimeout: 5_000,
     });
     const endless = open(limited, "e", { stuck: true });
-    await limited.close();
+    const closingEndless = limited.close();
+    await settle();
+    assert.equal(
+      timers.size,
+      1,
+      "end() must schedule stopTimeout through the injected clock",
+    );
+    for (const expired of [...timers]) {
+      timers.delete(expired);
+      expired();
+    }
+    await closingEndless;
+    assert.equal(timers.size, 0);
     assert.deepEqual(take(), [
       "launch e",
       "retire e",
@@ -166,6 +178,34 @@ export const test_vscode_client_registry_survives_stuck_and_failed_starts =
     endless.succeed();
     await settle();
     assert.deepEqual(take(), ["stop e"]);
+
+    // One that then refuses its stop has nobody left who could be told.
+    const refusing = new ClientRegistry<ScriptedClient>({
+      ...clock,
+      onStartFailure: () => assert.fail("a stopped start is not a failure"),
+      onStopFailure: (root) => log.push(`stop failed ${root}`),
+      onTaskFailure: (error) => assert.fail(String(error)),
+      stopTimeout: 5_000,
+    });
+    const deaf = open(refusing, "h", { stuck: true });
+    const closingDeaf = refusing.close();
+    await settle();
+    assert.equal(timers.size, 1);
+    for (const expired of [...timers]) {
+      timers.delete(expired);
+      expired();
+    }
+    await closingDeaf;
+    deaf.refuse = true;
+    deaf.succeed();
+    await settle();
+    assert.deepEqual(take(), [
+      "launch h",
+      "retire h",
+      "stop h refused",
+      "stop failed /ttsc-missing/h",
+      "release h",
+    ]);
 
     // An unused client that fails keeps no timer, and one that is needed again
     // after its time passed, but before its end ran, stays open, also when it

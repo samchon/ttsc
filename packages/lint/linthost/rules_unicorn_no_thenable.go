@@ -43,11 +43,10 @@ func (unicornNoThenable) Visits() []shimast.Kind {
 func (unicornNoThenable) Check(ctx *Context, node *shimast.Node) {
   switch node.Kind {
   case shimast.KindBinaryExpression:
-    assignment := node.AsBinaryExpression()
-    if !isAssignmentOperator(assignment.OperatorToken.Kind) {
+    target := stripParens(writtenTarget(node))
+    if target == nil {
       return
     }
-    target := stripParens(assignment.Left)
     member, ok := referenceMemberParts(target)
     if ok && !member.private && (member.staticKey != nil && *member.staticKey == "then" || spellsThen(ctx, member.dynamicKey)) {
       reportThenable(ctx, target)
@@ -60,12 +59,9 @@ func (unicornNoThenable) Check(ctx *Context, node *shimast.Node) {
     if !hasModifier(node, shimast.KindExportKeyword) {
       return
     }
-    list := node.AsVariableStatement().DeclarationList.AsVariableDeclarationList()
-    for _, declaration := range list.Declarations.Nodes {
-      for _, name := range bindingIdentifierNodes(declaration.Name()) {
-        if identifierText(name) == "then" {
-          reportThenable(ctx, name)
-        }
+    for _, name := range variableStatementBindingNodes(node) {
+      if identifierText(name) == "then" {
+        reportThenable(ctx, name)
       }
     }
   case shimast.KindFunctionDeclaration, shimast.KindClassDeclaration, shimast.KindEnumDeclaration:

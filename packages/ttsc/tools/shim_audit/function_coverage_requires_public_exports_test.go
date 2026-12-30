@@ -1,16 +1,8 @@
 package main
 
 import (
-  "go/ast"
-  "go/parser"
-  "go/token"
-  "go/types"
-  "os"
-  "path/filepath"
   "slices"
   "testing"
-
-  "golang.org/x/tools/go/packages"
 )
 
 // Verifies that bridge functions remain callable and their result types
@@ -55,27 +47,10 @@ func TestOnly() int
 func Foreign() int
 func HiddenLink() int
 `
-  fset := token.NewFileSet()
-  file, err := parser.ParseFile(fset, "core.go", upstream, 0)
-  if err != nil {
-    t.Fatal(err)
-  }
-  pkg, err := (&types.Config{}).Check(internalPrefix+"core", fset, []*ast.File{file}, nil)
-  if err != nil {
-    t.Fatal(err)
-  }
+  checked := upstreamPackages{}
+  checked.check(t, "core", upstream)
   root := t.TempDir()
-  write := func(dir, name, source string) {
-    t.Helper()
-    folder := filepath.Join(root, dir)
-    if err := os.MkdirAll(folder, 0o755); err != nil {
-      t.Fatal(err)
-    }
-    if err := os.WriteFile(filepath.Join(folder, name), []byte(source), 0o644); err != nil {
-      t.Fatal(err)
-    }
-  }
-  write("core", "shim.go", `package core
+  writeSource(t, root, "core/shim.go", `package core
 import original "github.com/microsoft/TypeScript/tsc/internal/core"
 func Forward() int { return original.Forward() }
 var Renamed = original.Alias
@@ -104,12 +79,12 @@ func Other() int { return 1 + original.Used() }
 type Local struct{}
 func (Local) Method() int { return original.Method() }
 `)
-  write("core", "names.go", "package core\ntype PublicName = intermediate\n")
-  write("core", "shim_test.go", `package core
+  writeSource(t, root, "core/names.go", "package core\ntype PublicName = intermediate\n")
+  writeSource(t, root, "core/shim_test.go", `package core
 import original "github.com/microsoft/TypeScript/tsc/internal/core"
 func TestOnly() int { return original.TestOnly() }
 `)
-  write("compiler", "helper.go", `package compiler
+  writeSource(t, root, "compiler/helper.go", `package compiler
 import original "github.com/microsoft/TypeScript/tsc/internal/core"
 func Foreign() int { return 2 * original.Foreign() }
 `)
@@ -117,11 +92,8 @@ func Foreign() int { return 2 * original.Foreign() }
   if err != nil {
     t.Fatal(err)
   }
-  exports, err := scanShimEnumExports(root, true)
-  if err != nil {
-    t.Fatal(err)
-  }
-  findings, _ := analyze(surface, map[string]*packages.Package{"core": {Types: pkg}}, exports, exports)
+  exports, _ := surface.enumExports()
+  findings, _ := analyze(surface, checked, exports, exports)
   var got []string
   for _, item := range findings {
     got = append(got, findingKey(item))

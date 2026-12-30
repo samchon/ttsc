@@ -41,15 +41,17 @@ import { generationCaseSensitivity } from "./generationCaseSensitivity";
  * @evidence contracts/portability.md#os-neutral-implementation Native dirname/resolve and lexical containment against captured named/physical roots derive ancestor spellings on the host. Path grammar containment is not a certificate of filesystem case or notification coverage; the tracker owns that native admission. Physical identity excludes the temporary input without collapsing alias watcher names, and supplied/result-derived views must remain coherent.
  * @evidence contracts/performance.md#efficient-algorithms
  *   Cold graph construction and the materialized candidate-list array precede
- *   a scan of every candidate occurrence. Path/predicate checks precede seen
- *   rejection; each admitted candidate constructs its parent chain again before
+ *   a scan of every candidate occurrence. An occurrence that repeats a text or
+ *   a resolved path costs one Set lookup; each distinct path pays its predicate
+ *   or existence check once. Each admitted candidate constructs its parent chain again before
  *   chain deduplication limits appended components. Cost includes path/root
  *   text, chain depth, cold native identity/existence work and two final string
  *   sorts. Candidate, component and directory populations allocate storage
  *   before the backend-specific 512-directory rejection, so that limit does
  *   not bound scan cost.
  * @evidence contracts/performance.md#reuse-equivalent-work
- *   Seen suppresses repeated candidate admission after predicate/path work;
+ *   Seen answers a repeated path before its predicate/path work, whether the
+ *   first occurrence was admitted or refused;
  *   chain suppresses repeated component output after constructing the chain.
  *   Shared generation parsing and this call's identity context reuse qualified
  *   observations under coherent supplied/result native views. No completed
@@ -99,6 +101,8 @@ export function selectNotifiableAbsentInputs(props: {
   // them. Sharing a set would let one silently answer for the other.
   const seen = new Set<string>();
   const chain = new Set<string>();
+  // Modules share most of their candidates, so most occurrences repeat a text.
+  const texts = new Set<string>();
   for (const candidates of [
     ...Object.values(graph.candidates ?? {}),
     graph.resolutionInputs ?? [],
@@ -107,17 +111,23 @@ export function selectNotifiableAbsentInputs(props: {
       continue;
     }
     for (const candidate of candidates) {
-      if (typeof candidate !== "string" || candidate.length === 0) {
+      if (
+        typeof candidate !== "string" ||
+        candidate.length === 0 ||
+        texts.has(candidate)
+      ) {
         continue;
       }
+      texts.add(candidate);
       const absolute = path.resolve(props.projectRoot, candidate);
-      const spelling = path.resolve(absolute);
-      const observation = graphIndexes.inputObservations.get(spelling);
+      // Refused paths are remembered too: the answer is the same for each.
+      if (seen.has(absolute)) continue;
+      seen.add(absolute);
+      const observation = graphIndexes.inputObservations.get(absolute);
       const absentAsFile =
         observation?.fileExists === false ||
         (observation === undefined && !props.filesystem.exists(absolute));
       if (
-        seen.has(spelling) ||
         isTransformScratchInput(absolute, props.scratchDirectory) ||
         (excluded !== undefined &&
           pathIdentityKey(absolute, identities) === excluded) ||
@@ -125,7 +135,6 @@ export function selectNotifiableAbsentInputs(props: {
       ) {
         continue;
       }
-      seen.add(spelling);
       // Collect the components of the lexical path, by the name each carries in
       // its own parent. The watcher a missing path opens follows the spelling
       // to a physical directory, so retargeting a link along the way moves the
@@ -144,7 +153,7 @@ export function selectNotifiableAbsentInputs(props: {
       const components: string[] = [];
       let reachedProject = false;
       for (
-        let child = path.dirname(spelling), parent = path.dirname(child);
+        let child = path.dirname(absolute), parent = path.dirname(child);
         parent !== child;
         child = parent, parent = path.dirname(child)
       ) {
@@ -170,7 +179,7 @@ export function selectNotifiableAbsentInputs(props: {
         watched.push(component);
         directories.add(path.dirname(component));
       }
-      directories.add(path.dirname(spelling));
+      directories.add(path.dirname(absolute));
     }
   }
   if (

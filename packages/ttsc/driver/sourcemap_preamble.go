@@ -5,20 +5,25 @@ import (
   "encoding/base64"
   "encoding/json"
   "strings"
+
+  "github.com/samchon/ttsc/packages/ttsc/internal/sourcemaptrailer"
 )
 
 // marshalSourceMapJSON encodes a source-map value WITHOUT Go's default HTML
 // escaping, so `<`, `>`, and `&` in embedded source text (`sourcesContent`)
 // stay literal — matching TypeScript-Go's serializer and avoiding a byte-level
 // divergence from the maps tsgo emits natively.
-func marshalSourceMapJSON(v any) ([]byte, error) {
+//
+// The value is a string, a list of strings, or fields that were decoded before.
+// encoding/json refuses none of them, so another value is a caller's defect.
+func marshalSourceMapJSON(v any) []byte {
   var buf bytes.Buffer
   encoder := json.NewEncoder(&buf)
   encoder.SetEscapeHTML(false)
   if err := encoder.Encode(v); err != nil {
-    return nil, err
+    panic(err)
   }
-  return bytes.TrimRight(buf.Bytes(), "\n"), nil
+  return bytes.TrimRight(buf.Bytes(), "\n")
 }
 
 // inlineSourceMapMarker is the full trailer tsgo writes before an inline
@@ -27,7 +32,7 @@ func marshalSourceMapJSON(v any) ([]byte, error) {
 // Anchoring on the comment form (not the bare `sourceMappingURL=`) keeps a
 // stray `data:` string literal elsewhere in the output from being mistaken for
 // the trailer. The map JSON follows, StdEncoding-base64'd, to the line's end.
-const inlineSourceMapMarker = "//# sourceMappingURL=data:application/json;base64,"
+const inlineSourceMapMarker = sourcemaptrailer.InlineMarker
 
 // AdjustEmittedSourceMap corrects a source map that a source-level preamble
 // shifted, given one emitted output file's name and text. It dispatches on the
@@ -89,19 +94,7 @@ func isInlineSourceMapCarrier(lowerName string) bool {
 // only whitespace follows it. A marker anywhere else is the program's own text,
 // such as a string that builds a trailer (samchon/ttsc#1953).
 func inlineSourceMapTrailer(text string) (start, end int, ok bool) {
-  marker := strings.LastIndex(text, inlineSourceMapMarker)
-  if marker < 0 || (marker > 0 && text[marker-1] != '\n' && text[marker-1] != '\r') {
-    return 0, 0, false
-  }
-  start = marker + len(inlineSourceMapMarker)
-  end = start
-  for end < len(text) && text[end] != '\n' && text[end] != '\r' {
-    end++
-  }
-  if strings.TrimSpace(text[end:]) != "" {
-    return 0, 0, false
-  }
-  return start, end, true
+  return sourcemaptrailer.FindInline(text)
 }
 
 // adjustInlineSourceMap rewrites the base64 map embedded in a
@@ -194,20 +187,12 @@ func AdjustSourceMapForPreamble(mapText string, dropLines int) (string, bool) {
     return mapText, false
   }
   if mappingsChanged {
-    encoded, err := marshalSourceMapJSON(rewritten)
-    if err != nil {
-      return mapText, false
-    }
-    doc["mappings"] = encoded
+    doc["mappings"] = marshalSourceMapJSON(rewritten)
   }
   if contentChanged {
     doc["sourcesContent"] = stripped
   }
-  out, err := marshalSourceMapJSON(doc)
-  if err != nil {
-    return mapText, false
-  }
-  return string(out), true
+  return string(marshalSourceMapJSON(doc)), true
 }
 
 // stripPreambleFromSourcesContent removes the leading dropLines lines (the
@@ -241,11 +226,7 @@ func stripPreambleFromSourcesContent(rawContent json.RawMessage, dropLines int, 
   if !changed {
     return nil, false
   }
-  encoded, err := marshalSourceMapJSON(contents)
-  if err != nil {
-    return nil, false
-  }
-  return encoded, true
+  return marshalSourceMapJSON(contents), true
 }
 
 // preambleSourceMask decodes a source map's `sources` array into a per-index flag

@@ -9,11 +9,13 @@ import { authorWatchHosts } from "../../internal/authorWatchHosts";
  * Two hosts would load the same Program twice, and a compiler run beside them a
  * third time.
  *
- * 1. Check: one host starts and is told which check it runs.
+ * 1. Check: one host starts and is told which check it runs. The watch hears what
+ *    that check consulted about the workspace.
  * 2. Let it answer a warning, an error and its repair: status and text pass
  *    through, and nothing runs beside it.
  * 3. Break its transport: it ends, and its own one-shot check answers.
  * 4. Select another binary: it starts only after the former host ended.
+ * 5. Take a host that cannot stay: its command runs once in every cycle.
  *
  * @evidence contracts/testing.md#behavioral-verification The production session runs whole analysis cycles; the host is supplied and records what it was asked.
  * @evidence contracts/testing.md#independent-expectations One start, one request a cycle and each status follow from the authored answers.
@@ -21,7 +23,7 @@ import { authorWatchHosts } from "../../internal/authorWatchHosts";
  * @evidence contracts/testing.md#execution-ownership One in-process unit over a test-owned project; no host, compiler or plugin build starts.
  */
 export async function test_watch_session_checks_inside_the_host_of_its_transform(): Promise<void> {
-  const { compile, lint, log, open, plugin, reported, sources } =
+  const { compile, lint, log, open, plugin, reported, schema, sources } =
     authorWatchHosts();
   const [a, b, c] = sources;
   const selected = [{ ...lint, linkedCheck: true as const }, compile];
@@ -29,7 +31,11 @@ export async function test_watch_session_checks_inside_the_host_of_its_transform
   try {
     watch.answer(
       "compile",
-      { ...reported, programFiles: [a, b, c] },
+      {
+        ...reported,
+        programFiles: [a, b, c],
+        workspaceInputs: { [schema]: "missing" },
+      },
       { ...reported, stderr: "warning\n" },
       { ...reported, status: 1, stderr: "error\n" },
       reported,
@@ -37,8 +43,13 @@ export async function test_watch_session_checks_inside_the_host_of_its_transform
     );
 
     // 1. One Program for both stages.
-    const first = await watch.cycle({});
+    const consulted: object[] = [];
+    const first = await watch.cycle(
+      {},
+      { onWorkspaceInputs: (inputs) => consulted.push(inputs) },
+    );
     assert.deepEqual(first.programFiles, [a, b, c]);
+    assert.deepEqual(consulted, [{ [schema]: "missing" }]);
     assert.deepEqual(log, ["load", "compile starts check-serve", "compile {}"]);
     const { env } = watch.starts[0]!;
     assert.deepEqual(
@@ -80,5 +91,20 @@ export async function test_watch_session_checks_inside_the_host_of_its_transform
     ]);
   } finally {
     await watch.session.close();
+  }
+
+  // 5.
+  const passing = open([
+    { ...lint, linkedCheck: true },
+    plugin("once", "transform", {}),
+  ]);
+  try {
+    const { stdout } = await passing.cycle({});
+    assert.match(stdout, /once one-shot/);
+    assert.deepEqual(log, ["load", "once runs check"]);
+    await passing.cycle({ changed: [a] });
+    assert.deepEqual(log, ["once runs check"]);
+  } finally {
+    await passing.session.close();
   }
 }

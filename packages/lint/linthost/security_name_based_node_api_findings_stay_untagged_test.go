@@ -17,7 +17,7 @@ import (
 //
 //  1. Report an undeclared `Buffer` and `crypto` and assert no tags.
 //  2. Assert each range remains the exact construct the diagnostic names.
-//  3. Keep `detect-buffer-noassert` untagged over its existing whole-call range.
+//  3. Require the same of `detect-buffer-noassert`, whose range is the whole call.
 //
 // @evidence contracts/testing.md#behavioral-verification Security findings on an undeclared Buffer and crypto have no Node deprecation tags, and their spans cover exactly the named construction/property; the noAssert call also has no tags and a whole-call span.
 // @evidence contracts/testing.md#independent-expectations DEP0005 and DEP0115 classify actual Node APIs, not merely the same lexical names. Expected spans come from authored marker strings and literal source offsets, not findings.
@@ -39,19 +39,25 @@ func TestSecurityNameBasedNodeApiFindingsStayUntagged(t *testing.T) {
       source: "const bytes = crypto.pseudoRandomBytes(16);\nconsole.log(bytes);\n",
       marker: "crypto.pseudoRandomBytes",
     },
+    {
+      rule:   "security/detect-buffer-noassert",
+      source: "const value = buffer.readUInt8(0, true);\nconsole.log(value);\n",
+      marker: "buffer.readUInt8(0, true)",
+    },
   }
   for _, testCase := range cases {
     _, _, findings := runRuleFindingsSnapshot(t, testCase.rule, testCase.source, nil)
     if len(findings) != 1 {
-      t.Fatalf("%s: findings = %d, want 1 (%+v)", testCase.rule, len(findings), findings)
+      t.Errorf("%s: findings = %d, want 1 (%+v)", testCase.rule, len(findings), findings)
+      continue
     }
     finding := findings[0]
     if len(finding.Tags) != 0 {
-      t.Fatalf("%s: tags = %v, want none", testCase.rule, finding.Tags)
+      t.Errorf("%s: tags = %v, want none", testCase.rule, finding.Tags)
     }
     start := strings.LastIndex(testCase.source, testCase.marker)
     if finding.Pos != start || finding.End != start+len(testCase.marker) {
-      t.Fatalf(
+      t.Errorf(
         "%s: range = [%d,%d), want [%d,%d) covering %q",
         testCase.rule,
         finding.Pos,
@@ -61,27 +67,5 @@ func TestSecurityNameBasedNodeApiFindingsStayUntagged(t *testing.T) {
         testCase.marker,
       )
     }
-  }
-
-  noassert := "const value = buffer.readUInt8(0, true);\nconsole.log(value);\n"
-  _, _, findings := runRuleFindingsSnapshot(t, "security/detect-buffer-noassert", noassert, nil)
-  if len(findings) != 1 {
-    t.Fatalf("detect-buffer-noassert findings = %d, want 1 (%+v)", len(findings), findings)
-  }
-  finding := findings[0]
-  if len(finding.Tags) != 0 {
-    t.Fatalf("detect-buffer-noassert tags = %v, want none", finding.Tags)
-  }
-  call := "buffer.readUInt8(0, true)"
-  start := strings.Index(noassert, call)
-  if finding.Pos != start || finding.End != start+len(call) {
-    t.Fatalf(
-      "detect-buffer-noassert range = [%d,%d), want [%d,%d) covering the whole call %q",
-      finding.Pos,
-      finding.End,
-      start,
-      start+len(call),
-      call,
-    )
   }
 }

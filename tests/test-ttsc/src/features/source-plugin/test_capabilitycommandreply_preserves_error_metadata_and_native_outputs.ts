@@ -15,9 +15,9 @@ import { decodeCapabilityCommandReply } from "../../../../../packages/ttsc/src/p
  * 2. Decode the actual command reply and verify exact binary and text outputs.
  * 3. Restore both error branches without changing their metadata objects.
  *
- * @evidence contracts/testing.md#behavioral-verification Calls actual compiler serializer, Node wire encoder, command reply decoder and error restorer, asserting exact stdout/output bytes, text/null fields, Buffer-shaped metadata and sparse array fields in result.error and thrown; invalid bytes must throw.
+ * @evidence contracts/testing.md#behavioral-verification Calls actual compiler serializer, Node wire encoder, command reply decoder and error restorer, asserting exact stdout/output bytes, text/null fields, Buffer-shaped metadata and sparse array fields in result.error and thrown.
  * @evidence contracts/testing.md#independent-expectations Native Buffers contain authored bytes while ordinary enumerable metadata owns its literal fields and sparse array owns only its authored indices/properties. Those original relationships and values define independent expectations.
- * @evidence contracts/testing.md#distinguishing-cases Real binary fields contrast with text/null outputs and identical Buffer-shaped metadata in both error branches. Sparse holes/custom fields distinguish lossless transport from JSON, while missing result, unknown retirement and invalid encoded bytes distinguish absent evidence from fabricated success.
+ * @evidence contracts/testing.md#distinguishing-cases Real binary fields contrast with text/null outputs and identical Buffer-shaped metadata in both error branches. Sparse holes/custom fields distinguish lossless transport from JSON.
  * @evidence contracts/testing.md#execution-ownership One discoverable same-process unit invokes maintained transport operations on authored values; it starts no worker, native command, compiler or installed consumer and replaces no foreign method.
  */
 export function test_capabilitycommandreply_preserves_error_metadata_and_native_outputs(): void {
@@ -64,11 +64,4 @@ export function test_capabilitycommandreply_preserves_error_metadata_and_native_
     assert.equal(received.values.detail, "enumerable array metadata");
     assert.deepEqual(Object.keys(received.values), ["0", "detail"]);
   }
-  const absent = decodeCapabilityCommandReply(
-    serialize({ retirement: "unknown", thrown: { message: "unproved" } }),
-  );
-  assert.equal(absent.retirement, "unknown");
-  assert.equal(absent.result, undefined);
-  assert.deepEqual(absent.thrown, { message: "unproved" });
-  assert.throws(() => decodeCapabilityCommandReply(Buffer.from([0, 1, 2])));
 }

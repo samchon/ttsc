@@ -22,11 +22,11 @@ import (
  */
 func TestMarkdownIsNotIndexedWithoutAMarkdownReference(t *testing.T) {
   project := newMemoryProject("", map[string]string{"docs/spec.md": "## Pricing {#pricing}\n"})
-  inventories, problems := loadMarkdownInventories(project.root, project.config(t, `{"claims":[{
+  inventories, problems := loadMarkdownInventories(project.config(t, `{"claims":[{
     "type":"typescript",
     "files":["src/**"],
     "reference":{"type":"typescript","files":["src/**"]}
-  }]}`))
+  }]}`), &markdownCapture{inputs: project.inputReader()})
   if len(problems) != 0 {
     t.Fatalf("expected no problems, got: %v", problems)
   }

@@ -147,6 +147,8 @@ Normalized Swagger operation fingerprints decode local component URI fragments b
 
 Raw OpenAPI 3.1 and 3.2 schema references retain their original targets through version normalization, including pointers into schema structures the converter relocates. Foreign, missing and malformed schema references do not bind to a local schema with the same final name. Reference-shaped example, default, constant, enum and extension values remain data. An operation's fingerprint also covers the callbacks and links it references, and the title, description and examples of every component it references. Reviews affected by these earlier interpretations also need to be read again before their fingerprints are replaced.
 
+Components that refer to each other are fingerprinted as one group when their texts, with the references written out, together exceed about one million characters. A single component beyond that size is fingerprinted the same way. Upgrading changes the fingerprint of every operation that reaches one of them once. It also changes a fingerprint once where a key beside a `$ref` leads back to the referenced component. That fingerprint could miss an edit of the component or depend on the order of the operations before. All other operations keep their fingerprint.
+
 The compiler handles omissions. Humans handle falsehoods.
 
 ## Spec-Driven Development

@@ -14,6 +14,7 @@ import (
   shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
   "github.com/microsoft/typescript-go/shim/vfs"
   "github.com/samchon/ttsc/packages/ttsc/driver/configevaluations"
+  "github.com/samchon/ttsc/packages/ttsc/internal/hexutil"
 )
 
 // LinkedPluginsEnv is the environment variable ttsc sets to pass the JSON
@@ -410,15 +411,7 @@ func (ctx PluginContext) ReportHostInputRealpath(file string, realpath *string) 
 }
 
 func isLowerSHA256(value string) bool {
-  if len(value) != 64 {
-    return false
-  }
-  for _, char := range value {
-    if (char < '0' || char > '9') && (char < 'a' || char > 'f') {
-      return false
-    }
-  }
-  return true
+  return hexutil.IsLowerSHA256(value)
 }
 
 // ReportHostInput declares an absolute file whose content or presence was
@@ -719,12 +712,16 @@ type pluginHostInputScopes struct {
 // recording the process environment on the first read. A nil ledger records
 // nothing.
 func (inputs *pluginHostInputScopes) readEnvironment(name string) (string, bool) {
+  return inputs.readEnvironmentWithCase(name, runtime.GOOS == "windows")
+}
+
+func (inputs *pluginHostInputScopes) readEnvironmentWithCase(name string, caseInsensitive bool) (string, bool) {
   if inputs == nil {
     return os.LookupEnv(name)
   }
   inputs.mu.Lock()
   defer inputs.mu.Unlock()
-  if runtime.GOOS == "windows" {
+  if caseInsensitive {
     identity := strings.ToUpper(name)
     for recordedName := range inputs.environment {
       if strings.ToUpper(recordedName) == identity {
@@ -872,18 +869,12 @@ func (inputs *pluginHostInputs) addObservation(target map[string]pluginHostInput
 }
 
 func (inputs *pluginHostInputs) addHash(file string, hash *string) {
-  if inputs == nil {
-    return
-  }
   inputs.mu.Lock()
   defer inputs.mu.Unlock()
   inputs.addObservation(inputs.hashes, file, hash)
 }
 
 func (inputs *pluginHostInputs) invalidateHash(file string) {
-  if inputs == nil {
-    return
-  }
   inputs.mu.Lock()
   defer inputs.mu.Unlock()
   inputs.files[file] = struct{}{}
@@ -891,18 +882,12 @@ func (inputs *pluginHostInputs) invalidateHash(file string) {
 }
 
 func (inputs *pluginHostInputs) addRealpath(file string, realpath *string) {
-  if inputs == nil {
-    return
-  }
   inputs.mu.Lock()
   defer inputs.mu.Unlock()
   inputs.addObservation(inputs.realpaths, file, realpath)
 }
 
 func (inputs *pluginHostInputs) invalidateRealpath(file string) {
-  if inputs == nil {
-    return
-  }
   inputs.mu.Lock()
   defer inputs.mu.Unlock()
   inputs.files[file] = struct{}{}
@@ -925,18 +910,12 @@ func sameStringPointer(left, right *string) bool {
 }
 
 func (inputs *pluginHostInputs) add(file string) {
-  if inputs == nil {
-    return
-  }
   inputs.mu.Lock()
   inputs.files[file] = struct{}{}
   inputs.mu.Unlock()
 }
 
 func (inputs *pluginHostInputs) copyFilesInto(union map[string]struct{}) {
-  if inputs == nil {
-    return
-  }
   inputs.mu.Lock()
   defer inputs.mu.Unlock()
   for file := range inputs.files {
@@ -948,24 +927,11 @@ func (inputs *pluginHostInputs) mergeObservationsInto(
   combined map[string]pluginHostInputHash,
   selectMap func(*pluginHostInputs) map[string]pluginHostInputHash,
 ) {
-  if inputs == nil {
-    return
-  }
   inputs.mu.Lock()
   defer inputs.mu.Unlock()
   observed := selectMap(inputs)
   for file := range inputs.files {
-    observation, exists := observed[file]
-    if !exists || !observation.known {
-      combined[file] = pluginHostInputHash{known: false}
-      continue
-    }
-    previous, exists := combined[file]
-    if !exists {
-      combined[file] = pluginHostInputHash{hash: cloneStringPointer(observation.hash), known: true}
-    } else if !previous.known || !sameStringPointer(previous.hash, observation.hash) {
-      combined[file] = pluginHostInputHash{known: false}
-    }
+    mergeOneObservation(combined, file, observed)
   }
 }
 
@@ -989,16 +955,7 @@ func (inputs *pluginHostInputScopes) mergeObservationList(
   for _, scope := range inputs.snapshot() {
     scope.mergeObservationsInto(combined, selectMap)
   }
-  result := map[string]*string{}
-  for file, observation := range combined {
-    if observation.known {
-      result[file] = cloneStringPointer(observation.hash)
-    }
-  }
-  if len(result) == 0 {
-    return nil
-  }
-  return result
+  return finalizeObservations(combined)
 }
 
 func (inputs *pluginHostInputScopes) hashList() map[string]*string {
@@ -1013,13 +970,73 @@ func (inputs *pluginHostInputScopes) realpathList() map[string]*string {
   })
 }
 
-var pluginRegistry []any
+// hostReport collects the distinct reported host files together with their
+// agreed content-hash and realpath observations in a single pass over scopes.
+func (inputs *pluginHostInputScopes) hostReport() ([]string, map[string]*string, map[string]*string) {
+  if inputs == nil {
+    return nil, nil, nil
+  }
+  scopes := inputs.snapshot()
+  if len(scopes) == 0 {
+    return nil, nil, nil
+  }
+  union := map[string]struct{}{}
+  combinedHashes := map[string]pluginHostInputHash{}
+  combinedRealpaths := map[string]pluginHostInputHash{}
+  for _, scope := range scopes {
+    scope.mu.Lock()
+    for file := range scope.files {
+      union[file] = struct{}{}
+      mergeOneObservation(combinedHashes, file, scope.hashes)
+      mergeOneObservation(combinedRealpaths, file, scope.realpaths)
+    }
+    scope.mu.Unlock()
+  }
+  files := make([]string, 0, len(union))
+  for file := range union {
+    files = append(files, file)
+  }
+  sort.Strings(files)
+  return files, finalizeObservations(combinedHashes), finalizeObservations(combinedRealpaths)
+}
+
+func mergeOneObservation(combined map[string]pluginHostInputHash, file string, observed map[string]pluginHostInputHash) {
+  observation, exists := observed[file]
+  if !exists || !observation.known {
+    combined[file] = pluginHostInputHash{known: false}
+    return
+  }
+  previous, exists := combined[file]
+  if !exists {
+    combined[file] = pluginHostInputHash{hash: cloneStringPointer(observation.hash), known: true}
+  } else if !previous.known || !sameStringPointer(previous.hash, observation.hash) {
+    combined[file] = pluginHostInputHash{known: false}
+  }
+}
+
+func finalizeObservations(combined map[string]pluginHostInputHash) map[string]*string {
+  var result map[string]*string
+  for file, observation := range combined {
+    if observation.known {
+      if result == nil {
+        result = make(map[string]*string, len(combined))
+      }
+      result[file] = cloneStringPointer(observation.hash)
+    }
+  }
+  return result
+}
+
+var (
+  pluginRegistryMu sync.RWMutex
+  pluginRegistry   []any
+)
 
 // RegisterPlugin registers a driver-level plugin implementation. Linked Go
 // packages call this from init(); ttsc pairs registrations with linked manifest
 // entries by build order, not by package name.
 // The guard rejects a nil interface, not every typed-nil implementation.
-// Registry mutation has no concurrent-call synchronization or reset/cap policy.
+// Registry access is mutex-synchronized; there is no reset or cap policy.
 //
 // @evidence contracts/common.md#principled-implementation Init registration preserves ordered manifest pairing and rejects a nil interface. A nonnil interface wrapping a typed-nil implementation is not structurally validated by this append boundary.
 // @evidence contracts/common.md#clear-and-simple-design One guarded append owns registration; dispatch owns capability classification.
@@ -1027,13 +1044,15 @@ var pluginRegistry []any
 // @evidence contracts/common.md#meaningful-documentation Native prose states init use and order-based pairing following the documentation skill.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation In-process insertion performs no native path or process operation.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The process-global registry retains every appended interface and reachable implementation state for the process lifetime. Linked init calls normally determine the population, but this exported function enforces no registration-count/transitive-byte cap, deduplication or reset/release operation.
-// @evidence contracts/performance.md#efficient-algorithms The nil-interface check precedes one ordered append. Appending is amortized constant entry work; capacity growth can allocate/copy the existing registration references, without cloning implementation payloads or scanning them for duplicate identity.
+// @evidence contracts/performance.md#efficient-algorithms The nil-interface check precedes one lock-guarded ordered append. Appending is amortized constant entry work; capacity growth can allocate/copy the existing registration references, without cloning implementation payloads or scanning them for duplicate identity.
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work Registration performs no per-call computation that a later call could reuse.
 func RegisterPlugin(plugin any) {
   if plugin == nil {
     panic("driver: RegisterPlugin called with nil plugin")
   }
+  pluginRegistryMu.Lock()
   pluginRegistry = append(pluginRegistry, plugin)
+  pluginRegistryMu.Unlock()
 }
 
 // ParsePluginEntries decodes a linked manifest in registration order. Blank
@@ -1348,10 +1367,13 @@ func (state linkedPluginState) emitTransforms(program *Program, host []PluginTra
   return out, nil
 }
 
-// registeredPlugins returns the plugins that this process registered, in the
-// order of the linked Go init() calls.
+// registeredPlugins returns a snapshot of the plugins that this process
+// registered, in the order of the linked Go init() calls.
 func registeredPlugins() []any {
-  return pluginRegistry
+  pluginRegistryMu.RLock()
+  snapshot := append([]any(nil), pluginRegistry...)
+  pluginRegistryMu.RUnlock()
+  return snapshot
 }
 
 // contextAt builds the PluginContext the driver passes to one plugin hook.
@@ -1411,12 +1433,14 @@ type PluginInputReports struct {
   EnvironmentInputs map[string]*string
 }
 
-// inputReports collects the reports of this generation.
+// inputReports collects the reports of this generation in a single pass over
+// recorded hook scopes.
 func (state linkedPluginState) inputReports() PluginInputReports {
+  files, hashes, realpaths := state.inputs.hostReport()
   return PluginInputReports{
-    HostInputs:         state.hostInputs(),
-    HostInputHashes:    state.hostInputHashes(),
-    HostInputRealpaths: state.hostInputRealpaths(),
+    HostInputs:         files,
+    HostInputHashes:    hashes,
+    HostInputRealpaths: realpaths,
     EnvironmentInputs:  state.environmentInputs(),
   }
 }

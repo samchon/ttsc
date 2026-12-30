@@ -3,12 +3,12 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { ProcessIdentity } from "../../../../../packages/ttsc/src/system/process/ProcessIdentity";
 import { filesystemClockReferences } from "../../../../../packages/unplugin/src/core/transform/clock/filesystemClockReferences";
 import { refreshProcessClockReference } from "../../../../../packages/unplugin/src/core/transform/clock/refreshProcessClockReference";
 import { DEFAULT_FILESYSTEM_OPERATIONS } from "../../../../../packages/unplugin/src/core/transform/filesystem/DEFAULT_FILESYSTEM_OPERATIONS";
 import type { TtscTransformFilesystemOperations } from "../../../../../packages/unplugin/src/core/transform/filesystem/TtscTransformFilesystemOperations";
 import { userStateDirectory } from "../../../../../packages/unplugin/src/core/transform/filesystem/userStateDirectory";
-import { ProcessOwner } from "../../../../../packages/unplugin/src/core/transform/utils/ProcessOwner";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -57,7 +57,7 @@ export function test_process_clock_reference_mints_in_one_kept_directory(): void
       return stats;
     },
   };
-  const kept = userStateDirectory(`${ProcessOwner.name()}-clock`);
+  const kept = userStateDirectory(`${ProcessIdentity.name()}-clock`);
   assert.ok(kept !== undefined, "this user has a state root");
 
   // 1. One directory, kept, outside the project.

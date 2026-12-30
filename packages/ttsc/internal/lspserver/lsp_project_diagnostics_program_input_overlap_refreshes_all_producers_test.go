@@ -21,7 +21,7 @@ import (
 //  4. Refresh and assert both producers were invoked.
 //
 // @evidence contracts/testing.md#behavioral-verification Supplied .ts and .json URIs initially match one retained owner, then the direct watched-input scope policy marks all. A separate explicit nil-owner refresh selects two descriptors, is incomplete and logs both failed producers; this is not an end-to-end scope-to-refresh dispatch or actual Program membership check.
-// @evidence contracts/testing.md#independent-expectations One matched owner, all=true, selected=2, complete=false and both descriptor-name errors are literal observations. Checked absent binaries establish the failed native-start premise; expected values are not derived from scope-policy output.
+// @evidence contracts/testing.md#independent-expectations One matched owner, all=true, selected=2, complete=false and both descriptor-name errors are literal observations. refusingPluginProcesses refuses both programs, which makes the refresh incomplete; expected values are not derived from scope-policy output.
 // @evidence contracts/testing.md#distinguishing-cases Only the first producer declares the path, so owner-only scoping would invoke one.
 // @evidence contracts/testing.md#execution-ownership In-package Go unit; refusingPluginProcesses stands for a system without the plugin programs, so it starts no process.
 func TestLSPProjectDiagnosticsProgramInputOverlapRefreshesAllProducers(

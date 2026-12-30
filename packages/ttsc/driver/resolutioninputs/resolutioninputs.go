@@ -33,5 +33,21 @@ var Recorder string
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work Recorder is an exported replaceable string, so the helper wraps its current value without owning a historical evaluator or immutable source cache.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation This helper assembles JavaScript text only; native evaluation, paths and hook installation belong to its consumer, not this expression builder.
 func CommonJSExpression() string {
-  return "(function (module) {\n" + Recorder + "\nreturn module.exports;\n})({ exports: {} })"
+  return ModuleExpression(Recorder)
+}
+
+// ModuleExpression returns a JavaScript expression that evaluates source, a
+// CommonJS module, and yields its exports. The module sees the `require` of the
+// script around it, and no `exports`, `__filename` or `__dirname`.
+//
+// @evidence contracts/common.md#principled-implementation A function scope keeps the names of each module apart, as Node's own wrapper does.
+// @evidence contracts/common.md#clear-and-simple-design The recorder and the modules beside it go into a script by one wrapper.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts The source is not changed, and no global name is set.
+// @evidence contracts/common.md#meaningful-documentation The comment states what the module can use and what it cannot.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation It joins JavaScript text and asks nothing of the system.
+// @evidence contracts/performance.md#efficient-algorithms One join in the length of the source.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work A process costs far more than the join before it.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The caller owns the text.
+func ModuleExpression(source string) string {
+  return "(function (module) {\n" + source + "\nreturn module.exports;\n})({ exports: {} })"
 }

@@ -20,10 +20,12 @@ import { systemRuntimeRunTree } from "../../../../../packages/ttsc/src/launcher/
  *    generation, and record its provenance.
  * 3. Change the output, the source or the record, or add another marker: the tree
  *    is protected, and restoring it accepts the tree again.
+ * 4. Put a folder, a second name or damaged text in the place of a record, and a
+ *    folder in the place of a marker. On Linux, add a name that is no text.
  *
  * @evidence contracts/testing.md#behavioral-verification The production classification reads real runs, records and marker bytes under the production guard.
  * @evidence contracts/testing.md#independent-expectations Each authored change breaks one part of the recorded pair, so exactly the untouched tree is removable.
- * @evidence contracts/testing.md#distinguishing-cases Absent, unguarded, ordinary, proved, edited output, edited source, missing record, foreign generation, foreign marker and a run outside the cache are separate.
+ * @evidence contracts/testing.md#distinguishing-cases Absent, unguarded, ordinary, proved, edited output, edited source, missing record, foreign generation, foreign marker and a run outside the cache are separate. A record that is a folder, is linked twice, does not parse or holds no object proves nothing.
  * @evidence contracts/testing.md#execution-ownership This source unit owns one temporary tree, removes it and starts no process.
  */
 export function test_system_runtime_run_tree_accepts_only_proved_markers(): void {
@@ -105,6 +107,47 @@ export function test_system_runtime_run_tree_accepts_only_proved_markers(): void
       assert.equal(classify(), "emitted-marker", `${name}, restored`);
     }
     assert.equal(fs.readFileSync(source, "utf8"), original);
+
+    // A record that cannot be read as the run's own proves no marker.
+    const alias = path.join(root, "alias.json");
+    for (const [name, replace, restore] of [
+      ["no JSON", () => write(entry.file, "{"), () => undefined],
+      ["no object", () => write(entry.file, "null"), () => undefined],
+      [
+        "a folder",
+        () => {
+          fs.rmSync(entry.file);
+          fs.mkdirSync(entry.file);
+        },
+        () => fs.rmdirSync(entry.file),
+      ],
+      [
+        "a file with a second name",
+        () => fs.linkSync(entry.file, alias),
+        () => fs.rmSync(alias),
+      ],
+    ] as const) {
+      replace();
+      assert.equal(classify(), "protected", `the record is ${name}`);
+      restore();
+      write(entry.file, entry.text);
+      assert.equal(classify(), "emitted-marker", `${name}, restored`);
+    }
+    const folder = path.join(emitDir, "tsconfig.json");
+    fs.mkdirSync(folder);
+    assert.equal(classify(), "protected", "a folder named as a marker");
+    fs.rmdirSync(folder);
+    if (process.platform === "linux") {
+      // Its text names another entry, so nothing can be said about this one.
+      const undecodable = Buffer.concat([
+        Buffer.from(path.join(emitDir, "note-")),
+        Buffer.from([0xff]),
+      ]);
+      fs.writeFileSync(undecodable, "");
+      assert.equal(classify(), "protected", "a name that is no text");
+      fs.rmSync(undecodable);
+    }
+    assert.equal(classify(), "emitted-marker");
     write(path.join(run, "go.work"), "go 1.24.0\n");
     assert.equal(classify(), "protected", "a project in the run");
     assert.equal(

@@ -59,7 +59,7 @@ func (g *residentGraph) reader() evidenceInputReader {
 }
 
 func (g *residentGraph) schemaDigest(files []string) string {
-  return prismaContentDigest(g.root, files, newPrismaCapture(g.reader()))
+  return prismaContentDigest(g.root, files, newPrismaCapture(evidenceSession{inputs: g.reader()}))
 }
 
 func (g *residentGraph) documentDigest(source string) string {
@@ -133,6 +133,10 @@ func (g *residentGraph) drop(relative string) {
 }
 
 func (g *residentGraph) check() (*capturedProjectReporter, *rule.ProjectInputTrace) {
+  return g.checkWith(g.memory)
+}
+
+func (g *residentGraph) checkWith(memory evidenceMemory) (*capturedProjectReporter, *rule.ProjectInputTrace) {
   sources := make([]*shimast.SourceFile, 0, len(g.sources))
   names := map[string]string{}
   for _, relative := range slices.Sorted(maps.Keys(g.sources)) {
@@ -150,7 +154,7 @@ func (g *residentGraph) check() (*capturedProjectReporter, *rule.ProjectInputTra
   if !g.unresolved {
     context.PhysicalSource = func(name string) (string, bool) { path, ok := names[name]; return path, ok }
   }
-  graphRule{bridge: g.bridge, memory: g.memory}.Check(context)
+  graphRule{bridge: g.bridge, memory: memory}.Check(context)
   return reporter, trace
 }
 
@@ -158,7 +162,7 @@ func (g *residentGraph) check() (*capturedProjectReporter, *rule.ProjectInputTra
 // and requires the findings of a Check without any cache.
 func (g *residentGraph) cycle(step string) (messages string, checks int, evaluations int64) {
   g.t.Helper()
-  before := graphEvaluations.evaluations.Load()
+  entryBefore, _ := g.memory.evaluations.get(g.root)
   standing := false
   if g.reporter != nil {
     next, ok := graphRule{}.ReuseProjectState(g.reporter.state, g.changes)
@@ -171,10 +175,17 @@ func (g *residentGraph) cycle(step string) (messages string, checks int, evaluat
     g.reporter, g.trace = g.check()
   }
   g.changes = rule.ProjectSourceChanges{}
-  evaluations = graphEvaluations.evaluations.Load() - before
+  entryAfter, _ := g.memory.evaluations.get(g.root)
+  if entryAfter != entryBefore {
+    evaluations = 1
+  }
 
-  graphEvaluations.store(g.root, [32]byte{}, nil, nil)
-  cold, _ := g.check()
+  coldMemory := g.memory
+  coldMemory.evaluations = nil
+  coldMemory.typescript = nil
+  coldMemory.diskTypeScript = nil
+  coldMemory.markdown = nil
+  cold, _ := g.checkWith(coldMemory)
   if !slices.Equal(g.reporter.messages, cold.messages) {
     g.t.Fatalf("%s: the kept findings differ from a new evaluation\nkept: %q\nnew: %q", step, g.reporter.messages, cold.messages)
   }

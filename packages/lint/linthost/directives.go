@@ -14,6 +14,10 @@ import (
   shimscanner "github.com/microsoft/typescript-go/shim/scanner"
 )
 
+// ruleOfBareDirectives is the rule that a directive without a rule list does not
+// suppress, or each such directive would hide the finding about itself.
+const ruleOfBareDirectives = "unicorn/no-abusive-eslint-disable"
+
 // lintDirectiveKind classifies the four comment forms the parser recognizes.
 type lintDirectiveKind int
 
@@ -227,11 +231,11 @@ func (s *lintDisableState) apply(event lintDirectiveEvent) {
 // are NOT normalized — they fall through to the unknown-rule path and
 // surface as `Engine.UnknownRules()` so users see the migration loudly.
 func (s lintDisableState) matches(rule string) bool {
-  normalized := normalizeDirectiveRuleName(rule)
+  normalized := normalizeBuiltinRuleName(rule)
   if _, ok := s.rules[normalized]; ok {
     return true
   }
-  if !s.all || rule == unicornNoAbusiveEslintDisableRule {
+  if !s.all || rule == ruleOfBareDirectives {
     return false
   }
   _, enabled := s.enabledInAll[normalized]
@@ -240,47 +244,20 @@ func (s lintDisableState) matches(rule string) bool {
 
 // matches reports whether this rule-set covers `rule`. Returns true when the
 // directive targeted all rules or when `rule` (normalized) appears in the
-// named set. The rule against directives that name no rule is suppressed only
-// by its name, or each such directive would hide the finding about itself.
+// named set. Only its name suppresses ruleOfBareDirectives.
 func (r lintDirectiveRules) matches(rule string) bool {
   if r.all {
-    return rule != unicornNoAbusiveEslintDisableRule
+    return rule != ruleOfBareDirectives
   }
-  _, ok := r.rules[normalizeDirectiveRuleName(rule)]
+  _, ok := r.rules[normalizeBuiltinRuleName(rule)]
   return ok
 }
 
-// parseLintDirectiveComment strips comment delimiters from `raw` and
-// delegates to parseLintDirectiveLine. Returns (zero, false) when the
-// comment does not contain a recognized directive marker.
+// parseLintDirectiveComment reads the directive of one comment with its
+// delimiters. Returns (zero, false) when the comment does not contain a
+// recognized directive marker.
 func parseLintDirectiveComment(raw string) (lintDirective, bool) {
-  text := stripCommentDelimiters(raw)
-  if directive, ok := parseLintDirectiveLine(text); ok {
-    return directive, true
-  }
-  return lintDirective{}, false
-}
-
-// stripCommentDelimiters removes `//` and `/* … */` syntax from `raw` and
-// returns the trimmed inner text. Handles JSDoc-style `* ` prefix on the
-// first content line.
-func stripCommentDelimiters(raw string) string {
-  switch {
-  case strings.HasPrefix(raw, "//"):
-    return strings.TrimSpace(raw[2:])
-  case strings.HasPrefix(raw, "/*"):
-    text := raw[2:]
-    if strings.HasSuffix(text, "*/") {
-      text = text[:len(text)-2]
-    }
-    text = strings.TrimSpace(text)
-    if strings.HasPrefix(text, "*") {
-      text = strings.TrimSpace(text[1:])
-    }
-    return text
-  default:
-    return strings.TrimSpace(raw)
-  }
+  return parseLintDirectiveLine(stripCommentDelimiters(raw))
 }
 
 // parseLintDirectiveLine matches `text` against all recognized directive
@@ -345,7 +322,7 @@ func parseDirectivePayload(payload string) parsedDirectivePayload {
     if strings.HasPrefix(field, "--") {
       break
     }
-    name := normalizeDirectiveRuleName(field)
+    name := normalizeBuiltinRuleName(field)
     if name != "" {
       rules[name] = struct{}{}
       ruleList = append(ruleList, name)
@@ -358,10 +335,4 @@ func parseDirectivePayload(payload string) parsedDirectivePayload {
     rules:    lintDirectiveRules{rules: rules},
     ruleList: ruleList,
   }
-}
-
-// normalizeDirectiveRuleName strips common ESLint namespace prefixes while
-// preserving the kebab/slash rule IDs diagnostics use.
-func normalizeDirectiveRuleName(name string) string {
-  return normalizeBuiltinRuleName(name)
 }

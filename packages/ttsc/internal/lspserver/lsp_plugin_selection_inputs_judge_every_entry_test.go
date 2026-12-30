@@ -8,6 +8,7 @@ import (
   "strings"
   "testing"
 
+  "github.com/samchon/ttsc/packages/ttsc/driver/pathidentity"
   "github.com/samchon/ttsc/packages/ttsc/driver/windowsjunction"
 )
 
@@ -88,6 +89,8 @@ func TestPluginSelectionInputsJudgeEveryEntry(t *testing.T) {
     {"workspace path in base64 with a line break", workspace(NativePluginWorkspaceFile{Path: file + "\n", Kind: "stat"}), false},
     {"target in base64 with a line break", workspace(NativePluginWorkspaceFile{Path: file, Kind: "link", Mode: &mode, Target: encode("target") + "\n"}), false},
     {"physical path in base64 with a line break", workspace(NativePluginWorkspaceFile{Path: file, Kind: "directory", Mode: &mode, Physical: file + "\n"}), false},
+    {"compiler file", NativePluginSelectionInputs{CompilerFiles: []NativePluginWorkspaceFile{{Path: file, Kind: "stat"}}}, true},
+    {"relative compiler file", NativePluginSelectionInputs{CompilerFiles: []NativePluginWorkspaceFile{{Path: encode("file"), Kind: "stat"}}}, false},
     {"unknown kind", workspace(NativePluginWorkspaceFile{Path: file, Kind: "file"}), false},
     {"link", workspace(NativePluginWorkspaceFile{Path: file, Kind: "link", Mode: &mode, Target: encode("target")}), true},
     {"missing link", workspace(NativePluginWorkspaceFile{Path: file, Kind: "link"}), true},
@@ -164,8 +167,8 @@ func TestPluginSelectionInputsJudgeEveryEntry(t *testing.T) {
         t.Fatal(err)
       }
       if row.name == "sources" {
-        known := filepath.Join(selection.directories[projectInputPathKey(realProjectInputPath(directory))].path, row.name)
-        selection.directories[projectInputPathKey(known)] = &pluginSelectionDirectory{path: known, listing: true}
+        known := filepath.Join(selection.directories[pathidentity.Key(pathidentity.Real(directory))].path, row.name)
+        selection.directories[pathidentity.Key(known)] = &pluginSelectionDirectory{path: known, listing: true}
         row.add(t, known)
       } else {
         if !selection.current() {

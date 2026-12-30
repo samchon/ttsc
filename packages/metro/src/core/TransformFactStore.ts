@@ -1,3 +1,4 @@
+import { WireSchema } from "@ttsc/unplugin/api";
 import { createHash } from "node:crypto";
 
 import type { MetroCacheStore } from "./MetroCacheStore";
@@ -138,7 +139,7 @@ export class TransformFactStore {
     for (const reference of references) {
       const [digest, indexes] = reference;
       if (
-        !/^[0-9a-f]{64}$/.test(digest) ||
+        !WireSchema.isSha256Digest(digest) ||
         !Array.isArray(indexes) ||
         indexes.length === 0
       )
@@ -288,7 +289,9 @@ export class TransformFactStore {
         });
       } catch (error) {
         if (generation === this.epoch)
-          for (const text of texts) this.locations.delete(text);
+          for (const text of texts)
+            if (this.locations.get(text)?.pack === pack)
+              this.locations.delete(text);
         throw error;
       }
       pack.proof = { at: this.now(), held: Promise.resolve() };
@@ -351,10 +354,12 @@ export class TransformFactStore {
       let value = this.store.get(Buffer.from(digest, "hex"));
       if (typeof (value as PromiseLike<unknown> | null)?.then === "function")
         value = await value;
-      if (!isRecord(value)) return undefined;
+      if (!WireSchema.isPlainRecord(value)) return undefined;
       const facts = value[TRANSFORM_FACTS_KEY];
       if (!Array.isArray(facts)) return undefined;
-      const texts = facts.map((fact) => JSON.stringify(fact));
+      const texts = (facts as TransformEvidenceInput[]).map((fact) =>
+        JSON.stringify(fact),
+      );
       if (packDigest(texts) !== digest) return undefined;
       return {
         facts: retain ? Object.freeze(texts.map(snapshotFact)) : facts,
@@ -430,21 +435,15 @@ interface IOpenPack {
   pack: IPack;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 /** Only an absent volatility marker permits reuse (samchon/ttsc#2184). */
 function isStoredEvidence(value: unknown): value is StoredEvidence {
   return (
-    isRecord(value) &&
+    WireSchema.isPlainRecord(value) &&
     value.version === 3 &&
     !("volatile" in value) &&
-    isRecord(value.environment) &&
-    (value.wholeEnvironment === null ||
-      (typeof value.wholeEnvironment === "string" &&
-        /^[0-9a-f]{64}$/.test(value.wholeEnvironment))) &&
-    isRecord(value.facts)
+    WireSchema.isPlainRecord(value.environment) &&
+    WireSchema.isContentWitness(value.wholeEnvironment) &&
+    WireSchema.isPlainRecord(value.facts)
   );
 }
 

@@ -17,8 +17,8 @@ import { admitted, assertRetired, sessionState } from "./internal/sessionState";
  * 3. Require a later graph() to reject as closed, no second port, and one host
  *    close call.
  *
- * @evidence contracts/testing.md#behavioral-verification Calling session.close() twice returns the same completion, rejects the active request with "native session closed" and the queued one with "native session is closed", retires the port as close(false) then close(true), runs each request's finally exactly once, rejects a later graph() and calls the host close once.
- * @evidence contracts/testing.md#independent-expectations Settlement counters observe returned Promises. Expected error patterns, retirement sequence [false, true], port count 1 and host close count 1 are literals; no private pending map is read.
+ * @evidence contracts/testing.md#behavioral-verification Calling session.close() twice returns the same completion, rejects the active request with "native session closed" and the queued one with "native session is closed", closes the port once, runs each request's finally exactly once, rejects a later graph() and calls the host close once.
+ * @evidence contracts/testing.md#independent-expectations Settlement counters observe returned Promises. Expected error patterns, one close of the port, port count 1 and host close count 1 are literals; no private pending map is read.
  * @evidence contracts/testing.md#distinguishing-cases The active and queued requests fail with different messages (peer closed versus session closed), and the doubled close and the post-close request contrast the first close; reopening after close and a close while idle are not exercised.
  * @evidence contracts/testing.md#execution-ownership Runs TtscGraphSessionState directly in the test process against the recorded line ports of internal/sessionState. No line is decoded and no native process or kernel termination is involved.
  */

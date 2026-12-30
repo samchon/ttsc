@@ -34,7 +34,11 @@ func runTestingLibraryResolverWithOptions(
 ) []ruleExpectation {
   t.Helper()
   file := parseTSXFile(t, "/virtual/component.test.tsx", source)
-  findings := NewEngineWithResolver(resolver).Run([]*shimast.SourceFile{file}, nil)
+  engine := NewEngineWithResolver(resolver)
+  if err := engine.ConfigError(); err != nil || len(engine.UnknownRules()) != 0 {
+    t.Fatalf("Testing Library rules did not bind: %v, unknown %v", err, engine.UnknownRules())
+  }
+  findings := engine.Run([]*shimast.SourceFile{file}, nil)
   for _, finding := range findings {
     if finding.engineFailure {
       t.Fatalf("Testing Library rule engine failed: %+v; source=%q", finding, source)

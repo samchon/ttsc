@@ -31,7 +31,7 @@ func TestEngineAcceptsNullTupleSlotAsAbsentOptions(t *testing.T) {
   if err := engine.ConfigError(); err != nil {
     t.Fatalf("null tuple slot was treated as an options payload: %v", err)
   }
-  if engine.EnabledRules()["no-var"] != SeverityError {
-    t.Fatalf("no-var was not enabled after null-slot normalization: %v", engine.EnabledRules())
+  if engine.enabled["no-var"] != SeverityError {
+    t.Fatalf("no-var was not enabled after null-slot normalization: %v", engine.enabled)
   }
 }

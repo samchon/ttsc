@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { describeLintPlugin } from "../../../../../packages/lint/src/createTtscPlugin";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { withoutSystemTemp } from "../../../../utils/src/withoutSystemTemp";
 import { LintConfigCase } from "../internal/LintConfigCase";
 
@@ -33,58 +34,74 @@ export function test_plain_json_config_keeps_its_discovery_bytes(): void {
     return { active, file, root, source };
   };
   const plain = '{"rules":{}}';
-  for (const explicit of [true, false])
-    for (const replacement of [plain, undefined]) {
-      const { active, file, source } = fixture();
+  const unexpected = () => assert.fail("unexpected config evaluation");
+  const failures = new TestFailureLedger();
+  for (const explicit of [true, false]) {
+    const found = explicit ? "a named config" : "a discovered config";
+    const inputOf = (file: string) => {
       const context = LintConfigCase.context(file);
-      const input = explicit
+      return explicit
         ? context
         : { ...context, plugin: { transform: "@ttsc/lint" } };
-      let reads = 0;
-      const select = describeLintPlugin(input, {
-        cached: true,
-        readConfig: (name) => {
-          const content = fs.readFileSync(name);
-          if (++reads === 1) {
-            if (replacement === undefined) fs.unlinkSync(name);
-            else fs.writeFileSync(name, replacement);
-          }
-          return content;
+    };
+    for (const replacement of [plain, undefined])
+      failures.row(
+        `${found}, ${replacement === undefined ? "removed" : "replaced"}`,
+        () => {
+          const { active, file, source } = fixture();
+          const input = inputOf(file);
+          let reads = 0;
+          const select = describeLintPlugin(input, {
+            cached: true,
+            readConfig: (name) => {
+              const content = fs.readFileSync(name);
+              if (++reads === 1) {
+                if (replacement === undefined) fs.unlinkSync(name);
+                else fs.writeFileSync(name, replacement);
+              }
+              return content;
+            },
+            evaluate: (name) => {
+              fs.writeFileSync(name, active);
+              return {
+                dependencies: [LintConfigCase.fileRecord(name)],
+                entries: [{ namespace: "demo", source }],
+                environment: { reads: [] },
+              };
+            },
+          });
+          assert.deepEqual(
+            select.contributors,
+            [{ name: "demo", source }],
+            "lost the contributor between discovery and selection",
+          );
+          assert.equal(
+            select.hostInputHashes?.[file],
+            LintConfigCase.sha256(active),
+          );
+          assert.equal(reads, 1, "discovery read the entry again");
+          const cached = describeLintPlugin(input, {
+            cached: true,
+            evaluate: unexpected,
+          });
+          assert.deepEqual(cached.contributors, select.contributors);
         },
-        evaluate: (name) => {
-          fs.writeFileSync(name, active);
-          return {
-            dependencies: [LintConfigCase.fileRecord(name)],
-            entries: [{ namespace: "demo", source }],
-          };
-        },
-      });
-      assert.deepEqual(
-        select.contributors,
-        [{ name: "demo", source }],
-        "lost the contributor between discovery and selection",
       );
-      assert.equal(
-        select.hostInputHashes?.[file],
-        LintConfigCase.sha256(active),
-      );
-      assert.equal(reads, 1, "discovery read the entry again");
-      const unexpected = () => assert.fail("unexpected config evaluation");
-      const cached = describeLintPlugin(input, {
-        cached: true,
-        evaluate: unexpected,
-      });
-      assert.deepEqual(cached.contributors, select.contributors);
 
-      for (const next of [plain, active]) {
+    for (const [change, nextOf] of [
+      ["unchanged", () => plain],
+      ["replaced", (active: string) => active],
+    ] as const)
+      failures.row(`${found} without a plugin, ${change}`, () => {
+        const { active, file } = fixture();
         fs.writeFileSync(file, plain);
-        reads = 0;
-        const skipped = describeLintPlugin(input, {
+        let reads = 0;
+        const skipped = describeLintPlugin(inputOf(file), {
           cached: false,
           readConfig: (name) => {
             ++reads;
             const content = fs.readFileSync(name);
-            fs.writeFileSync(name, next);
+            fs.writeFileSync(name, nextOf(active));
             return content;
           },
           evaluate: unexpected,
@@ -95,47 +112,57 @@ export function test_plain_json_config_keeps_its_discovery_bytes(): void {
           skipped.hostInputHashes?.[file],
           LintConfigCase.sha256(plain),
         );
-      }
-      if (explicit) {
-        fs.unlinkSync(file);
-        const missing = describeLintPlugin(input, {
-          cached: true,
-          readConfig: unexpected,
-          evaluate: unexpected,
-        });
-        assert.equal(missing.hostInputHashes?.[file], null);
-        assert.equal(missing.hostInputRealpaths?.[file], null);
-      }
-    }
+      });
+  }
 
-  const { active, file, root, source } = fixture();
-  const cache = path.join(
-    root,
-    "node_modules/.cache/ttsc/temp/ttsc-lint-config-cache",
-  );
-  const context = LintConfigCase.context(file);
-  fs.mkdirSync(cache, { recursive: true });
-  const moved = withoutSystemTemp(() =>
-    describeLintPlugin(context, {
+  failures.row("a named config that is missing", () => {
+    const { file } = fixture();
+    fs.unlinkSync(file);
+    const missing = describeLintPlugin(LintConfigCase.context(file), {
       cached: true,
-      evaluate: (name) => {
-        fs.writeFileSync(name, plain);
-        return { dependencies: [LintConfigCase.fileRecord(name)], entries: [] };
-      },
-    }),
-  );
-  assert.equal(Object.hasOwn(moved.hostInputHashes!, file), false);
-  assert.deepEqual(fs.readdirSync(cache), [], "published under stale bytes");
-  fs.writeFileSync(file, active);
-  const recovered = withoutSystemTemp(() =>
-    describeLintPlugin(context, {
-      cached: true,
-      evaluate: (name) => ({
-        dependencies: [LintConfigCase.fileRecord(name)],
-        entries: [{ namespace: "demo", source }],
+      readConfig: unexpected,
+      evaluate: unexpected,
+    });
+    assert.equal(missing.hostInputHashes?.[file], null);
+    assert.equal(missing.hostInputRealpaths?.[file], null);
+  });
+
+  failures.row("a change that lasts through the evaluation", () => {
+    const { active, file, root, source } = fixture();
+    const cache = path.join(
+      root,
+      "node_modules/.cache/ttsc/temp/ttsc-lint-config-cache",
+    );
+    const context = LintConfigCase.context(file);
+    fs.mkdirSync(cache, { recursive: true });
+    const moved = withoutSystemTemp(() =>
+      describeLintPlugin(context, {
+        cached: true,
+        evaluate: (name) => {
+          fs.writeFileSync(name, plain);
+          return {
+            dependencies: [LintConfigCase.fileRecord(name)],
+            entries: [],
+            environment: { reads: [] },
+          };
+        },
       }),
-    }),
-  );
-  assert.deepEqual(recovered.contributors, [{ name: "demo", source }]);
-  assert.equal(fs.readdirSync(cache).length, 1);
+    );
+    assert.equal(Object.hasOwn(moved.hostInputHashes!, file), false);
+    assert.deepEqual(fs.readdirSync(cache), [], "published under stale bytes");
+    fs.writeFileSync(file, active);
+    const recovered = withoutSystemTemp(() =>
+      describeLintPlugin(context, {
+        cached: true,
+        evaluate: (name) => ({
+          dependencies: [LintConfigCase.fileRecord(name)],
+          entries: [{ namespace: "demo", source }],
+          environment: { reads: [] },
+        }),
+      }),
+    );
+    assert.deepEqual(recovered.contributors, [{ name: "demo", source }]);
+    assert.equal(fs.readdirSync(cache).length, 1);
+  });
+  failures.throwIfFailed("a config was not read by its discovery bytes");
 }

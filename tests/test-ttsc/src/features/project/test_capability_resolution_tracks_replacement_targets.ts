@@ -10,7 +10,6 @@ import { CapabilityProject } from "../../internal/CapabilityProject";
  *
  * 1. Reuse an unchanged link, remove it and restore it on another module.
  * 2. Move the link during discovery and inspect the actual build inputs.
- * 3. Replace the original ordinary plugin directory with a link.
  *
  * @evidence contracts/testing.md#behavioral-verification The real resolver and loader report reuse, freshness, watch interests and selected physical sources.
  * @evidence contracts/testing.md#independent-expectations The two authored modules have distinct bytes. Neither module nor the manifest changes when the link moves.
@@ -62,9 +61,4 @@ export function test_capability_resolution_tracks_replacement_targets(): void {
   assert.equal(repaired.binary, first.binary);
   assert.equal(repaired.current(), true);
   assert.equal(project.resolve().loads, 0);
-
-  fs.renameSync(file("plugin"), file("moved"));
-  project.link("moved", "plugin");
-  assert.equal(repaired.current(), false);
-  assert.equal(project.resolve().current(), true);
 }

@@ -1,19 +1,22 @@
-import fs from "node:fs";
+import { EnvironmentInputDigests } from "ttsc/internal/compiler-input";
 
 import { MANAGED_PROJECT_RECORDS } from "../../bridge/MANAGED_PROJECT_RECORDS";
 import { PROJECT_BATCH_MATCHERS } from "../../bridge/PROJECT_BATCH_MATCHERS";
 import type { TtscProjectRecord } from "../../bridge/TtscProjectRecord";
 import { membershipRecordDigest } from "../../bridge/membershipRecordDigest";
-import { privateProjectRecordAvailable } from "../../bridge/privateProjectRecordAvailable";
 import { projectRecordFile } from "../../bridge/projectRecordFile";
+import { projectRecordRefusal } from "../../bridge/projectRecordRefusal";
 import { readProjectRecordFile } from "../../bridge/readProjectRecordFile";
 import { restoredModules } from "../../bridge/restoredModules";
 import { warnUnwritableProjectRecord } from "../../bridge/warnUnwritableProjectRecord";
 import { writeProjectRecordFile } from "../../bridge/writeProjectRecordFile";
+import { GenerationAuthority } from "../cache/GenerationAuthority";
 import type { TtscCachedProjectTransform } from "../cache/TtscCachedProjectTransform";
+import { resultFilesystem } from "../cache/resultFilesystem";
 import { envelopeDerivation } from "../envelope/envelopeDerivation";
 import { envelopeGraphIndexes } from "../envelope/envelopeGraphIndexes";
 import { TtscProjectRecordUnwritableError } from "../errors/TtscProjectRecordUnwritableError";
+import type { TtscTransformFilesystemOperations } from "../filesystem/TtscTransformFilesystemOperations";
 import { createHostPathIdentityContext } from "../filesystem/createHostPathIdentityContext";
 import { pathIdentityKey } from "../filesystem/pathIdentityKey";
 import { hostInputStateHash } from "../inputs/hostInputStateHash";
@@ -24,6 +27,7 @@ import type { TtscTransformHooks } from "./TtscTransformHooks";
 import type { TtscWatchInput } from "./TtscWatchInput";
 import { projectMembershipInput } from "./projectMembershipInput";
 import { projectRecordDirectories } from "./projectRecordDirectories";
+import { recordStamp } from "./recordStamp";
 
 /**
  * What each generation hands a build host in this process: the inputs read for
@@ -124,19 +128,22 @@ const HANDED = new WeakMap<
  * A record lives below the host's tool directory, or, when that cannot be
  * written, below the fallback the host accepts (`fallbackToolDirectory`,
  * samchon/ttsc#1480): the first place a write lands is the one handed over,
- * since only a record the adapter can write can move. When no write lands this
- * time, a record that is there is handed over all the same: a module handed
- * over without it depends on its own bytes alone, and a host's persistent cache
- * restores it on those whatever its types did; the bytes it holds stand for the
- * last state written, and the next delivery of the generation writes it again.
- * A record that is not there is not handed over, since what a host does with a
- * dependency on a path that does not exist differs per host: the user is told
- * once that the host watches each module alone (`warnUnwritableProjectRecord`),
- * and the caller marks the module uncacheable, which keeps a one-shot build and
- * a persistent cache correct. A watching session would serve the module from
- * its watcher's silence after a type-only edit, so a successful delivery there
- * fails instead (`TtscProjectRecordUnwritableError`); a failed one keeps its
- * own diagnostics.
+ * since only a record the adapter can write can move. A place whose files are
+ * there and refuse a write is passed over although their bytes are already
+ * right (`projectRecordRefusal`). When no write lands this time, a record that
+ * is there is handed over all the same: a module handed over without it depends
+ * on its own bytes alone, and a host's persistent cache restores it on those
+ * whatever its types did; the bytes it holds stand for the last state written,
+ * and the next delivery of the generation writes it again. A record that is not
+ * there is not handed over, since what a host does with a dependency on a path
+ * that does not exist differs per host: the user is told once per session that
+ * the host watches each module alone (`warnUnwritableProjectRecord`), and the
+ * caller marks the module uncacheable, which keeps a one-shot build and a
+ * persistent cache correct. A watching session would serve the module from its
+ * watcher's silence after a type-only edit, whether the record is missing or
+ * cannot move, so a successful delivery there fails instead
+ * (`TtscProjectRecordUnwritableError`); a failed one keeps its own
+ * diagnostics.
  *
  * @param inputs The generation's inputs, derived on first call.
  * @param additionalInputs This delivery's config-selection inputs, which can
@@ -168,13 +175,11 @@ export function notifyProjectRecord(
 ): boolean {
   // A fresh-only result has no complete dependency closure to persist. A
   // current read cannot manufacture the evaluation-time facts it lacks.
-  if (cached.freshDeliveryOnly === true) return false;
+  if (GenerationAuthority.isFreshOnly(cached)) return false;
+  const filesystem = resultFilesystem(cached.result);
   let handed = HANDED.get(cached);
   if (handed === undefined) {
-    const identities = createHostPathIdentityContext();
-    const evidenced = inputs().map((input) =>
-      readUnrecordedState(input, identities),
-    );
+    const evidenced = inputs().map(unrecordedStateReader(filesystem));
     // Stable snapshots let the bridge skip repeat registrations. A new routing
     // input below replaces the snapshot so its watcher index is refreshed.
     const routed = new Map<string, TtscWatchInput>();
@@ -190,7 +195,9 @@ export function notifyProjectRecord(
     HANDED.set(cached, handed);
   }
   const { evidenced, routed } = handed;
-  if (observeRouting(handed, cached.deliveryEpoch, additionalInputs))
+  if (
+    observeRouting(handed, cached.deliveryEpoch, additionalInputs, filesystem)
+  )
     refreshRouting(cached, handed);
   const matchers =
     matcher === undefined
@@ -202,10 +209,9 @@ export function notifyProjectRecord(
       privateStorage,
     }),
   );
+  // A record that is not there must be written again, or its host falls back.
   const stampOf = (candidate: (typeof records)[number]): string | undefined =>
-    candidate.privateStorage && !privateProjectRecordAvailable(candidate.file)
-      ? undefined
-      : recordStamp(candidate.file);
+    recordStamp(candidate.file, candidate.privateStorage);
   let record: (typeof records)[number] | undefined;
   let refused: unknown;
   for (const candidate of records) {
@@ -227,6 +233,13 @@ export function notifyProjectRecord(
       handed.written.delete(file);
     }
     try {
+      const refusal = projectRecordRefusal(file);
+      // The last place still serves a host that only proves it at its start.
+      if (
+        refusal !== undefined &&
+        (project.watching === true || candidate !== records.at(-1))
+      )
+        throw refusal;
       const previous = readProjectRecordFile(file);
       const next = restoredModules.inherit(previous, {
         ...recordOf(cached, [...evidenced, ...routed.values()]),
@@ -257,10 +270,17 @@ export function notifyProjectRecord(
       refused ??= error;
     }
   }
-  record ??= records.find((candidate) => stampOf(candidate) !== undefined);
+  record ??= records.find(
+    (candidate) =>
+      stampOf(candidate) !== undefined &&
+      (project.watching !== true ||
+        failed ||
+        projectRecordRefusal(candidate.file) === undefined),
+  );
   if (record === undefined) {
     const primary = records[0]!.file;
-    warnUnwritableProjectRecord(primary, refused);
+    // A host that names no session is warned once for the whole process.
+    warnUnwritableProjectRecord(primary, refused, project.session ?? process);
     if (project.watching === true && !failed) {
       throw new TtscProjectRecordUnwritableError(primary, refused);
     }
@@ -356,8 +376,9 @@ function watchingSnapshot(
  * outlives the state it was handed over with, and holding that state would
  * report the same edit at every later event. So the first delivery of a new
  * pass replaces every state that moved, its own configs from the routing it
- * used and the others from the disk. The record's bytes change with it, which
- * is the signal for a module the host kept from the earlier state.
+ * used and the others from the generation's view of the disk. The record's
+ * bytes change with it, which is the signal for a module the host kept from the
+ * earlier state.
  *
  * Inside a pass the first observation stays, because modules were routed by it.
  * A host without passes has no such window, and the later observation wins.
@@ -370,6 +391,7 @@ function observeRouting(
   },
   epoch: number | undefined,
   inputs: readonly TtscWatchInput[],
+  filesystem: TtscTransformFilesystemOperations,
 ): boolean {
   const opened = epoch !== handed.epoch;
   handed.epoch = epoch;
@@ -379,13 +401,13 @@ function observeRouting(
     for (const file of handed.routed.keys())
       if (!supplied.has(file)) current.push({ file });
   }
-  const identities = createHostPathIdentityContext();
+  const read = unrecordedStateReader(filesystem);
   let moved = false;
   for (const input of current) {
     const held = handed.routed.get(input.file);
     if (held !== undefined && held.evidence === input.evidence) continue;
     if (held !== undefined && !opened && epoch !== undefined) continue;
-    const observed = readUnrecordedState(input, identities);
+    const observed = read(input);
     if (
       held !== undefined &&
       JSON.stringify(held.evidence) === JSON.stringify(observed.evidence)
@@ -397,30 +419,14 @@ function observeRouting(
   return moved;
 }
 
-/**
- * What tells one writing of the host's file from the next, following linked
- * targets without changing lexical spelling, or nothing for a file that is not
- * available. Byte readability and generation proof remain with readers; an
- * unavailable path must re-enter writing and the host's fallback policy.
- *
- * The mark `told` makes a record longer, so a clock too coarse to separate two
- * writes cannot hide it.
- */
-function recordStamp(file: string): string | undefined {
-  try {
-    const stat = fs.statSync(file);
-    return stat.isFile() ? `${stat.size}:${stat.mtimeMs}` : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 /** The record of a generation over its evidenced inputs. */
 function recordOf(
   cached: TtscCachedProjectTransform,
   inputs: readonly TtscWatchInput[],
 ): TtscProjectRecord {
   const dependencies = cached.externalDependencyInputs ?? [];
+  const directories =
+    cached.overtaken?.projectDirectories ?? cached.projectDirectories;
   const environmentInputs =
     cached.result.type === "exception"
       ? undefined
@@ -430,7 +436,9 @@ function recordOf(
       ? {}
       : { compilerArguments: cached.compilerArguments }),
     ...(dependencies.length === 0 ? {} : { dependencies }),
-    ...(environmentInputs === undefined ? {} : { environmentInputs }),
+    ...(environmentInputs === undefined
+      ? {}
+      : { environmentInputs: EnvironmentInputDigests.of(environmentInputs) }),
     // A result without the list leaves the member out, which says it is unknown.
     ...(cached.result.type === "success" &&
     Array.isArray(cached.result.graph?.globals)
@@ -442,16 +450,14 @@ function recordOf(
       : {}),
     inputs: {},
     membership:
-      cached.projectDirectories === undefined
+      directories === undefined
         ? null
         : {
             digest: membershipRecordDigest(
               cached.membershipPolicy,
-              cached.projectDirectories,
+              directories,
             ),
-            directories: cached.projectDirectories.map(
-              (directory) => directory.path,
-            ),
+            directories: directories.map((directory) => directory.path),
             policy: cached.membershipPolicy,
           },
     root: cached.projectRoot,
@@ -480,31 +486,38 @@ function recordOf(
 }
 
 /**
- * An input as the record can hold it: with the state the generation recorded,
- * or, for one it recorded none for, the host bytes' state read now, one read
- * per input, since a failed compile's recovery inputs are every file of the
- * walk.
+ * Give each input the form the record can hold: with the state the generation
+ * recorded, or, for one it recorded none for, the host bytes' state read now,
+ * one read per input, since a failed compile's recovery inputs are every file
+ * of the walk.
+ *
+ * The state is read through the generation's own view. One from another view
+ * would let the record stand for bytes that no compile saw
+ * (samchon/ttsc#3941).
  */
-function readUnrecordedState(
-  input: TtscWatchInput,
-  identities: ReturnType<typeof createHostPathIdentityContext>,
-): TtscWatchInput {
-  if (
-    input.evidence?.state !== undefined ||
-    input.evidence?.workspace !== undefined ||
-    RECOVERY_TREE_DIGEST.has(input)
-  )
-    return input;
-  const hash = hostInputStateHash(input.file) ?? MISSING_INPUT_STATE;
-  const missing = hash === MISSING_INPUT_STATE;
-  return {
-    evidence: {
-      identity:
-        input.evidence?.identity ?? pathIdentityKey(input.file, identities),
-      missing,
-      state: { codec: "host", hash },
-      ...(missing ? { unavailable: "missing" as const } : {}),
-    },
-    file: input.file,
+function unrecordedStateReader(
+  filesystem: TtscTransformFilesystemOperations,
+): (input: TtscWatchInput) => TtscWatchInput {
+  const identities = createHostPathIdentityContext(filesystem);
+  return (input) => {
+    if (
+      input.evidence?.state !== undefined ||
+      input.evidence?.workspace !== undefined ||
+      RECOVERY_TREE_DIGEST.has(input)
+    )
+      return input;
+    const hash =
+      hostInputStateHash(input.file, filesystem) ?? MISSING_INPUT_STATE;
+    const missing = hash === MISSING_INPUT_STATE;
+    return {
+      evidence: {
+        identity:
+          input.evidence?.identity ?? pathIdentityKey(input.file, identities),
+        missing,
+        state: { codec: "host", hash },
+        ...(missing ? { unavailable: "missing" as const } : {}),
+      },
+      file: input.file,
+    };
   };
 }

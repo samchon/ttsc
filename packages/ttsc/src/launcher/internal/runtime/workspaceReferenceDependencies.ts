@@ -5,6 +5,8 @@ import { isDeclarationFile } from "../../../compiler/internal/isDeclarationFile"
 import { LexicalResolverThread } from "../../../compiler/internal/project/LexicalResolverThread";
 import { projectReferenceConfig } from "../../../compiler/internal/project/projectReferenceConfig";
 import { readJsoncFile } from "../../../compiler/internal/project/readJsoncFile";
+import { ConfigJsonText } from "../../../internal/ConfigJsonText";
+import { nativeRealpath } from "../../../internal/pathIdentity/nativeRealpath";
 import { resolvePackageTarget } from "../../../internal/resolvePackageTarget";
 
 /**
@@ -55,7 +57,7 @@ export function workspaceReferenceDependencies(
   const active = new Set<string>();
   const stack: ({ current: string; physical: string } | { end: string })[] = [];
   try {
-    stack.push({ current: entry, physical: fs.realpathSync.native(entry) });
+    stack.push({ current: entry, physical: nativeRealpath(entry) });
   } catch {
     return [];
   }
@@ -108,7 +110,7 @@ function physicalReference(file: string): string | null {
     return null;
   try {
     return fs.statSync(file, { throwIfNoEntry: false })?.isFile()
-      ? fs.realpathSync.native(file)
+      ? nativeRealpath(file)
       : null;
   } catch {
     return null;
@@ -156,7 +158,7 @@ function packageExportsTypeScriptSource(
   try {
     file = findNearestPackageJson(configDir);
     if (file === undefined) return false;
-    const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
+    const parsed = ConfigJsonText.parse(fs.readFileSync(file, "utf8"));
     if (typeof parsed !== "object" || parsed === null) return false;
     manifest = parsed as { exports?: unknown; main?: unknown };
   } catch {

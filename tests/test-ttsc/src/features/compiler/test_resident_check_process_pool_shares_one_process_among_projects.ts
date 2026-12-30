@@ -19,7 +19,8 @@ import type { ResidentCheckResult } from "../../../../../packages/ttsc/src/compi
  *
  * 1. Lease two projects under one key and a third under another environment;
  *    require two processes, one reading of a changing project argument,
- *    project-tagged requests and a refused duplicate.
+ *    project-tagged requests and a refused duplicate. A missing executable has
+ *    no key, and nothing is leased without one.
  * 2. Release one of two leases and require a release request while the process
  *    lives on; release the last and require its retirement and a fresh spawn.
  * 3. Fail one lease's request and require the process retired for every lease
@@ -55,6 +56,10 @@ export const test_resident_check_process_pool_shares_one_process_among_projects 
       TTSC_PLUGIN_CONFIG_DIR: "config",
     });
     assert.notEqual(other, key);
+    const absent = ResidentCheckProcessPool.key(`${binary}.absent`, "x", env);
+    assert.equal(absent, undefined);
+    assert.equal(pool.acquire(absent, options("alpha"), []), undefined);
+    assert.equal(spawned.length, 0);
 
     // 1. One process per key; requests name their project.
     const args = ["--cwd", "alpha"];

@@ -12,12 +12,8 @@ func (noSparseArrays) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindArrayLiteralExpression}
 }
 func (noSparseArrays) Check(ctx *Context, node *shimast.Node) {
-  arr := node.AsArrayLiteralExpression()
-  if arr == nil || arr.Elements == nil {
-    return
-  }
-  for _, el := range arr.Elements.Nodes {
-    if el != nil && el.Kind == shimast.KindOmittedExpression {
+  for _, el := range node.AsArrayLiteralExpression().Elements.Nodes {
+    if el.Kind == shimast.KindOmittedExpression {
       ctx.Report(node, "Unexpected comma in middle of array.")
       return
     }

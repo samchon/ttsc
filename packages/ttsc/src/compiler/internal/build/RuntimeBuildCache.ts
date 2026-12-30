@@ -3,12 +3,14 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { RuntimeTrash } from "../../../internal/RuntimeTrash";
+import { statMetadataStamp } from "../../../internal/statMetadataStamp";
 import { systemTempOutsideProject } from "../../../internal/systemTempOutsideProject";
 import { RuntimeProjectMarker } from "../../../launcher/internal/runtime/RuntimeProjectMarker";
 import { readDependencyCache } from "../../../launcher/internal/runtime/readDependencyCache";
 import { readPosixDirectoryEntries } from "../../../plugin/internal/source/readPosixDirectoryEntries";
 import { recordCacheFileUse } from "../../../plugin/internal/source/recordCacheFileUse";
 import type { TtscBuildResult } from "../../../structures/internal/TtscBuildResult";
+import { EnvironmentInputDigests } from "../input/EnvironmentInputDigests";
 import { RuntimeBuildAdmission } from "./RuntimeBuildAdmission";
 import { RuntimeBuildExplanation } from "./RuntimeBuildExplanation";
 import { RuntimeEmitBundle } from "./RuntimeEmitBundle";
@@ -33,6 +35,12 @@ import { isAbsoluteLocalProjectInputPath } from "./isAbsoluteLocalProjectInputPa
  * every value keeps its own build. A request that cannot be named builds at
  * once and stores nothing (samchon/ttsc#2858).
  *
+ * No file holds the value of a variable, since such a value can be a token and
+ * CI uploads cache folders. A document names its request by a digest and keeps
+ * a digest per recorded variable. A request that proves the document gets the
+ * values from its own environment (`EnvironmentInputDigests`,
+ * samchon/ttsc#3916).
+ *
  * Storing a fresh build reads every output back and replays its proof, which
  * cost more than the build when it ran before the program started
  * (samchon/ttsc#1859). A caller that runs a program therefore takes the
@@ -56,8 +64,13 @@ import { isAbsoluteLocalProjectInputPath } from "./isAbsoluteLocalProjectInputPa
  * @evidence contracts/performance.md#bound-retention-and-release-resources A record and its bundle are each capped at 128 MiB. Collecting either half or its environment registration can cost a hit. Failed checks preserve parked emits until reuse, replacement or collection. Replacement retires only completed parks of the same variant. Managed stores also require the earlier directory identity. Documents held for the seed search end when the build returns. Staging cleanup runs in finally and run owners release output. Cleanup failures can retain files.
  */
 export namespace RuntimeBuildCache {
-  const FORMAT = "ttsx-runtime-build-v3";
+  const FORMAT = "ttsx-runtime-build-v4";
   const MAX_BYTES = 128 * 1024 * 1024;
+
+  /** A result as a document holds it, with digests for the recorded values. */
+  type StoredBuildResult = Omit<TtscBuildResult, "environmentInputs"> & {
+    environmentInputs?: Readonly<Record<string, string>>;
+  };
 
   /** A {@link run} request. */
   type RunRequest = {
@@ -230,8 +243,7 @@ export namespace RuntimeBuildCache {
         ? new Map<string, { identity: string; value?: unknown }>()
         : undefined;
     let documentReads = 0;
-    const stamp = (stat: fs.BigIntStats): string =>
-      [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(":");
+    const stamp = statMetadataStamp;
     const readDocument = <T>(
       file: string,
       stat: fs.BigIntStats,
@@ -327,6 +339,7 @@ export namespace RuntimeBuildCache {
       report("ineligible", "build-identity-unavailable");
       return props.build();
     }
+    const identity = identityKey(request);
     /**
      * Whether the request still has its name. What changed since may have
      * reached the compiler, and the outputs then belong to another request.
@@ -336,9 +349,9 @@ export namespace RuntimeBuildCache {
     const answers = (document: {
       identity?: unknown;
       emitDir?: unknown;
-      result?: TtscBuildResult;
+      result?: StoredBuildResult;
     }): boolean =>
-      document.identity === request &&
+      document.identity === identity &&
       typeof document.emitDir === "string" &&
       path.isAbsolute(document.emitDir) &&
       validResult(document.result, false) &&
@@ -349,10 +362,27 @@ export namespace RuntimeBuildCache {
         unsealJob(JSON.parse(text)),
       );
       return job !== undefined &&
-        job.identity === request &&
+        job.identity === identity &&
         storable(job.result)
         ? job
         : undefined;
+    };
+    /**
+     * The stored result with the values that its recorded variables have for
+     * this request, or undefined when one of them has another value now.
+     */
+    const withValues = (
+      stored: StoredBuildResult,
+    ): TtscBuildResult | undefined => {
+      const { environmentInputs: digests } = stored;
+      if (digests === undefined) return stored;
+      const environmentInputs = EnvironmentInputDigests.restore(
+        digests,
+        (name) => props.environmentValue?.(name),
+      );
+      return environmentInputs === undefined
+        ? undefined
+        : { ...stored, environmentInputs };
     };
     /** Why a stored result may not be restored now, or undefined. */
     const unrestorable = (
@@ -418,13 +448,17 @@ export namespace RuntimeBuildCache {
     // builds of other sets reachable, and concurrent runs cannot unregister one
     // another's sets (samchon/ttsc#1870). A build that read no declared
     // variable is stored under the identity itself.
-    const identity = identityKey(request);
     const lockDir = path.join(directory, identity + ".lock");
     const sets = path.join(directory, identity + ".environment");
     const keyOf = (names: readonly string[]): string =>
       environmentKey(
         identity,
-        names.map((name) => [name, props.environmentValue?.(name) ?? null]),
+        names.map((name) => [
+          name,
+          EnvironmentInputDigests.digest(
+            props.environmentValue?.(name) ?? null,
+          ),
+        ]),
       );
     /** The variables `result`'s plugins recorded reading, name-ordered. */
     const readNames = (result: TtscBuildResult): string[] =>
@@ -557,7 +591,10 @@ export namespace RuntimeBuildCache {
         const { record, entry } = readDocument(file, stat, parseRecord);
         if (!answers(entry)) throw new Error("unproved runtime cache document");
         operation = "input-proof";
-        const refused = unrestorable(entry.result, entry.emitDir);
+        const stored = withValues(entry.result);
+        if (stored === undefined)
+          throw new Error("unproved runtime cache document");
+        const refused = unrestorable(stored, entry.emitDir);
         if (refused !== undefined) throw new Error(refused);
         // A stale input takes precedence over a damaged bundle. Record it for
         // the next replay before spending work on any output names (#3329).
@@ -566,23 +603,18 @@ export namespace RuntimeBuildCache {
         if (document.annex !== record.hash)
           throw new Error("runtime cache outputs belong to another record");
         const names = document.index.rows;
-        if (entry.result.checkFailed === true) {
+        if (stored.checkFailed === true) {
           if (names.size !== 0)
             throw new Error("unexpected outputs for failed check");
           recordCacheFileUse(file);
           recordCacheFileUse(bodies);
           if (candidate.set !== undefined) recordCacheFileUse(candidate.set);
           report("hit", undefined, key, 0, 0);
-          return entry.result;
+          return stored;
         }
         if (names.size === 0) throw new Error("empty runtime cache document");
         // Reject bad coordinates before installing the run's artifact (#3258).
-        const relocated = relocate(
-          entry.result,
-          entry.emitDir,
-          props.emitDir,
-          names,
-        );
+        const relocated = relocate(stored, entry.emitDir, props.emitDir, names);
         operation = "output-restoration";
         if (
           props.canChange !== undefined &&
@@ -751,9 +783,9 @@ export namespace RuntimeBuildCache {
         ...recorded
       } = publicationResult;
       const payload = JSON.stringify({
-        identity: request,
+        identity,
         emitDir,
-        result: recorded,
+        result: withDigests(recorded),
       });
       const hash = digest(payload);
       // The header line carries the format and the payload's hash, so a lookup
@@ -1142,7 +1174,7 @@ export namespace RuntimeBuildCache {
                     : { outputIdentity, prior: sameVariant },
                 job: sealJob({
                   format: PARKED_FORMAT,
-                  identity: request,
+                  identity,
                   emitDir: props.emitDir,
                   outputStamp: initialStamp,
                   result,
@@ -1281,7 +1313,7 @@ export namespace RuntimeBuildCache {
       parked: string,
       key: string,
       marker: fs.Stats | undefined,
-    ): TtscBuildResult | undefined => {
+    ): StoredBuildResult | undefined => {
       if (job.recorded) return job.result;
       if (!marker?.isFile() || marker.size === 0 || marker.size > maxBytes)
         return undefined;
@@ -1365,17 +1397,32 @@ export namespace RuntimeBuildCache {
             // in parkedFiles after replay. Inline publication never moves it.
             if (inline && !canMoveTree(parked, props.canChange)) continue;
             const recorded = recordedResult(job, parked, key, marker);
+            const stored = withValues(recorded ?? job.result);
+            if (stored === undefined) {
+              report(
+                "miss",
+                "parked-input-proof-failed",
+                key,
+                undefined,
+                undefined,
+                "unproved runtime cache document",
+              );
+              continue;
+            }
+            const complete = (): TtscBuildResult =>
+              recorded === undefined
+                ? props.recordParked!(stored, job.state)
+                : stored;
             if (inline) {
               // An oversized build stays parked for the runs that adopt it.
               published =
                 finish(
-                  job.result,
+                  stored,
                   publication(
-                    job.result,
+                    stored,
                     job.emitDir,
                     outputs,
-                    (result) =>
-                      lift(recorded ?? props.recordParked!(result, job.state)),
+                    () => lift(complete()),
                     {
                       outputStamp: job.outputStamp,
                       onPublished: (payload, hash) => {
@@ -1406,8 +1453,7 @@ export namespace RuntimeBuildCache {
               }
               continue;
             }
-            const result: TtscBuildResult =
-              recorded ?? props.recordParked(job.result, job.state);
+            const result = complete();
             const refused = unrestorable(result, job.emitDir);
             if (refused !== undefined) {
               report(
@@ -1764,7 +1810,10 @@ export namespace RuntimeBuildCache {
           const inputs = result.environmentInputs;
           const target = environmentKey(
             identity,
-            names.map((name) => [name, inputs?.[name] ?? null]),
+            names.map((name) => [
+              name,
+              EnvironmentInputDigests.digest(inputs?.[name] ?? null),
+            ]),
           );
           const saved = checkSession?.persist(target);
           const standalone =
@@ -2434,13 +2483,15 @@ export namespace RuntimeBuildCache {
   function validResult(
     value: unknown,
     parked: boolean,
-  ): value is TtscBuildResult {
+  ): value is StoredBuildResult {
     if (typeof value !== "object" || value === null) return false;
-    const result = value as Partial<TtscBuildResult>;
+    const result = value as Partial<StoredBuildResult>;
     return (
       Number.isInteger(result.status) &&
       typeof result.stdout === "string" &&
       typeof result.stderr === "string" &&
+      (result.environmentInputs === undefined ||
+        EnvironmentInputDigests.is(result.environmentInputs)) &&
       (result.compilerObservations === undefined ||
         (typeof result.compilerObservations === "object" &&
           result.compilerObservations !== null &&
@@ -2491,38 +2542,49 @@ export namespace RuntimeBuildCache {
       (job.result.status !== 0 && job.result.processCompletedNormally !== true)
     )
       return undefined;
-    const inputs = job.result.environmentInputs;
-    if (
-      inputs !== undefined &&
-      (typeof inputs !== "object" || inputs === null || Array.isArray(inputs))
-    )
-      return undefined;
-    const entries: [string, string | null][] = [];
-    for (const name of Object.keys(inputs ?? {}).sort()) {
-      const part = inputs?.[name];
-      if (typeof part !== "string" && part !== null) return undefined;
-      entries.push([name, part]);
-    }
-    return environmentKey(identityKey(job.identity), entries);
+    const inputs = job.result.environmentInputs ?? {};
+    return environmentKey(
+      job.identity,
+      Object.keys(inputs)
+        .sort()
+        .map((name) => [name, inputs[name]!]),
+    );
   }
 
-  /** The name a request's identity gives its documents. */
-  function identityKey(identity: string): string {
-    return digest(FORMAT + "\0replay\0" + identity);
+  /**
+   * The name a request gives its documents, which they also hold in its place.
+   * The request itself lists variables with their values (#3916).
+   */
+  function identityKey(request: string): string {
+    return digest(FORMAT + "\0replay\0" + request);
   }
 
-  /** Bind one build identity to its ordered observations of the environment. */
+  /** Bind one build identity to its variables in order, each with its digest. */
   function environmentKey(
     identity: string,
-    entries: readonly (readonly [string, string | null])[],
+    entries: readonly (readonly [name: string, digest: string])[],
   ): string {
     return entries.length === 0
       ? identity
       : digest(identity + "\0" + JSON.stringify(entries));
   }
 
+  /** A result as a document may hold it, without the value of a variable. */
+  function withDigests<
+    T extends { environmentInputs?: Record<string, string | null> },
+  >(result: T) {
+    const { environmentInputs: values } = result;
+    return values === undefined
+      ? result
+      : { ...result, environmentInputs: EnvironmentInputDigests.of(values) };
+  }
+
   /** Cover the result, its unfinished proof and its output evidence (#3392). */
-  function sealJob(payload: object): object {
+  function sealJob(job: {
+    result: TtscBuildResult;
+    [field: string]: unknown;
+  }): object {
+    const payload = { ...job, result: withDigests(job.result) };
     return { ...payload, checksum: digest(JSON.stringify(payload)) };
   }
 
@@ -2782,7 +2844,7 @@ export namespace RuntimeBuildCache {
     );
   }
 
-  const PARKED_FORMAT = "ttsx-runtime-parked-v2";
+  const PARKED_FORMAT = "ttsx-runtime-parked-v3";
 
   /** A managed build kept as a fallback after record publication. */
   const PUBLISHED_FALLBACK = "publication-completed";

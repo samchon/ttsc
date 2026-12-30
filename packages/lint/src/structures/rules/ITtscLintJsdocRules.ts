@@ -29,9 +29,8 @@ export interface ITtscLintJsdocRules {
 
   /**
    * Validate `@access` values against the closed set `public`, `protected`,
-   * `private`, `package`. (Upstream extends to
-   * `@version`/`@since`/`@license`/`@kind`/`@import` value checks; those shapes
-   * are not yet implemented in the native engine.)
+   * `private`, `package`. The rule reads no other tag. Upstream also checks the
+   * values of `@version`, `@since`, `@license`, `@kind` and `@import`.
    *
    * Catches typos and stale enum members that slip past doc tooling.
    *
@@ -50,7 +49,8 @@ export interface ITtscLintJsdocRules {
   /**
    * Reject JSDoc type braces in TypeScript sources, since the surrounding
    * TypeScript already carries the type. `@throws` may keep its type, which no
-   * signature carries.
+   * signature carries. A JavaScript file is left out, because its braces are
+   * the only place of a type.
    *
    * @reference https://github.com/gajus/eslint-plugin-jsdoc/blob/main/docs/rules/no-types.md
    */
@@ -77,7 +77,9 @@ export interface ITtscLintJsdocRules {
   /**
    * Require JSDoc blocks to include a leading block-level description — every
    * documented identifier should explain itself. `@description` counts as one,
-   * and a block with `@inheritDoc` needs none.
+   * and a block with `@inheritDoc` needs none. Neither does one that only
+   * speaks to the compiler, by `@type`, `@satisfies`, `@import` or a JSX
+   * pragma.
    *
    * @reference https://github.com/gajus/eslint-plugin-jsdoc/blob/main/docs/rules/require-description.md
    */
@@ -139,9 +141,10 @@ export interface ITtscLintJsdocRules {
   /**
    * Detect structural TSDoc problems in documentation comments: malformed
    * top-level block tags (`@` followed by non-letter) and malformed or unclosed
-   * inline tags (`{@link ...}`). Code and escaped braces are skipped. The
-   * broader TSDoc grammar — closed-set tag names, checks of escape sequences
-   * and code fences, `{Type}`-annotation rejection — is not yet implemented.
+   * inline tags (`{@link ...}`). Code and escaped braces are skipped, and
+   * neither escape sequences nor code fences are checked.
+   * `jsdoc/check-tag-names` judges the names of tags, and `jsdoc/no-types`
+   * rejects `{Type}` annotations.
    *
    * TSDoc is Microsoft's curated dialect that powers API Extractor and the rest
    * of the Microsoft TypeScript documentation pipeline. Upstream

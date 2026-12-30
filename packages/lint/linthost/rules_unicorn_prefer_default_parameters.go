@@ -38,7 +38,7 @@ func (unicornPreferDefaultParameters) Check(ctx *Context, node *shimast.Node) {
     return
   }
   exprStmt := first.AsExpressionStatement()
-  if exprStmt == nil || exprStmt.Expression == nil {
+  if exprStmt.Expression == nil {
     return
   }
   expr := stripParens(exprStmt.Expression)
@@ -46,7 +46,7 @@ func (unicornPreferDefaultParameters) Check(ctx *Context, node *shimast.Node) {
     return
   }
   assign := expr.AsBinaryExpression()
-  if assign == nil || assign.OperatorToken == nil || assign.OperatorToken.Kind != shimast.KindEqualsToken {
+  if assign.OperatorToken == nil || assign.OperatorToken.Kind != shimast.KindEqualsToken {
     return
   }
   target := identifierText(stripParens(assign.Left))
@@ -61,7 +61,7 @@ func (unicornPreferDefaultParameters) Check(ctx *Context, node *shimast.Node) {
     return
   }
   coalesce := rhs.AsBinaryExpression()
-  if coalesce == nil || coalesce.OperatorToken == nil ||
+  if coalesce.OperatorToken == nil ||
     coalesce.OperatorToken.Kind != shimast.KindQuestionQuestionToken {
     return
   }

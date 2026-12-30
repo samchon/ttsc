@@ -15,11 +15,12 @@
 // The one option, `sortCharacterClasses` (default true), maps to blacklisting
 // regexp-tree's `charClassClassrangesMerge` transform when set to false.
 //
-// https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/better-regex.md
+// https://github.com/sindresorhus/eslint-plugin-unicorn/blob/v64.0.0/docs/rules/better-regex.md
 package linthost
 
 import (
   "encoding/json"
+  "errors"
   "fmt"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
@@ -28,11 +29,27 @@ import (
 
 type unicornBetterRegex struct{ optionsRule }
 
-// unicornBetterRegexOptions is the rule's public option object. A nil
-// `SortCharacterClasses` keeps the upstream default (sort/merge enabled).
-type unicornBetterRegexOptions struct {
-  SortCharacterClasses *bool `json:"sortCharacterClasses"`
-}
+// unicornBetterRegexOptionsCache holds the regexp-tree transforms that the
+// options turn off: the merge and sort of class ranges, or none.
+var unicornBetterRegexOptionsCache = newRuleOptionsCache(func(raw json.RawMessage) (blacklist map[string]bool, err error) {
+  sorts := true
+  if err := readRuleObject(optionsUnlessNull(raw), map[string]func(json.RawMessage) error{
+    "sortCharacterClasses": nullIsAbsent(booleanOption(&sorts)),
+  }); err != nil {
+    refused := err.(*ruleOptionError)
+    switch {
+    case refused.unknown:
+      return nil, fmt.Errorf("unicorn/better-regex: %w", refused)
+    case refused.name == "":
+      return nil, fmt.Errorf("unicorn/better-regex options must be an object: %w", refused.cause)
+    }
+    return nil, errors.New("unicorn/better-regex: sortCharacterClasses must be a boolean")
+  }
+  if !sorts {
+    blacklist = map[string]bool{"charClassClassrangesMerge": true}
+  }
+  return blacklist, nil
+})
 
 func (unicornBetterRegex) Name() string { return "unicorn/better-regex" }
 func (unicornBetterRegex) Visits() []shimast.Kind {
@@ -40,56 +57,17 @@ func (unicornBetterRegex) Visits() []shimast.Kind {
 }
 
 func (unicornBetterRegex) ValidateOptions(raw json.RawMessage) error {
-  return validateUnicornBetterRegexOptions(raw)
+  _, err := unicornBetterRegexOptionsCache.get(raw)
+  return err
 }
 
 func (unicornBetterRegex) Check(ctx *Context, node *shimast.Node) {
-  if ctx == nil || node == nil {
-    return
-  }
   switch node.Kind {
   case shimast.KindRegularExpressionLiteral:
     unicornBetterRegexCheckLiteral(ctx, node)
   case shimast.KindNewExpression:
     unicornBetterRegexCheckConstructor(ctx, node)
   }
-}
-
-var unicornBetterRegexOptionsCache = newJSONOptionsCache[unicornBetterRegexOptions](nil)
-
-var unicornBetterRegexNoSortBlacklist = map[string]bool{"charClassClassrangesMerge": true}
-
-// unicornBetterRegexBlacklist decodes the `sortCharacterClasses` option and
-// returns the regexp-tree transform blacklist it implies. Only an explicit
-// `false` disables the class range merge/sort transform.
-func unicornBetterRegexBlacklist(ctx *Context) map[string]bool {
-  options, _ := unicornBetterRegexOptionsCache.getForContext(ctx)
-  if options.SortCharacterClasses != nil && !*options.SortCharacterClasses {
-    return unicornBetterRegexNoSortBlacklist
-  }
-  return nil
-}
-
-// validateUnicornBetterRegexOptions enforces the upstream schema: an optional
-// object with a single boolean `sortCharacterClasses` and no other keys.
-func validateUnicornBetterRegexOptions(raw json.RawMessage) error {
-  if len(raw) == 0 {
-    return nil
-  }
-  var fields map[string]json.RawMessage
-  if err := json.Unmarshal(raw, &fields); err != nil {
-    return fmt.Errorf("unicorn/better-regex options must be an object: %w", err)
-  }
-  for key, value := range fields {
-    if key != "sortCharacterClasses" {
-      return fmt.Errorf("unicorn/better-regex: unknown option %q", key)
-    }
-    var flag bool
-    if err := json.Unmarshal(value, &flag); err != nil {
-      return fmt.Errorf("unicorn/better-regex: sortCharacterClasses must be a boolean")
-    }
-  }
-  return nil
 }
 
 // unicornBetterRegexCheckLiteral optimizes a regex literal and reports when the
@@ -110,7 +88,8 @@ func unicornBetterRegexCheckLiteral(ctx *Context, node *shimast.Node) {
   if containsAnyByte(flags, "uv") {
     return
   }
-  optimized, err := regexOptimizeLiteral(original, unicornBetterRegexBlacklist(ctx))
+  blacklist, _ := unicornBetterRegexOptionsCache.getForContext(ctx)
+  optimized, err := regexOptimizeLiteral(original, blacklist)
   if err != nil {
     // A literal TypeScript already tokenized should parse, but this port
     // covers a subset of regexp-tree; on any parse gap, decline rather than
@@ -141,7 +120,7 @@ func unicornBetterRegexCheckLiteral(ctx *Context, node *shimast.Node) {
 // terminator.
 func unicornBetterRegexCheckConstructor(ctx *Context, node *shimast.Node) {
   newExpr := node.AsNewExpression()
-  if newExpr == nil || !readsBareGlobal(ctx, newExpr.Expression, "RegExp") {
+  if !readsBareGlobal(ctx, newExpr.Expression, "RegExp") {
     return
   }
   if newExpr.Arguments == nil || len(newExpr.Arguments.Nodes) < 1 {

@@ -5,11 +5,9 @@ import "testing"
 // TestFixPreferTemplateRendersEmptyStringOperandWithDefaultCoercion
 // verifies the empty-literal boundary: `"" + a` → “ `${"" + (a)}` “.
 //
-// The empty string contributes zero cooked characters, so the merged
-// literal run is empty and the renderer's flush must emit nothing —
-// the template collapses to a single placeholder. This exercises the empty
-// literal-run boundary without distinguishing the renderer's length guard:
-// an unconditional flush of an empty string would produce the same output.
+// The empty string adds no text, so the template holds a single placeholder.
+// TestPreferTemplateFixCopiesTheTextOfTheSource owns an empty string behind
+// another one.
 //
 // 1. Snapshot a concat whose only literal is the empty string.
 // 2. Apply `prefer-template` fix.

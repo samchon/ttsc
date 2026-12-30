@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { isMissingPathError } from "ttsc/internal/missing-path";
 
 import { DEFAULT_FILESYSTEM_OPERATIONS } from "../transform/filesystem/DEFAULT_FILESYSTEM_OPERATIONS";
 import type { TtscTransformFilesystemOperations } from "../transform/filesystem/TtscTransformFilesystemOperations";
@@ -29,12 +30,15 @@ import { shareInputProofs } from "./shareInputProofs";
  * Each call enumerates the directory and refreshes each `.json` name once; host
  * owners invoke it at their restore/start boundaries. A managed inventory
  * qualifies its ancestry before listing. A missing directory or a readable
- * empty directory has no records to replay. If a stale managed record needs
- * invalidation, startup requires the signal or removal to complete.
+ * empty directory has no records to replay. If a stale record needs
+ * invalidation, a `required` start needs the signal or removal to complete. One
+ * record that refuses does not keep the others from moving.
  *
  * @param toolDirectory The host's tool directory (`hostToolDirectory`).
  * @param bridge The watching session's bridge, when the host has one.
- * @throws When managed records cannot be enumerated or safely refreshed.
+ * @param required Whether the host may restore modules after this call, so that
+ *   a stale record must move. Managed records always must.
+ * @throws When records that must move cannot be enumerated or refreshed.
  * @evidence contracts/common.md#principled-implementation
  *   Every persisted project record is refreshed because an opaque host cache can
  *   restore projects other than the current option's project. Absent directories
@@ -68,6 +72,7 @@ export function refreshProjectRecordFiles(
   filesystem: TtscTransformFilesystemOperations = DEFAULT_FILESYSTEM_OPERATIONS,
   compilerArgumentsIdentity?: string,
   privateStorage = false,
+  required = privateStorage,
 ): void {
   const directory = path.join(toolDirectory, PROJECT_RECORD_DIRECTORY);
   const unsafe = () =>
@@ -83,9 +88,9 @@ export function refreshProjectRecordFiles(
   try {
     names = fs.readdirSync(directory);
   } catch (error) {
-    if (privateStorage)
+    if (privateStorage || (required && !isMissingPathError(error)))
       throw new Error(
-        `@ttsc/unplugin: cannot inspect private project records before cache restoration: ${directory}`,
+        `@ttsc/unplugin: cannot inspect ${privateStorage ? "private " : ""}project records before cache restoration: ${directory}`,
         { cause: error },
       );
     return;
@@ -103,6 +108,7 @@ export function refreshProjectRecordFiles(
   // A signal without its record has no state to prove, while a host may still
   // restore modules that depend on it.
   const recorded = new Set(records);
+  let refused: { error: unknown } | undefined;
   for (const name of names) {
     const signal = path.join(directory, name);
     const record = projectSignals.recordOf(signal);
@@ -110,20 +116,24 @@ export function refreshProjectRecordFiles(
     try {
       projectSignals.move(signal, privateStorage);
     } catch (error) {
-      if (privateStorage) throw error;
+      if (required) refused ??= { error };
     }
   }
   const holds = shareInputProofs();
-  for (const file of records) {
-    refreshProjectRecordFile(
-      file,
-      bridge,
-      filesystem,
-      compilerArgumentsIdentity,
-      privateStorage,
-      privateStorage,
-      true,
-      holds,
-    );
-  }
+  for (const file of records)
+    try {
+      refreshProjectRecordFile(
+        file,
+        bridge,
+        filesystem,
+        compilerArgumentsIdentity,
+        privateStorage,
+        required,
+        true,
+        holds,
+      );
+    } catch (error) {
+      refused ??= { error };
+    }
+  if (refused !== undefined) throw refused.error;
 }

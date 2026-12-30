@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import path from "node:path";
 
 import { readEffectiveTsconfigPaths } from "../../../../../packages/unplugin/src/core/tsconfig/readEffectiveTsconfigPaths";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -46,23 +47,21 @@ export function test_inherited_tsconfig_paths_preserve_reserved_alias_names(): v
       [path.join(root, "src", "ordinary.ts").split(path.sep).join("/")],
     ],
   ];
-  const failures: unknown[] = [];
-  for (const check of [
-    () => assert.deepEqual(Object.entries(actual), entries),
-    () => assert.equal(Object.hasOwn(actual, "__proto__"), true),
-    () =>
-      assert.deepEqual(
-        JSON.parse(JSON.stringify(actual)),
-        Object.fromEntries(entries),
-      ),
-    () => assert.equal(Object.hasOwn(actual, "toString"), false),
-  ]) {
-    try {
-      check();
-    } catch (error) {
-      failures.push(error);
-    }
-  }
-  if (failures.length !== 0)
-    throw new AggregateError(failures, "Inherited alias ownership failed");
+  const failures = new TestFailureLedger();
+  failures.row("entries", () =>
+    assert.deepEqual(Object.entries(actual), entries),
+  );
+  failures.row("own __proto__", () =>
+    assert.equal(Object.hasOwn(actual, "__proto__"), true),
+  );
+  failures.row("JSON round-trip", () =>
+    assert.deepEqual(
+      JSON.parse(JSON.stringify(actual)),
+      Object.fromEntries(entries),
+    ),
+  );
+  failures.row("no inherited toString", () =>
+    assert.equal(Object.hasOwn(actual, "toString"), false),
+  );
+  failures.throwIfFailed("Inherited alias ownership failed");
 }

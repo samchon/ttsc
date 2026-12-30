@@ -9,7 +9,7 @@ import (
 // spans exactly the authored regex-literal token and carries the expected message and a
 // single token-wide autofix edit.
 //
-// The expected message interpolates the authored raw and optimized
+// The expected message interpolates the authored raw and
 // optimized literals: `/[0-9]/ can be optimized to /\d/.`. An off-by-one on
 // either end of the range or edit would corrupt the surrounding declaration,
 // so the token bounds and the replacement text are pinned exactly.

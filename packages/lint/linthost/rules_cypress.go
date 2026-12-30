@@ -118,8 +118,8 @@ func (cypressAssertionBeforeScreenshot) Check(ctx *Context, node *shimast.Node) 
 }
 
 func cypressScreenshotHasAssertion(ctx *Context, node *shimast.Node) bool {
-  if slices.ContainsFunc(cypressCommandsBefore(ctx, node), isCypressAssertion) {
-    return true
+  if before := cypressCommandsBefore(ctx, node); len(before) != 0 {
+    return isCypressAssertion(before[len(before)-1])
   }
   previous := cypressPreviousStatement(cypressContainingStatement(node))
   return previous != nil && previous.Kind == shimast.KindExpressionStatement &&
@@ -131,31 +131,35 @@ func isCypressAssertion(command string) bool {
   return command == "should" || command == "and"
 }
 
+// cypressContainingStatement returns the nearest statement of a block, a module
+// block or the file that holds node. The file holds every node in one.
 func cypressContainingStatement(node *shimast.Node) *shimast.Node {
-  for current := node; current != nil; current = current.Parent {
-    if current.Parent == nil {
-      continue
-    }
-    for _, stmt := range parentStatements(current.Parent) {
-      if stmt == current {
-        return current
-      }
-    }
+  for !slices.Contains(parentStatements(node.Parent), node) {
+    node = node.Parent
   }
-  return nil
+  return node
 }
 
+// cypressPreviousStatement returns the statement in front of stmt. In front of
+// the first one in a branch or a plain block stands the statement before that
+// block. The body of a function or a loop has none, since it may run again.
 func cypressPreviousStatement(stmt *shimast.Node) *shimast.Node {
-  if stmt == nil || stmt.Parent == nil {
-    return nil
-  }
-  siblings := parentStatements(stmt.Parent)
-  for i, sibling := range siblings {
-    if sibling == stmt && i > 0 {
-      return siblings[i-1]
+  for {
+    block := stmt.Parent
+    siblings := parentStatements(block)
+    if index := slices.Index(siblings, stmt); index > 0 {
+      return siblings[index-1]
+    }
+    if block.Kind != shimast.KindBlock {
+      return nil
+    }
+    switch block.Parent.Kind {
+    case shimast.KindIfStatement, shimast.KindTryStatement, shimast.KindBlock, shimast.KindSourceFile, shimast.KindModuleBlock:
+      stmt = cypressContainingStatement(block)
+    default:
+      return nil
     }
   }
-  return nil
 }
 
 func (cypressNoAsyncTests) Name() string { return "cypress/no-async-tests" }
@@ -268,12 +272,9 @@ func cypressCommandOf(ctx *Context, node *shimast.Node) string {
 }
 
 // cypressCommandsBefore returns the commands in the chain in front of the one
-// that node queues.
+// that node queues. The caller has asked cypressCommandOf that node queues one.
 func cypressCommandsBefore(ctx *Context, node *shimast.Node) []string {
   commands := cypressCommandsOf(ctx, node)
-  if len(commands) == 0 {
-    return nil
-  }
   return commands[:len(commands)-1]
 }
 
@@ -281,9 +282,6 @@ func cypressCommandsBefore(ctx *Context, node *shimast.Node) []string {
 // Cypress commands. `cy[name]()` may also return something else.
 func isCypressCommandChain(ctx *Context, node *shimast.Node) bool {
   node = unwrapReferenceExpression(node)
-  if node == nil {
-    return false
-  }
   if node.Kind == shimast.KindConditionalExpression {
     conditional := node.AsConditionalExpression()
     return isCypressCommandChain(ctx, conditional.WhenTrue) || isCypressCommandChain(ctx, conditional.WhenFalse)
@@ -345,9 +343,6 @@ func isUnsafeCypressAction(ctx *Context, method string) bool {
 }
 
 func callHasForceTrueOption(call *shimast.CallExpression) bool {
-  if call == nil || call.Arguments == nil {
-    return false
-  }
   for _, arg := range call.Arguments.Nodes {
     if objectLiteralHasBooleanProperty(stripParens(arg), "force", true) {
       return true
@@ -357,19 +352,15 @@ func callHasForceTrueOption(call *shimast.CallExpression) bool {
 }
 
 func objectLiteralHasBooleanProperty(node *shimast.Node, property string, value bool) bool {
-  if node == nil || node.Kind != shimast.KindObjectLiteralExpression {
+  if node.Kind != shimast.KindObjectLiteralExpression {
     return false
   }
-  obj := node.AsObjectLiteralExpression()
-  if obj == nil || obj.Properties == nil {
-    return false
-  }
-  for _, prop := range obj.Properties.Nodes {
-    if prop == nil || prop.Kind != shimast.KindPropertyAssignment {
+  for _, prop := range node.AsObjectLiteralExpression().Properties.Nodes {
+    if prop.Kind != shimast.KindPropertyAssignment {
       continue
     }
     assignment := prop.AsPropertyAssignment()
-    if assignment == nil || !namesKey(assignment.Name(), property) {
+    if !namesKey(assignment.Name(), property) {
       continue
     }
     if actual, ok := isLiteralBoolean(stripParens(assignment.Initializer)); ok && actual == value {
@@ -381,9 +372,6 @@ func objectLiteralHasBooleanProperty(node *shimast.Node, property string, value 
 
 func cypressCallIsChainedIntoAnotherCommand(node *shimast.Node) bool {
   child, parent := outsideWrappers(node)
-  if parent == nil {
-    return false
-  }
   member, ok := referenceMemberParts(parent)
   return ok && member.object == child && isCalleeOfCall(parent)
 }
@@ -396,9 +384,6 @@ func isMochaCall(ctx *Context, node *shimast.Node, names ...string) bool {
 }
 
 func lastFunctionArgument(call *shimast.CallExpression) *shimast.Node {
-  if call == nil || call.Arguments == nil {
-    return nil
-  }
   for i := len(call.Arguments.Nodes) - 1; i >= 0; i-- {
     arg := unwrapReferenceExpression(call.Arguments.Nodes[i])
     if arg != nil && isFunctionLikeKind(arg) {
@@ -422,9 +407,6 @@ func cypressStaticSelectorText(ctx *Context, node *shimast.Node, depth int) (str
     return cypressStaticSelectorText(ctx, constantInitializer(ctx, node), depth+1)
   case shimast.KindConditionalExpression:
     cond := node.AsConditionalExpression()
-    if cond == nil {
-      return "", false
-    }
     left, leftOK := cypressStaticSelectorText(ctx, cond.WhenTrue, depth)
     right, rightOK := cypressStaticSelectorText(ctx, cond.WhenFalse, depth)
     if !leftOK || !rightOK {

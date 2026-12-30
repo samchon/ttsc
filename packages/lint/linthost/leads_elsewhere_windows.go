@@ -10,8 +10,8 @@ import (
 
 // leadsElsewhere reports whether the last name of path is a link, or is spelled
 // otherwise than its directory entry, as after a rename that changes only the
-// letter case. realProjectPath answers with another path in both cases. One
-// question to the directory entry settles both.
+// letter case. pathidentity.Location answers with another path in both cases.
+// One question to the directory entry settles both.
 func leadsElsewhere(path string) bool {
   if name, err := syscall.UTF16PtrFromString(path); err == nil {
     var entry syscall.Win32finddata

@@ -258,15 +258,12 @@ func (p *Proxy) writeClientRequest(
     p.clientRequestSequence.Add(1),
   )
   rawID, _ := json.Marshal(id)
-  body, err := json.Marshal(map[string]any{
+  body, _ := json.Marshal(map[string]any{
     "jsonrpc": "2.0",
     "id":      id,
     "method":  method,
     "params":  params,
   })
-  if err != nil {
-    return err
-  }
   key := idKeyFromRaw(rawID)
   p.pendingMu.Lock()
   p.pendingClientRequests[key] = callback
@@ -299,21 +296,15 @@ func (p *Proxy) handleClientRequestResponse(env Envelope) bool {
 }
 
 func (p *Proxy) writeProjectInputWatchWarning(message string) error {
-  params, err := json.Marshal(map[string]any{
+  params, _ := json.Marshal(map[string]any{
     "type":    lspMessageTypeInfo,
     "message": "ttscserver: " + message,
   })
-  if err != nil {
-    return err
-  }
-  body, err := json.Marshal(Envelope{
+  body, _ := json.Marshal(Envelope{
     JSONRPC: "2.0",
     Method:  methodLogMessage,
     Params:  params,
   })
-  if err != nil {
-    return err
-  }
   return p.writeEditorFrame(body)
 }
 

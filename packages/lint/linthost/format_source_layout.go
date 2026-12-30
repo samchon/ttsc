@@ -4,7 +4,6 @@ import (
   "cmp"
   "slices"
   "sort"
-  "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimscanner "github.com/microsoft/typescript-go/shim/scanner"
@@ -25,6 +24,8 @@ type sourceLayout struct {
   // break: template literals, JSX attribute values and other strings. Each is
   // sorted, and no two ranges of one list overlap.
   templates, attributes, strings []byteRange
+  // gaps holds the edits of the blanks beside keywords.
+  gaps []TextEdit
 }
 
 // statementList is one list of statements: the body of the file, of a Block or
@@ -63,7 +64,7 @@ func sourceLayoutOf(ctx *Context) *sourceLayout {
 }
 
 func collectSourceLayout(file *shimast.SourceFile) *sourceLayout {
-  w := &sourceLayoutWalker{file: file, src: file.Text(), layout: &sourceLayout{}}
+  w := &sourceLayoutWalker{file: file, src: file.Text(), layout: &sourceLayout{}, keywords: newKeywordGaps(file.Text())}
   w.visit = w.enter
   if file.Statements != nil {
     w.list(file.AsNode(), file.Statements.Nodes)
@@ -71,17 +72,19 @@ func collectSourceLayout(file *shimast.SourceFile) *sourceLayout {
       w.enter(stmt)
     }
   }
+  w.layout.gaps = w.keywords.edits
   return w.layout
 }
 
 // sourceLayoutWalker carries the depth of the current node. The child callback
 // is bound once, so the walk allocates only what it records.
 type sourceLayoutWalker struct {
-  file   *shimast.SourceFile
-  src    string
-  depth  int
-  layout *sourceLayout
-  visit  func(*shimast.Node) bool
+  file     *shimast.SourceFile
+  src      string
+  depth    int
+  layout   *sourceLayout
+  keywords *keywordGaps
+  visit    func(*shimast.Node) bool
 }
 
 // enter records node and walks its children.
@@ -91,6 +94,8 @@ type sourceLayoutWalker struct {
 // no statements themselves, but the bodies of their clauses and members nest
 // one level below them. An object literal records no frame, because its braces
 // stand in expression position, where the printer or the source places them.
+// Several declarators hang one level below their statement, with every body in
+// them.
 func (w *sourceLayoutWalker) enter(node *shimast.Node) bool {
   if node == nil || isJSDocGraft(node) {
     return false
@@ -122,6 +127,10 @@ func (w *sourceLayoutWalker) enter(node *shimast.Node) bool {
     w.depth++
   case shimast.KindObjectLiteralExpression:
     w.depth++
+  case shimast.KindVariableStatement:
+    if len(severalDeclarators(node)) > 0 {
+      w.depth++
+    }
   case shimast.KindMethodDeclaration,
     shimast.KindPropertyDeclaration,
     shimast.KindGetAccessor,
@@ -143,6 +152,7 @@ func (w *sourceLayoutWalker) enter(node *shimast.Node) bool {
       w.literal(&w.layout.strings, node)
     }
   }
+  w.keywords.visit(node)
   node.ForEachChild(w.visit)
   w.depth = depth
   return false
@@ -160,7 +170,7 @@ func (w *sourceLayoutWalker) frame(node *shimast.Node, depth int, header bool) {
 
 func (w *sourceLayoutWalker) literal(ranges *[]byteRange, node *shimast.Node) {
   pos, end := shimscanner.SkipTrivia(w.src, node.Pos()), node.End()
-  if pos < 0 || end > len(w.src) || pos >= end || strings.IndexByte(w.src[pos:end], '\n') < 0 {
+  if pos < 0 || end > len(w.src) || pos >= end || !hasLineBreak(w.src[pos:end]) {
     return
   }
   if known := *ranges; len(known) > 0 && pos < known[len(known)-1].end {

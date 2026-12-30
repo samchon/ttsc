@@ -9,7 +9,6 @@ import (
   "encoding/json"
   "fmt"
   "path/filepath"
-  "strings"
 
   shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
@@ -29,7 +28,7 @@ import (
 // @evidence contracts/common.md#clear-and-simple-design One emit pipeline owns project acquisition, supported WriteFile capture and diagnostics; shared projection helpers centralize path and diagnostic policy.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Emit uses supported compiler hooks, without patching foreign emitters or synthesizing expected outputs.
 // @evidence contracts/common.md#meaningful-documentation Native paragraphs explain paths, ownership and failure stages under the documentation skill's rationale guidance.
-// @evidence contracts/portability.md#os-neutral-implementation LoadProgram owns filesystem access through the driver's supported host. Native filepath.Rel identifies inside/outside destinations, including volume differences, and ToSlash changes JSON spelling without lowercasing identity.
+// @evidence contracts/portability.md#os-neutral-implementation LoadProgram owns filesystem access through the driver's supported host. driver.TransformOutputKey tells inside from outside destinations, including volume differences, and writes slashes without lowercasing identity.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Build closes its Program before returning and transfers the output to the caller, so it retains nothing.
 // @evidenceExclude contracts/performance.md#efficient-algorithms Build delegates parsing, checking and emit to the driver and adds one pass over the diagnostics and the emitted output map.
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work A direct call stands alone. The build endpoint of an API runs the same code over the API's parsed files.
@@ -53,7 +52,7 @@ func build(files *ParsedFiles, cwd, tsconfigPath string) ([]byte, int, error) {
     rewrites := driver.NewRewriteSet()
     writeFile := shimcompiler.WriteFile(
       func(fileName shimtspath.RootedFilePath, text string, _ *shimcompiler.WriteFileData) error {
-        output[apiOutputKey(cwd, string(fileName))] = text
+        output[driver.TransformOutputKey(cwd, string(fileName))] = text
         return nil
       },
     )
@@ -64,21 +63,10 @@ func build(files *ParsedFiles, cwd, tsconfigPath string) ([]byte, int, error) {
     diags = append(diags, emitDiags...)
   }
   result := CompileResult{
-    Diagnostics: make([]CompileDiagnostic, 0, len(diags)),
+    Diagnostics: projectDiagnostics(diags),
     Output:      output,
   }
-  for _, d := range diags {
-    result.Diagnostics = append(result.Diagnostics, NewCompileDiagnostic(d))
-  }
-  data, err := json.Marshal(result)
-  if err != nil {
-    return nil, 3, fmt.Errorf("result marshal failed: %w", err)
-  }
-  code := 0
-  if driver.CountErrors(diags) > 0 {
-    code = 2
-  }
-  return data, code, nil
+  return marshalProjectResult(result, diags)
 }
 
 // Check runs the typecheck pipeline without emitting JS. The returned JSON
@@ -108,21 +96,10 @@ func check(files *ParsedFiles, cwd, tsconfigPath string) ([]byte, int, error) {
     diags = append(diags, prog.Diagnostics()...)
   }
   result := CompileResult{
-    Diagnostics: make([]CompileDiagnostic, 0, len(diags)),
+    Diagnostics: projectDiagnostics(diags),
     Output:      map[string]string{},
   }
-  for _, d := range diags {
-    result.Diagnostics = append(result.Diagnostics, NewCompileDiagnostic(d))
-  }
-  data, err := json.Marshal(result)
-  if err != nil {
-    return nil, 3, fmt.Errorf("result marshal failed: %w", err)
-  }
-  code := 0
-  if driver.CountErrors(diags) > 0 {
-    code = 2
-  }
-  return data, code, nil
+  return marshalProjectResult(result, diags)
 }
 
 // Transform returns every source file the program saw, keyed by
@@ -155,26 +132,34 @@ func transform(files *ParsedFiles, cwd, tsconfigPath string) ([]byte, int, error
   if prog != nil {
     defer prog.Close()
     for _, file := range prog.SourceFiles() {
-      typescript[apiOutputKey(cwd, string(file.FileName()))] = file.Text()
+      typescript[driver.TransformOutputKey(cwd, string(file.FileName()))] = file.Text()
     }
     diags = append(diags, prog.Diagnostics()...)
   }
   result := TransformResult{
-    Diagnostics: make([]CompileDiagnostic, 0, len(diags)),
+    Diagnostics: projectDiagnostics(diags),
     TypeScript:  typescript,
   }
+  return marshalProjectResult(result, diags)
+}
+
+func projectDiagnostics(diags []driver.Diagnostic) []CompileDiagnostic {
+  out := make([]CompileDiagnostic, 0, len(diags))
   for _, d := range diags {
-    result.Diagnostics = append(result.Diagnostics, NewCompileDiagnostic(d))
+    out = append(out, NewCompileDiagnostic(d))
   }
-  data, err := json.Marshal(result)
+  return out
+}
+
+func marshalProjectResult(payload any, diags []driver.Diagnostic) ([]byte, int, error) {
+  data, err := json.Marshal(payload)
   if err != nil {
     return nil, 3, fmt.Errorf("result marshal failed: %w", err)
   }
-  code := 0
   if driver.CountErrors(diags) > 0 {
-    code = 2
+    return data, 2, nil
   }
-  return data, code, nil
+  return data, 0, nil
 }
 
 // NewCompileDiagnostic converts a driver.Diagnostic into the JSON-serialisable
@@ -212,22 +197,4 @@ func NewCompileDiagnostic(diag driver.Diagnostic) CompileDiagnostic {
     Character:   diag.Column,
     MessageText: diag.Message,
   }
-}
-
-// apiOutputKey returns the map key used in CompileResult.Output and
-// TransformResult.TypeScript. Paths inside cwd are made project-relative;
-// paths outside cwd (e.g. lib files) are returned as absolute slash paths.
-func apiOutputKey(cwd, fileName string) string {
-  rel, err := filepath.Rel(cwd, fileName)
-  if err != nil || isOutsideRelativePath(rel) {
-    return filepath.ToSlash(fileName)
-  }
-  return filepath.ToSlash(rel)
-}
-
-// isOutsideRelativePath reports whether rel escapes the base directory (i.e.
-// starts with ".."). Such paths should not be presented as project-relative
-// keys to the JS caller.
-func isOutsideRelativePath(rel string) bool {
-  return rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }

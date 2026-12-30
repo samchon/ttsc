@@ -4,9 +4,15 @@ import (
   "testing"
 )
 
-// TestUnicornPreventAbbreviationsAllowsGeneratedNamesToShadowWithoutCapture verifies that actual fix execution checks two independent nested errorCallback bindings against full output.
+// TestUnicornPreventAbbreviationsAllowsGeneratedNamesToShadowWithoutCapture
+// verifies that nested bindings may take the same expanded name when neither
+// reads the other.
 //
-// Safe lexical shadowing without cross-scope references independently permits the same candidate in both scopes.
+// A suffix is needed only where a rename would capture a read. Shadowing
+// alone changes nothing.
+//
+//  1. Fix two nested `errCb` bindings that are each read in their own scope.
+//  2. Require `errorCallback` for both in the authored output.
 //
 // @evidence contracts/testing.md#behavioral-verification Actual fix execution checks two independent nested errorCallback bindings against full output.
 // @evidence contracts/testing.md#independent-expectations Safe lexical shadowing without cross-scope references independently permits the same candidate in both scopes.

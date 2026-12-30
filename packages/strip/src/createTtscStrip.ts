@@ -1,6 +1,8 @@
-import crypto from "node:crypto";
-import fs from "node:fs";
 import path from "node:path";
+import {
+  discoverConfigInputs,
+  validatePluginEntryKeys,
+} from "ttsc/internal/config-input";
 
 /**
  * Register the native strip transform and record its config-discovery inputs.
@@ -60,20 +62,19 @@ import path from "node:path";
 export default function createTtscStrip(
   context: TtscStripFactoryContext,
 ): TtscStripDescriptor {
-  const plugin =
-    context && typeof context === "object" && context.plugin != null
-      ? context.plugin
-      : {};
-  for (const key of Object.keys(plugin)) {
-    if (!ALLOWED_TSCONFIG_KEYS.has(key)) {
-      throw new Error(
-        `@ttsc/strip: tsconfig plugin entry contains unsupported key ${JSON.stringify(key)}; ` +
-          `strip configuration must be supplied via a strip.config.* file ` +
-          `(use the "configFile" key to point at a custom path)`,
-      );
-    }
-  }
-  const configInputs = stripConfigInputs(context);
+  const plugin = context.plugin ?? {};
+  validatePluginEntryKeys(
+    "@ttsc/strip",
+    plugin,
+    ALLOWED_TSCONFIG_KEYS,
+    `strip configuration must be supplied via a strip.config.* file ` +
+      `(use the "configFile" key to point at a custom path)`,
+  );
+  const configInputs = discoverConfigInputs({
+    base: context.pluginConfigDir ?? path.dirname(context.tsconfig),
+    configFile: plugin.configFile,
+    names: STRIP_CONFIG_FILENAMES,
+  });
   return {
     // The host reads only ttsc's own variables (`TTSC_NODE_BINARY` and its
     // kin) and `NODE_PATH`, which key a runtime build already, so a project
@@ -172,104 +173,3 @@ const STRIP_CONFIG_FILENAMES = [
   "strip.config.cjs",
   "strip.config.json",
 ];
-
-const DIRECTORY_INPUT_HASH = crypto
-  .createHash("sha256")
-  .update("ttsc:host-input:directory\0")
-  .digest("hex");
-
-/** Observe discovery candidates without evaluating their exported config. */
-function stripConfigInputs(context: TtscStripFactoryContext): TtscStripInputs {
-  const configFile = context.plugin?.configFile;
-  const base = path.resolve(
-    context.pluginConfigDir ?? path.dirname(context.tsconfig),
-  );
-  if (typeof configFile === "string" && configFile.trim() !== "") {
-    const file = path.isAbsolute(configFile)
-      ? path.resolve(configFile)
-      : path.resolve(base, configFile);
-    const observed = observeConfigCandidate(file);
-    return {
-      hashes: observed.hash === undefined ? {} : { [file]: observed.hash },
-      inputs: [file],
-      realpaths: { [file]: observed.realpath },
-    };
-  }
-  const inputs: string[] = [];
-  const hashes: Record<string, string | null> = {};
-  const realpaths: Record<string, string | null> = {};
-  for (let directory = base; ; directory = path.dirname(directory)) {
-    let foundFile = false;
-    for (const name of STRIP_CONFIG_FILENAMES) {
-      const candidate = path.join(directory, name);
-      const observed = observeConfigCandidate(candidate);
-      inputs.push(candidate);
-      if (observed.hash !== undefined) hashes[candidate] = observed.hash;
-      realpaths[candidate] = observed.realpath;
-      if (observed.existsAsFile) foundFile = true;
-    }
-    if (foundFile) break;
-    const parent = path.dirname(directory);
-    if (parent === directory) break;
-  }
-  return { hashes, inputs, realpaths };
-}
-
-/** Resolve the candidate's physical target, leaving failures explicit as null. */
-function hostInputRealpath(file: string): string | null {
-  try {
-    return fs.realpathSync.native(file);
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Observe one candidate's existence, content digest and physical target with a
- * single stat for absent paths. A directory is never a config file.
- */
-function observeConfigCandidate(file: string): {
-  existsAsFile: boolean;
-  hash?: string | null;
-  realpath: string | null;
-} {
-  let stat: fs.BigIntStats;
-  try {
-    stat = fs.statSync(file, { bigint: true });
-  } catch {
-    return { existsAsFile: false, hash: null, realpath: null };
-  }
-  const realpath = hostInputRealpath(file);
-  if (stat.isDirectory()) {
-    return { existsAsFile: false, hash: DIRECTORY_INPUT_HASH, realpath };
-  }
-  if (!stat.isFile()) return { existsAsFile: true, realpath };
-  try {
-    // A pipe may replace the file after stat. Never wait for a writer (#3572).
-    const descriptor = fs.openSync(
-      file,
-      fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0),
-    );
-    try {
-      const opened = fs.fstatSync(descriptor, { bigint: true });
-      if (
-        !opened.isFile() ||
-        opened.dev !== stat.dev ||
-        opened.ino !== stat.ino
-      )
-        return { existsAsFile: true, realpath };
-      const hash = crypto
-        .createHash("sha256")
-        .update(fs.readFileSync(descriptor))
-        .digest("hex");
-      // Only a directory may publish the host's directory marker (#3343).
-      if (hash === DIRECTORY_INPUT_HASH)
-        return { existsAsFile: true, realpath };
-      return { existsAsFile: true, hash, realpath };
-    } finally {
-      fs.closeSync(descriptor);
-    }
-  } catch {
-    return { existsAsFile: true, hash: null, realpath };
-  }
-}

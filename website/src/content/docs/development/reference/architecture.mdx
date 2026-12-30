@@ -68,7 +68,7 @@ TTSC_GO_CACHE_DIR=/tmp/ttsc-go-build npx ttsc --emit
 
 `ttsc cache paths --json` prints the active cache root, plugin binary cache root, Go build cache root, and `cacheableRoots`. Use that command in CI when the workflow wants to persist the right directories without hardcoding paths.
 
-Clean. Removes the ttsc-owned cache subdirectories (`plugins/`, `descriptors/`, `capabilities/`, `identities/`, `answers/`, `ttsx-orphan/`, the `ttsx/` runtime directories of runs that have ended, `go-build/`, and an external `TTSC_GO_CACHE_DIR`) plus the legacy project-local caches (`node_modules/.ttsc`, `.ttsc`). A run that may still be in progress keeps its runtime directory. It never removes the parent cache root, which may be shared with other tools, or a user `GOCACHE`. In an installation's `node_modules/.cache/ttsc/temp`, which holds the private state of running processes when no system temporary directory qualifies, it removes only [the recorded answers](/docs/ttsc/cache#what-is-cached):
+Clean. Removes the ttsc-owned cache subdirectories (`plugins/`, `descriptors/`, `capabilities/`, `identities/`, `answers/`, `ttsx-orphan/`, `runtime-builds/`, `ttsx-configs/`, the `ttsx/` runtime directories of runs that have ended, `go-build/`, `package-artifacts/`, and an external `TTSC_GO_CACHE_DIR`) plus the legacy project-local caches (`node_modules/.ttsc`, `.ttsc`). A run that may still be in progress keeps its runtime directory. It never removes the parent cache root, which may be shared with other tools, or a user `GOCACHE`. In an installation's `node_modules/.cache/ttsc/temp`, which holds the private state of running processes when no system temporary directory qualifies, it removes only [the recorded answers](/docs/ttsc/cache#what-is-cached):
 
 ```bash
 npx ttsc clean
@@ -135,11 +135,10 @@ When the resolved Go binary is the bundled SDK shipped by `@ttsc/{platform}-{arc
 1. `TTSC_GO_BINARY`, when set to a non-empty path.
 2. The installed `@ttsc/{platform}-{arch}` package's bundled Go SDK, resolved via `createRequire` against `@ttsc/{platform}-{arch}/bin/go/bin/go`.
 3. The workspace-development fallback `<repo>/packages/ttsc-{platform}-{arch}/bin/go/bin/go`.
-4. The legacy local-workspace fallback `<repo>/native/go/bin/go`.
-5. `$HOME/go-sdk/go/bin/go`: the convention used by `scripts/build-platform-package.cjs` and by maintainers who bootstrap a bundled-Go layout without going through the platform package.
-6. Literal `"go"`: a `$PATH` lookup; the development fallback.
+4. `$HOME/go-sdk/go/bin/go`: a Go SDK that a maintainer unpacked there to work without the platform package.
+5. Literal `"go"`: a `$PATH` lookup; the development fallback.
 
-Published consumer installs should land on step 2. Steps 3–5 exist for development workflows; step 6 should only fire when none of the above are present.
+Published consumer installs should land on step 2. Steps 3 and 4 exist for development workflows; step 5 should only fire when none of the above are present.
 
 ## Debugging Build Failures
 
@@ -173,13 +172,13 @@ A waiter needs proof that the owner ended. On the same host the operating system
 
 `ttsx` locks its cached builds the same way, but nothing renews the file while it compiles. When two containers share the cache, ask for the same build at once and it takes over two minutes, the second container therefore compiles it as well. Both builds are valid, because each writes files of its own and publishes them by a rename.
 
-Retired generations remain as non-empty tombstones inside the lock directory. Both reclaim and normal release rename `current` to the generation's fixed tombstone path, so a delayed observer or old holder cannot remove a newer generation: its destination already exists and a directory rename cannot replace it.
+Both reclaim and normal release rename `current` to a place in `retired` that is fixed for the generation. While the retired generation stands there, a delayed observer or old holder cannot remove a newer generation: its destination already exists and a directory rename cannot replace it. The retired generation is deleted once its holder is done and no process is inside a reclaim of it.
 
 Every waiter reads the holder's record inside `current`, and Windows refuses to rename a directory while a file below it is open, so a retire refused that way renames an empty probe between the same two directories: when the probe renames, a peer's read is what refused it, and the retire waits one poll and tries again, while a refusal the probe shares is thrown.
 
 A release that still fails never replaces the outcome of the build the lock protected; it is reported, and the generation it left is reclaimed as abandoned once its owner exits.
 
-The adjacent `<key>.lock` path is reserved exclusively for legacy pre-generation holders. It is fenced and retired before v3 acquisition, but is never reused for v3 ownership, so a delayed legacy release or reclaim cannot delete a v3 successor. Scratch directories remain unique and binary publication remains atomic as defense in depth.
+Versions before 0.31 locked `<key>.lock` or `<key>.lock.v2`. The ttsc version is part of the key, so none of them builds a key of this version, and this version does not look at those directories. Scratch directories remain unique and binary publication remains atomic as defense in depth.
 
 ## See also
 

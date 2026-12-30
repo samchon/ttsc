@@ -24,10 +24,13 @@ import { authorDirectoryWatches } from "../../internal/authorDirectoryWatches";
  *    two failures gives a new attempt. End the watch of a directory that was
  *    removed or replaced: nothing is reported and the nearest directory is
  *    watched.
- * 4. Refuse one of two watches: it is asked for and reported once. Create a place
+ * 4. Refuse one of two watches: it is asked for and reported once. Once no place
+ *    needs that directory, nothing is incomplete any more. Create a place
  *    together with the one its owner waits at next, where no watch has to open:
  *    both are told. Wait below a folder missing from the root of the disk: the
  *    root gets no watch.
+ * 5. Close while a move is told: no watch opens afterwards, and an event that
+ *    still arrives schedules nothing.
  *
  * @evidence contracts/testing.md#behavioral-verification The production owner decides over real directories; only the backend's watches are authored.
  * @evidence contracts/testing.md#independent-expectations The authored tree fixes the nearest directory and what stands; the counts follow from one attempt per failure.
@@ -225,6 +228,10 @@ export async function test_place_watch_asks_its_places_whatever_its_watches_say(
   assert.equal(partly.errors.length, 1);
   assert.deepEqual(partly.active(), [standing]);
   assert.equal(partly.watch.incomplete, true);
+  partly.watch.expect([{ path: path.join(standing, "place") }]);
+  partly.watch.settle();
+  assert.equal(partly.watch.incomplete, false, "nobody waits there any more");
+  assert.deepEqual(asked, [denied, standing]);
   partly.watch.close();
 
   const holder = at("whole", "holder");
@@ -254,4 +261,22 @@ export async function test_place_watch_asks_its_places_whatever_its_watches_say(
   ]);
   assert.deepEqual(disk.active(), []);
   disk.watch.close();
+
+  // 5.
+  const last = at("last");
+  fs.writeFileSync(last, "");
+  const closing = new PlaceWatch<{ path: string }>({
+    hears: () => () => false,
+    moved: ({ path: location }) => fs.existsSync(location),
+    onError: (error) => assert.fail(String(error)),
+    onMoved: () => {
+      closing.close();
+      return [{ path: at("after", "place") }];
+    },
+    openDirectoryWatch: () => assert.fail("a closed owner opens no watch"),
+  });
+  closing.expect([{ path: last }]);
+  closing.settle();
+  closing.hear();
+  assert.equal(closing.pending, false);
 }

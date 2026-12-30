@@ -521,8 +521,8 @@ func incrementalFileAffectsGlobalScope(file *innerast.SourceFile) bool
 // Returned order follows the compiler's reference set; it is not sorted.
 //
 // @evidence contracts/common.md#principled-implementation Upstream's semantic reference set is combined with the same program's resolved path directives, replacing extensionless raw paths with loaded source identities and deduplicating canonical paths; project-reference redirects use the program's actual declaration-to-source mapping.
-// @evidence contracts/common.md#clear-and-simple-design The exported function owns reference-set adaptation while a private helper resolves resident and virtual declaration sources through one program context.
-// @evidence contracts/common.md#prohibited-implementation-shortcuts The extra project-reference lookup addresses supported unbuilt declaration outputs using compiler redirects and supported extensions, rather than guessing filenames or special-casing projects.
+// @evidence contracts/common.md#clear-and-simple-design The exported function owns reference-set adaptation and the program itself resolves a path directive to its source.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts The program's own lookup finds the source of a path directive, also behind an unbuilt declaration output, so no filename is guessed here.
 // @evidence contracts/common.md#meaningful-documentation Native paragraphs identify reference categories, canonical spelling, extension replacement, same-program premises and unsorted output with descriptive text separate from tags.
 // @evidence contracts/portability.md#os-neutral-implementation Path identity uses the Program's own path keys and compiler path helpers, while project-reference redirects recover the loaded filename rather than inferring native case behavior from the OS.
 // @evidence contracts/performance.md#efficient-algorithms Adaptation uses expected linear map/set processing in upstream reference count plus path-directive count, with path-text hashing/canonicalization and a bounded supported-extension search per unresolved directive. Before that, upstream obtains a checker and visits import/augmentation symbols, their declarations and ambient modules; semantic lookup, declaration parent walks and host/project-reference queries are additional delegated work, not bounded by the returned path count alone.
@@ -546,7 +546,7 @@ func referencedPaths(program *Program, file *innerast.SourceFile, set *collectio
       referencedFile = redirect
     }
     rawPath := program.PathKeyForFileName(referencedFile)
-    if resolved := getSourceFileFromReference(program, file, reference); resolved != nil {
+    if resolved := program.GetSourceFileFromReference(file, reference); resolved != nil {
       resolvedPathReferences[rawPath] = resolved.PathKey()
     }
   }
@@ -683,7 +683,7 @@ func (r ProgramResolutions) droppedTargets(next ProgramResolutions, program *Pro
   }
   for name, resolved := range r.typeReferences[path] {
     if _, kept := next.typeReferences[path][name]; !kept && resolvedTypeReferenceName(resolved) != "" {
-      add(program.GetSourceFile(resolved.ResolvedFileName))
+      add(program.GetSourceFileForResolvedModule(directiveTarget(resolved)))
     }
   }
   return dropped
@@ -792,12 +792,7 @@ func (r ProgramResolutions) references(program *Program, file *innerast.SourceFi
   }
   for key, resolved := range r.typeReferences[path] {
     if name := resolvedTypeReferenceName(resolved); name != "" {
-      target := program.GetSourceFile(resolved.ResolvedFileName)
-      if target == nil {
-        if redirect := program.GetParseFileRedirect(resolved.ResolvedFileName); redirect != "" {
-          target = program.GetSourceFile(redirect)
-        }
-      }
+      target := program.GetSourceFileForResolvedModule(directiveTarget(resolved))
       add(target, name)
       if mask && target == nil {
         if view == nil {
@@ -819,37 +814,9 @@ func (r ProgramResolutions) references(program *Program, file *innerast.SourceFi
     }
   }
   for _, reference := range file.ReferencedFiles {
-    add(getSourceFileFromReference(program, file, reference), reference.FileName)
+    add(program.GetSourceFileFromReference(file, reference), reference.FileName)
   }
   return references, missing, view
-}
-
-// getSourceFileFromReference extends TypeScript-Go's resident-file lookup with
-// the virtual declaration outputs its project-reference filesystem accepts.
-// The upstream helper cannot see an unbuilt output in Program.filesByPath, but
-// the project-reference mapper retains the output-to-source redirect that made
-// the reference valid while the Program was loaded.
-func getSourceFileFromReference(program *Program, file *innerast.SourceFile, reference *innerast.FileReference) *innerast.SourceFile {
-  if resolved := program.GetSourceFileFromReference(file, reference); resolved != nil {
-    return resolved
-  }
-  referencedFile := tspath.ToRootedFilePath(reference.FileName, file.FileName().Directory())
-  if referencedFile.HasExtension() {
-    return nil
-  }
-  supportedExtensions := innertsoptions.GetSupportedExtensions(program.Options(), nil)
-  supportedExtensions = innertsoptions.GetSupportedExtensionsWithJsonIfResolveJsonModule(program.Options(), supportedExtensions)
-  for _, extension := range supportedExtensions[0] {
-    outputPath := program.PathKeyForFileName(referencedFile.AppendSuffix(extension))
-    redirect := program.GetProjectReferenceFromOutputDts(outputPath)
-    if redirect == nil {
-      continue
-    }
-    if source := program.GetSourceFile(redirect.Source); source != nil {
-      return source
-    }
-  }
-  return nil
 }
 
 // FileAffectsGlobalScope reports the upstream incremental engine's global

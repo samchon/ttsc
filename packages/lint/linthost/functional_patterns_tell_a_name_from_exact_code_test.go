@@ -38,7 +38,7 @@ func TestFunctionalPatternsTellANameFromExactCode(t *testing.T) {
       Options: RuleOptionsMap{row.rule: json.RawMessage(row.options)},
     })
     err := engine.ConfigError()
-    _, enabled := engine.EnabledRules()[row.rule]
+    _, enabled := engine.enabled[row.rule]
     if (err == nil) != row.valid || enabled != row.valid {
       t.Errorf("%s with %s: got error %v, enabled %t", row.rule, row.options, err, enabled)
     }

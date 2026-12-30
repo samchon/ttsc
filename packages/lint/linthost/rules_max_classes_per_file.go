@@ -2,8 +2,7 @@
 // always carrying several unrelated responsibilities. Splitting them
 // into their own modules keeps imports honest and reduces the surface
 // each reader has to scan. ESLint's default ceiling is one class per
-// file, which @ttsc/lint mirrors as the only built-in threshold
-// (option-decoding is deferred).
+// file. The limit is fixed there: the rule takes no options.
 // https://eslint.org/docs/latest/rules/max-classes-per-file
 //
 // The rule counts both ClassDeclaration and ClassExpression nodes
@@ -31,9 +30,6 @@ func (maxClassesPerFile) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindSourceFile}
 }
 func (maxClassesPerFile) Check(ctx *Context, node *shimast.Node) {
-  if node == nil {
-    return
-  }
   var classes []*shimast.Node
   forEachFileNodeOf(ctx, []shimast.Kind{
     shimast.KindClassDeclaration,

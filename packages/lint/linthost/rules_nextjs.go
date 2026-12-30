@@ -61,7 +61,7 @@ func nextjsGoogleFontPreconnect(ctx *Context, file *shimast.Node) {
 }
 
 func nextjsInlineScriptID(ctx *Context, file *shimast.Node) {
-  imports := nextjsCollectImports(file)
+  imports := nextjsImportsOf(ctx)
   if len(imports.scriptFromNextScript) == 0 {
     return
   }
@@ -69,11 +69,11 @@ func nextjsInlineScriptID(ctx *Context, file *shimast.Node) {
     shimast.KindJsxElement,
     shimast.KindJsxSelfClosingElement,
   }, func(node *shimast.Node) {
-    opening := nextjsOpeningLike(node)
+    opening, children := jsxOpening(node)
     if !imports.scriptFromNextScript[nextjsJSXName(opening)] || nextjsJSXMayHaveAttr(opening, "id") {
       return
     }
-    if nextjsJSXHasAttr(opening, "dangerouslySetInnerHTML") || nextjsJSXElementHasContent(ctx.File, node) {
+    if nextjsJSXHasAttr(opening, "dangerouslySetInnerHTML") || len(jsxMeaningfulChildren(children)) != 0 {
       ctx.Report(opening, "Inline `next/script` content must include a stable `id` attribute.")
     }
   })
@@ -108,58 +108,29 @@ func nextjsDangerouslySetInnerHTMLSource(opening *shimast.Node) string {
   if attrNode == nil {
     return ""
   }
-  attr := attrNode.AsJsxAttribute()
-  if attr == nil || attr.Initializer == nil || attr.Initializer.Kind != shimast.KindJsxExpression {
+  initializer := attrNode.Initializer()
+  if initializer == nil || initializer.Kind != shimast.KindJsxExpression {
     return ""
   }
-  container := attr.Initializer.AsJsxExpression()
-  if container == nil {
-    return ""
-  }
-  expression := stripParens(container.Expression)
+  expression := stripParens(initializer.Expression())
   if expression == nil || expression.Kind != shimast.KindObjectLiteralExpression {
     return ""
   }
-  object := expression.AsObjectLiteralExpression()
-  if object == nil || object.Properties == nil {
-    return ""
-  }
-  properties := object.Properties.Nodes
+  properties := expression.Properties()
   for i := len(properties) - 1; i >= 0; i-- {
-    propertyNode := properties[i]
-    if propertyNode == nil {
+    property := properties[i]
+    if property.Kind == shimast.KindSpreadAssignment {
       return ""
     }
-    if propertyNode.Kind == shimast.KindSpreadAssignment {
+    name, known := staticPropertyName(property.Name())
+    if !known {
       return ""
     }
-
-    switch propertyNode.Kind {
-    case shimast.KindPropertyAssignment:
-      property := propertyNode.AsPropertyAssignment()
-      if property == nil {
-        return ""
+    if name == "__html" {
+      if property.Kind != shimast.KindPropertyAssignment {
+        return "" // A shorthand, a method or an accessor shows no text.
       }
-      name, known := staticPropertyName(property.Name())
-      if !known {
-        return ""
-      }
-      if name == "__html" {
-        return stringLiteralText(stripParens(property.Initializer))
-      }
-    case shimast.KindShorthandPropertyAssignment,
-      shimast.KindMethodDeclaration,
-      shimast.KindGetAccessor,
-      shimast.KindSetAccessor:
-      name, known := staticPropertyName(propertyNode.Name())
-      if !known {
-        return ""
-      }
-      if name == "__html" {
-        return ""
-      }
-    default:
-      return ""
+      return stringLiteralText(stripParens(property.Initializer()))
     }
   }
   return ""
@@ -179,27 +150,20 @@ func nextjsNoAsyncClientComponent(ctx *Context, file *shimast.Node) {
   }
   asyncBindings := map[string]*shimast.Node{}
   for _, stmt := range file.Statements() {
-    if stmt == nil {
-      continue
-    }
     if stmt.Kind == shimast.KindFunctionDeclaration {
       name := identifierText(stmt.AsFunctionDeclaration().Name())
-      if name != "" && nextjsHasModifier(stmt, shimast.KindAsyncKeyword) {
+      if name != "" && hasAsyncModifier(stmt) {
         asyncBindings[name] = stmt
       }
-      if nextjsHasModifier(stmt, shimast.KindDefaultKeyword) && nextjsHasModifier(stmt, shimast.KindAsyncKeyword) && (name == "" || nextjsIsCapitalized(name)) {
+      if hasModifier(stmt, shimast.KindDefaultKeyword) && hasAsyncModifier(stmt) && (name == "" || nextjsIsCapitalized(name)) {
         ctx.Report(stmt, "Client components must not be async functions.")
       }
       continue
     }
     if stmt.Kind == shimast.KindVariableStatement {
-      decls := stmt.AsVariableStatement().DeclarationList.AsVariableDeclarationList().Declarations
-      if decls == nil {
-        continue
-      }
-      for _, decl := range decls.Nodes {
+      for _, decl := range variableDeclarations(stmt) {
         name := identifierText(decl.AsVariableDeclaration().Name())
-        if name == "" || !nextjsIsAsyncFunctionLike(decl.AsVariableDeclaration().Initializer) {
+        if name == "" || !isAsyncFunction(stripParens(decl.AsVariableDeclaration().Initializer)) {
           continue
         }
         asyncBindings[name] = decl
@@ -207,9 +171,6 @@ func nextjsNoAsyncClientComponent(ctx *Context, file *shimast.Node) {
     }
   }
   for _, stmt := range file.Statements() {
-    if stmt == nil {
-      continue
-    }
     if stmt.Kind == shimast.KindExportDeclaration {
       name := nextjsLocalDefaultExport(stmt.AsExportDeclaration())
       if text := identifierText(name); nextjsIsCapitalized(text) && asyncBindings[text] != nil {
@@ -225,7 +186,7 @@ func nextjsNoAsyncClientComponent(ctx *Context, file *shimast.Node) {
       continue
     }
     expr := stripParens(export.Expression)
-    if nextjsIsAsyncFunctionLike(expr) {
+    if isAsyncFunction(expr) {
       ctx.Report(expr, "Client components must not be async functions.")
       continue
     }
@@ -255,7 +216,7 @@ func nextjsNoBeforeInteractiveScriptOutsideDocument(ctx *Context, file *shimast.
   if nextjsIsDocumentFile(ctx) || nextjsIsAppDirFile(ctx) {
     return
   }
-  imports := nextjsCollectImports(file)
+  imports := nextjsImportsOf(ctx)
   if len(imports.scriptFromNextScript) == 0 {
     return
   }
@@ -273,7 +234,7 @@ func nextjsNoCSSTags(ctx *Context, file *shimast.Node) {
       return
     }
     // The bundler cannot import a stylesheet that another host serves.
-    if !reactIsExternalURL(href) {
+    if !isExternalURL(href) {
       ctx.Report(opening, "Import stylesheets through Next.js-supported CSS imports instead of raw `<link>` tags.")
     }
   })
@@ -283,7 +244,7 @@ func nextjsNoDocumentImportInPage(ctx *Context, file *shimast.Node) {
   if !nextjsIsPagesFile(ctx) || nextjsIsDocumentFile(ctx) {
     return
   }
-  for _, node := range nextjsCollectImports(file).importsNextDocument {
+  for _, node := range nextjsImportsOf(ctx).importsNextDocument {
     ctx.Report(node, "`next/document` may only be imported from pages/_document.")
   }
 }
@@ -292,7 +253,7 @@ func nextjsNoDuplicateHead(ctx *Context, file *shimast.Node) {
   if !nextjsIsDocumentFile(ctx) {
     return
   }
-  imports := nextjsCollectImports(file)
+  imports := nextjsImportsOf(ctx)
   var seen bool
   nextjsWalkOpeningLike(ctx, func(opening *shimast.Node) {
     if !imports.headFromNextDocument[nextjsJSXName(opening)] {
@@ -321,7 +282,7 @@ func nextjsNoHeadImportInDocument(ctx *Context, file *shimast.Node) {
   if !nextjsIsDocumentFile(ctx) {
     return
   }
-  for _, node := range nextjsCollectImports(file).importsNextHead {
+  for _, node := range nextjsImportsOf(ctx).importsNextHead {
     ctx.Report(node, "Import `Head` from next/document inside pages/_document, not next/head.")
   }
 }
@@ -363,7 +324,7 @@ func nextjsNoPageCustomFont(ctx *Context, file *shimast.Node) {
 }
 
 func nextjsNoScriptComponentInHead(ctx *Context, file *shimast.Node) {
-  imports := nextjsCollectImports(file)
+  imports := nextjsImportsOf(ctx)
   if len(imports.headFromNextHead) == 0 || len(imports.scriptFromNextScript) == 0 {
     return
   }
@@ -376,7 +337,7 @@ func nextjsNoScriptComponentInHead(ctx *Context, file *shimast.Node) {
       if child == node || (child.Kind != shimast.KindJsxElement && child.Kind != shimast.KindJsxSelfClosingElement) {
         return
       }
-      childOpening := nextjsOpeningLike(child)
+      childOpening, _ := jsxOpening(child)
       if imports.scriptFromNextScript[nextjsJSXName(childOpening)] {
         ctx.Report(childOpening, "Do not place `next/script` inside `next/head`.")
       }
@@ -407,15 +368,18 @@ func nextjsNoTitleInDocumentHead(ctx *Context, file *shimast.Node) {
   if !nextjsIsDocumentFile(ctx) {
     return
   }
-  imports := nextjsCollectImports(file)
+  imports := nextjsImportsOf(ctx)
   forEachFileNode(ctx, shimast.KindJsxElement, func(node *shimast.Node) {
     opening := node.AsJsxElement().OpeningElement
     if !imports.headFromNextDocument[nextjsJSXName(opening)] {
       return
     }
     walkDescendants(node, func(child *shimast.Node) {
-      if child != node && (child.Kind == shimast.KindJsxElement || child.Kind == shimast.KindJsxSelfClosingElement) && nextjsJSXName(nextjsOpeningLike(child)) == "title" {
-        ctx.Report(nextjsOpeningLike(child), "Do not render `<title>` inside pages/_document Head.")
+      if child == node || (child.Kind != shimast.KindJsxElement && child.Kind != shimast.KindJsxSelfClosingElement) {
+        return
+      }
+      if childOpening, _ := jsxOpening(child); nextjsJSXName(childOpening) == "title" {
+        ctx.Report(childOpening, "Do not render `<title>` inside pages/_document Head.")
       }
     })
   })
@@ -427,9 +391,6 @@ func nextjsNoTypos(ctx *Context, file *shimast.Node) {
   }
   wanted := []string{"getStaticProps", "getStaticPaths", "getServerSideProps"}
   for _, stmt := range file.Statements() {
-    if stmt == nil {
-      continue
-    }
     nameNode := nextjsExportedNameNode(stmt)
     name := identifierText(nameNode)
     if name == "" {
@@ -444,7 +405,7 @@ func nextjsNoTypos(ctx *Context, file *shimast.Node) {
 }
 
 func nextjsNoUnwantedPolyfillIO(ctx *Context, file *shimast.Node) {
-  imports := nextjsCollectImports(file)
+  imports := nextjsImportsOf(ctx)
   nextjsWalkOpeningLike(ctx, func(opening *shimast.Node) {
     name := nextjsJSXName(opening)
     if name != "script" && !imports.scriptFromNextScript[name] {
@@ -455,6 +416,19 @@ func nextjsNoUnwantedPolyfillIO(ctx *Context, file *shimast.Node) {
       ctx.Report(opening, "Avoid Polyfill.io scripts in Next.js pages.")
     }
   })
+}
+
+type nextjsImportsKey struct{}
+
+// nextjsImportsOf returns the parsed Next.js import index for ctx.File,
+// computing it once per file across all nextjs/* rules.
+func nextjsImportsOf(ctx *Context) nextjsImports {
+  if cached, ok := ctx.fileValue(nextjsImportsKey{}); ok {
+    return cached.(nextjsImports)
+  }
+  imports := nextjsCollectImports(ctx.File.AsNode())
+  ctx.setFileValue(nextjsImportsKey{}, imports)
+  return imports
 }
 
 func nextjsCollectImports(file *shimast.Node) nextjsImports {
@@ -472,50 +446,24 @@ func nextjsCollectImports(file *shimast.Node) nextjsImports {
     switch mod {
     case "next/head":
       imports.importsNextHead = append(imports.importsNextHead, stmt)
-      nextjsCollectDefaultImportName(decl, imports.headFromNextHead)
+      nextjsCollectImportName(decl, "default", imports.headFromNextHead)
     case "next/document":
       imports.importsNextDocument = append(imports.importsNextDocument, stmt)
-      nextjsCollectNamedImportName(decl, "Head", imports.headFromNextDocument)
+      nextjsCollectImportName(decl, "Head", imports.headFromNextDocument)
     case "next/script":
-      nextjsCollectDefaultImportName(decl, imports.scriptFromNextScript)
+      nextjsCollectImportName(decl, "default", imports.scriptFromNextScript)
     }
   }
   return imports
 }
 
-func nextjsCollectDefaultImportName(decl *shimast.ImportDeclaration, names map[string]bool) {
-  if decl == nil || decl.ImportClause == nil {
-    return
-  }
-  clause := decl.ImportClause.AsImportClause()
-  if clause != nil && clause.Name() != nil {
-    names[identifierText(clause.Name())] = true
-  }
-}
-
-func nextjsCollectNamedImportName(decl *shimast.ImportDeclaration, imported string, names map[string]bool) {
-  if decl == nil || decl.ImportClause == nil {
-    return
-  }
-  clause := decl.ImportClause.AsImportClause()
-  if clause == nil || clause.NamedBindings == nil || clause.NamedBindings.Kind != shimast.KindNamedImports {
-    return
-  }
-  named := clause.NamedBindings.AsNamedImports()
-  if named == nil || named.Elements == nil {
-    return
-  }
-  for _, spec := range named.Elements.Nodes {
-    s := spec.AsImportSpecifier()
-    if s == nil {
-      continue
-    }
-    importedName := identifierText(s.Name())
-    if s.PropertyName != nil {
-      importedName = identifierText(s.PropertyName)
-    }
-    if importedName == imported {
-      names[identifierText(s.Name())] = true
+// nextjsCollectImportName adds the local names of an export of the module that
+// decl imports.
+func nextjsCollectImportName(decl *shimast.ImportDeclaration, exported string, names map[string]bool) {
+  imported, _ := importedNamesOf(decl)
+  for _, name := range imported {
+    if name.name == exported {
+      names[identifierText(name.local)] = true
     }
   }
 }
@@ -527,60 +475,15 @@ func nextjsWalkOpeningLike(ctx *Context, visit func(*shimast.Node)) {
   }, visit)
 }
 
-func nextjsOpeningLike(node *shimast.Node) *shimast.Node {
-  if node == nil {
-    return nil
-  }
-  switch node.Kind {
-  case shimast.KindJsxElement:
-    return node.AsJsxElement().OpeningElement
-  case shimast.KindJsxOpeningElement, shimast.KindJsxSelfClosingElement:
-    return node
-  }
-  return nil
-}
-
+// nextjsJSXName returns the tag of an opening or a self-closing element.
 func nextjsJSXName(opening *shimast.Node) string {
-  if opening == nil {
-    return ""
-  }
-  switch opening.Kind {
-  case shimast.KindJsxOpeningElement:
-    return shimast.NodeText(opening.AsJsxOpeningElement().TagName)
-  case shimast.KindJsxSelfClosingElement:
-    return shimast.NodeText(opening.AsJsxSelfClosingElement().TagName)
-  }
-  return ""
-}
-
-func nextjsJSXAttrs(opening *shimast.Node) []*shimast.Node {
-  var attrs *shimast.Node
-  switch {
-  case opening == nil:
-    return nil
-  case opening.Kind == shimast.KindJsxOpeningElement:
-    attrs = opening.AsJsxOpeningElement().Attributes
-  case opening.Kind == shimast.KindJsxSelfClosingElement:
-    attrs = opening.AsJsxSelfClosingElement().Attributes
-  }
-  if attrs == nil {
-    return nil
-  }
-  jsxs := attrs.AsJsxAttributes()
-  if jsxs == nil || jsxs.Properties == nil {
-    return nil
-  }
-  return jsxs.Properties.Nodes
+  return shimast.NodeText(opening.TagName())
 }
 
 func nextjsJSXAttr(opening *shimast.Node, name string) *shimast.Node {
-  for _, attrNode := range nextjsJSXAttrs(opening) {
-    if attrNode.Kind != shimast.KindJsxAttribute {
-      continue
-    }
-    attr := attrNode.AsJsxAttribute()
-    if shimast.NodeText(attr.Name()) == name {
-      return attrNode
+  for _, attribute := range jsxAttributes(opening) {
+    if attribute.Kind == shimast.KindJsxAttribute && jsxAttrName(attribute.Name()) == name {
+      return attribute
     }
   }
   return nil
@@ -593,7 +496,7 @@ func nextjsJSXHasAttr(opening *shimast.Node, name string) bool {
 // nextjsJSXMayHaveAttr reports whether an element has the attribute, or spreads
 // an object that can bring it. A rule about a missing attribute asks this.
 func nextjsJSXMayHaveAttr(opening *shimast.Node, name string) bool {
-  for _, attr := range nextjsJSXAttrs(opening) {
+  for _, attr := range jsxAttributes(opening) {
     if attr.Kind == shimast.KindJsxSpreadAttribute {
       return true
     }
@@ -622,34 +525,6 @@ func nextjsJSXAttrString(opening *shimast.Node, name string) string {
   return ""
 }
 
-func nextjsJSXElementHasContent(file *shimast.SourceFile, node *shimast.Node) bool {
-  if node == nil || node.Kind != shimast.KindJsxElement {
-    return false
-  }
-  children := node.AsJsxElement().Children
-  if children == nil {
-    return false
-  }
-  for _, child := range children.Nodes {
-    if child == nil {
-      continue
-    }
-    switch child.Kind {
-    case shimast.KindJsxText, shimast.KindJsxTextAllWhiteSpaces:
-      if strings.TrimSpace(nodeText(file, child)) != "" {
-        return true
-      }
-    case shimast.KindJsxExpression:
-      if child.AsJsxExpression().Expression != nil {
-        return true
-      }
-    default:
-      return true
-    }
-  }
-  return false
-}
-
 func nextjsIsInsideJSXElement(node *shimast.Node, name string) bool {
   for cur := node; cur != nil; cur = cur.Parent {
     if cur.Kind == shimast.KindJsxElement && nextjsJSXName(cur.AsJsxElement().OpeningElement) == name {
@@ -675,30 +550,6 @@ func nextjsHasUseClientDirective(file *shimast.Node) bool {
   return false
 }
 
-func nextjsIsAsyncFunctionLike(node *shimast.Node) bool {
-  node = stripParens(node)
-  if node == nil {
-    return false
-  }
-  switch node.Kind {
-  case shimast.KindFunctionExpression, shimast.KindArrowFunction, shimast.KindFunctionDeclaration:
-    return nextjsHasModifier(node, shimast.KindAsyncKeyword)
-  }
-  return false
-}
-
-func nextjsHasModifier(node *shimast.Node, kind shimast.Kind) bool {
-  if node == nil || node.Modifiers() == nil {
-    return false
-  }
-  for _, mod := range node.Modifiers().Nodes {
-    if mod != nil && mod.Kind == kind {
-      return true
-    }
-  }
-  return false
-}
-
 func nextjsIsCapitalized(name string) bool {
   return name != "" && name[0] >= 'A' && name[0] <= 'Z'
 }
@@ -707,9 +558,6 @@ func nextjsIsCapitalized(name string) bool {
 // below the working directory starts there, so that a project kept in a folder
 // such as `/app` is not read as an app router.
 func nextjsFilePath(ctx *Context) string {
-  if ctx.File == nil {
-    return ""
-  }
   path := filepath.ToSlash(string(ctx.File.FileName()))
   root := strings.TrimSuffix(filepath.ToSlash(ctx.CurrentDirectory), "/")
   if len(path) > len(root) && path[len(root)] == '/' && strings.EqualFold(path[:len(root)], root) {
@@ -767,16 +615,16 @@ func nextjsIsInternalPageHref(href string) bool {
 func nextjsExportedNameNode(stmt *shimast.Node) *shimast.Node {
   switch stmt.Kind {
   case shimast.KindFunctionDeclaration:
-    if nextjsHasModifier(stmt, shimast.KindExportKeyword) {
+    if hasModifier(stmt, shimast.KindExportKeyword) {
       return stmt.AsFunctionDeclaration().Name()
     }
   case shimast.KindVariableStatement:
-    if !nextjsHasModifier(stmt, shimast.KindExportKeyword) {
+    if !hasModifier(stmt, shimast.KindExportKeyword) {
       return nil
     }
-    decls := stmt.AsVariableStatement().DeclarationList.AsVariableDeclarationList().Declarations
-    if decls != nil && len(decls.Nodes) == 1 {
-      return decls.Nodes[0].AsVariableDeclaration().Name()
+    decls := variableDeclarations(stmt)
+    if len(decls) == 1 {
+      return decls[0].AsVariableDeclaration().Name()
     }
   }
   return nil

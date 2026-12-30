@@ -64,17 +64,13 @@ func TestClaimLoaderFailureSuppressesOnlyItsOwnCoverage(t *testing.T) {
     ),
   }
   loader := newTypeScriptLoader(root, typescript)
-  states, messages := materializeClaimStates(
-    config,
-    map[string]*artifactInventory{
+  states, messages := materializeClaimStates(config, graphInventories{
+    Markdown: map[string]*artifactInventory{
       "docs/failed.md":  failedDoc,
       "docs/healthy.md": healthyDoc,
     },
-    map[string]*artifactInventory{},
-    map[string]*artifactInventory{},
-    typescript,
-    loader,
-  )
+    TypeScript: typescript,
+  }, loader)
   messages = append(messages, evaluateEvidenceGraph(states, loader)...)
   if states[0].Healthy || !states[1].Healthy {
     t.Fatalf("claim health was not preserved: %+v", states)

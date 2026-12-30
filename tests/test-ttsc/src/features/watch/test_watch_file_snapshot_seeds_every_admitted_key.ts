@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
 import { WatchFileSnapshot } from "../../../../../packages/ttsc/src/launcher/internal/watch/WatchFileSnapshot";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { writeStampedFile } from "../../internal/writeStampedFile";
 
 /**
  * Verifies large watch admissions preserve each file's identity and bytes.
@@ -30,20 +30,7 @@ export function test_watch_file_snapshot_seeds_every_admitted_key(): void {
           stamp: { content: "", fingerprint: "", owner: "" },
           time: undefined,
         };
-      fs.writeFileSync(file, bytes);
-      const stat = fs.statSync(file, { bigint: true });
-      return {
-        file,
-        stamp: {
-          content: `${stat.mtimeNs}:${stat.ctimeNs}:${stat.size}`,
-          owner: `${stat.dev}:${stat.ino}`,
-          fingerprint: crypto.createHash("sha256").update(bytes).digest("hex"),
-        },
-        time:
-          Number(
-            (stat.mtimeNs > stat.ctimeNs ? stat.mtimeNs : stat.ctimeNs) / 1000n,
-          ) / 1000,
-      };
+      return writeStampedFile(file, bytes);
     },
   );
   const empty = cases[1]!;

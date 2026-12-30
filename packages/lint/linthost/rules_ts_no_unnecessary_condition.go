@@ -139,7 +139,7 @@ func noUnnecessaryConditionDeclares(checker *shimchecker.Checker, holder *shimch
   if key == nil {
     return false
   }
-  for _, part := range promiseUnionParts(constrainedPromiseType(checker, holder)) {
+  for _, part := range unionParts(typeBehindParameter(checker, holder)) {
     if part.Flags()&(shimchecker.TypeFlagsNull|shimchecker.TypeFlagsUndefined) != 0 {
       continue
     }

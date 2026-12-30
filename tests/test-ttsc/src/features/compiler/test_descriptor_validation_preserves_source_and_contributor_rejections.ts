@@ -137,6 +137,21 @@ export function test_descriptor_validation_preserves_source_and_contributor_reje
   assert.throws(() => validate([{ name: "valid", source: testOnly }]), {
     message: `ttsc: plugin "host" contributors[0].source must contain at least one non-test ".go" file: ${testOnly}`,
   });
+  // A mode binds neither root nor a user of Windows.
+  if (
+    process.platform !== "win32" &&
+    process.getuid !== undefined &&
+    process.getuid() !== 0
+  ) {
+    fs.chmodSync(sourceB, 0o300);
+    try {
+      assert.throws(() => validate([{ name: "valid", source: sourceB }]), {
+        message: `ttsc: plugin "host" contributors[0].source must contain at least one non-test ".go" file: ${sourceB}`,
+      });
+    } finally {
+      fs.chmodSync(sourceB, 0o700);
+    }
+  }
 
   for (const [name, value] of [
     ["a number", 123],

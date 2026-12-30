@@ -4,11 +4,15 @@ import (
   "testing"
 )
 
-// TestUnicornPreferNumberPropertiesExpandsShorthandFix proves the shorthand
-// value is expanded to a full property so the fix stays valid syntax.
+// TestUnicornPreferNumberPropertiesExpandsShorthandFix verifies that the fix
+// of a shorthand property writes the key and the value.
 //
-// 1. Run the authored shorthand fixture under default options through the owning Go operation.
-// 2. Assert the concrete diagnostic or authored full-source result described here.
+// `{ parseInt }` is both a key and a reference. Replacing the name alone
+// would give `{ Number.parseInt }`, which does not parse.
+//
+//  1. Fix `{ parseInt }` under the default options.
+//  2. Compare the whole source with the authored `{ parseInt: Number.parseInt
+//     }`.
 //
 // @evidence contracts/testing.md#behavioral-verification The actual fix pipeline expands an object shorthand while preserving its original property key and replacing only the global value reference.
 // @evidence contracts/testing.md#independent-expectations JavaScript object semantics require retaining the authored key when its value becomes a member expression; the full-source literal independently establishes that distinction.

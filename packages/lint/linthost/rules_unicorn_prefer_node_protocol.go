@@ -5,7 +5,8 @@
 // enforces explicit built-in spelling supported by modern Node releases.
 //
 // AST-only: visit imports, `export … from`, `import x = require(...)`,
-// `import(...)` and `require(...)`. All reduce to a
+// `import(...)`, the type `import("...")`, `require(...)` and
+// `process.getBuiltinModule(...)`. All reduce to a
 // single string-literal specifier compared against the allowlist of
 // Node built-in module names; matching specifiers (without the
 // `node:` prefix) fire on the literal node itself so the diagnostic
@@ -15,65 +16,6 @@ package linthost
 
 import shimast "github.com/microsoft/typescript-go/shim/ast"
 
-// unicornPreferNodeProtocolBuiltins enumerates the bare Node built-in
-// module specifiers that must be rewritten to use the `node:` prefix.
-var unicornPreferNodeProtocolBuiltins = map[string]struct{}{
-  "assert":              {},
-  "assert/strict":       {},
-  "async_hooks":         {},
-  "buffer":              {},
-  "child_process":       {},
-  "cluster":             {},
-  "console":             {},
-  "constants":           {},
-  "crypto":              {},
-  "dgram":               {},
-  "diagnostics_channel": {},
-  "dns":                 {},
-  "dns/promises":        {},
-  "domain":              {},
-  "events":              {},
-  "fs":                  {},
-  "fs/promises":         {},
-  "http":                {},
-  "http2":               {},
-  "https":               {},
-  "inspector":           {},
-  "inspector/promises":  {},
-  "module":              {},
-  "net":                 {},
-  "os":                  {},
-  "path":                {},
-  "path/posix":          {},
-  "path/win32":          {},
-  "perf_hooks":          {},
-  "process":             {},
-  "punycode":            {},
-  "querystring":         {},
-  "readline":            {},
-  "readline/promises":   {},
-  "repl":                {},
-  "stream":              {},
-  "stream/consumers":    {},
-  "stream/promises":     {},
-  "stream/web":          {},
-  "string_decoder":      {},
-  "sys":                 {},
-  "timers":              {},
-  "timers/promises":     {},
-  "tls":                 {},
-  "trace_events":        {},
-  "tty":                 {},
-  "url":                 {},
-  "util":                {},
-  "util/types":          {},
-  "v8":                  {},
-  "vm":                  {},
-  "wasi":                {},
-  "worker_threads":      {},
-  "zlib":                {},
-}
-
 type unicornPreferNodeProtocol struct{}
 
 func (unicornPreferNodeProtocol) Name() string { return "unicorn/prefer-node-protocol" }
@@ -82,6 +24,7 @@ func (unicornPreferNodeProtocol) Visits() []shimast.Kind {
     shimast.KindImportDeclaration,
     shimast.KindExportDeclaration,
     shimast.KindExternalModuleReference,
+    shimast.KindImportType,
     shimast.KindCallExpression,
   }
 }
@@ -94,16 +37,20 @@ func (unicornPreferNodeProtocol) Check(ctx *Context, node *shimast.Node) {
     specifier = node.AsExportDeclaration().ModuleSpecifier
   case shimast.KindExternalModuleReference:
     specifier = node.Expression()
+  case shimast.KindImportType:
+    if argument := node.AsImportTypeNode().Argument; argument != nil && argument.Kind == shimast.KindLiteralType {
+      specifier = argument.AsLiteralTypeNode().Literal
+    }
   case shimast.KindCallExpression:
     arguments := node.Arguments()
     callee := node.Expression()
     if len(arguments) == 0 || callee.Kind != shimast.KindImportKeyword &&
-      (!readsRequire(callee) || len(arguments) != 1) {
+      (len(arguments) != 1 || !readsRequire(callee) && !readsGetBuiltinModule(ctx, node)) {
       return
     }
     specifier = arguments[0]
   }
-  if _, ok := unicornPreferNodeProtocolBuiltins[stringLiteralText(specifier)]; !ok {
+  if !nodeModules[stringLiteralText(specifier)] {
     return
   }
   ctx.Report(specifier, "Prefer `node:` protocol when importing Node built-ins.")

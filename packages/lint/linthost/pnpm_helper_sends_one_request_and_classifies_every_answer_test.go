@@ -25,6 +25,8 @@ import (
 //     manifest bytes the host already observed.
 //  2. Decode a complete answer into packages, aliases and observations.
 //  3. Give every other class of answer and require null or the exact failure.
+//  4. Execute a command that cannot start. Require its error, and the bound of
+//     the wait for streams that a process left behind by the helper keeps open.
 //
 // @evidence contracts/testing.md#behavioral-verification Runs the production request up to the process start, then indexes the answer as a check does.
 // @evidence contracts/testing.md#independent-expectations The literal JSON has the shape pnpm-workspace.cjs prints, with an authored root and packages.
@@ -133,5 +135,10 @@ func TestPnpmHelperSendsOneRequestAndClassifiesEveryAnswer(t *testing.T) {
   }
   if result, _, err := ask(`{"manifestNames":["package.json"],"packages":[]}`, nil); err != nil || result == nil || len(result.index(root).members) != 0 {
     t.Errorf("a workspace without packages is %+v (%v)", result, err)
+  }
+
+  command := &exec.Cmd{Path: "absent", Err: missing}
+  if _, err := pnpmHelperOutput(command); !errors.Is(err, missing) || command.WaitDelay <= 0 {
+    t.Errorf("the helper runs with the bound %s and fails with %v, want a bound and %v", command.WaitDelay, err, missing)
   }
 }

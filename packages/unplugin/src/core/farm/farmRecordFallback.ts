@@ -3,6 +3,7 @@ import path from "node:path";
 import { PROJECT_RECORD_DIRECTORY } from "../bridge/PROJECT_RECORD_DIRECTORY";
 import { fallbackRecordStorage } from "../bridge/fallbackRecordStorage";
 import { fallbackToolDirectoryLocation } from "../bridge/fallbackToolDirectoryLocation";
+import { farmRelates } from "./farmRelates";
 
 /**
  * The fallback tool directory Farm accepts for a root whose own
@@ -37,10 +38,12 @@ export function farmRecordFallback(
   root: string,
   /** Names the fallback of a host root; this user's state by default. */
   locate: typeof fallbackToolDirectoryLocation = fallbackToolDirectoryLocation,
+  /** The system whose relative-path rules apply; the running one by default. */
+  platform: NodeJS.Platform = process.platform,
 ): string | undefined {
   const fallback = locate(root);
   if (fallback === undefined) return undefined;
-  if (path.isAbsolute(path.relative(root, fallback))) return undefined;
+  if (!farmRelates(root, fallback, platform)) return undefined;
   return fallbackRecordStorage(
     path.join(fallback, PROJECT_RECORD_DIRECTORY),
     false,

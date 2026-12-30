@@ -1,5 +1,7 @@
+import type { digestFile } from "../../../internal/digestFile";
 import type { resolveNodeBinary } from "../../../internal/resolveNodeBinary";
 import type { loadProjectPlugins } from "../../../plugin/internal/load/loadProjectPlugins";
+import type { processPluginBuildEnvironment } from "../../../plugin/internal/source/processPluginBuildEnvironment";
 import type { ResidentCheckProcessOptions } from "../ResidentCheckProcessOptions";
 import type { ResidentCheckProcessPool } from "../ResidentCheckProcessPool";
 import type { buildNativeCompiler } from "../buildNativeCompiler";
@@ -36,6 +38,9 @@ export interface BuildEdges {
   /** Load the project's plugins, building the ones without a binary. */
   readonly plugins?: typeof loadProjectPlugins.steps;
 
+  /** Ask Go for the environment a plugin source is built in. */
+  readonly goEnvironment?: typeof processPluginBuildEnvironment;
+
   /** Build ttsc's own compiler host, or find the built one. */
   readonly compiler?: typeof buildNativeCompiler;
 
@@ -46,10 +51,17 @@ export interface BuildEdges {
   readonly stamp?: typeof CompilerInputs.stamp;
 
   /**
-   * Remove the private output directory of an in-memory compile.
+   * Read the content of the compiler a watch selected. A warm cycle asks for it
+   * only behind a moved stamp.
+   */
+  readonly digest?: typeof digestFile;
+
+  /**
+   * Remove the private output directory of an in-memory compile or of a
+   * single-file emit.
    *
-   * @evidence contracts/common.md#principled-implementation The removal is the last effect of an in-memory compile, so its refusal can be answered from outside like every other effect.
-   * @evidence contracts/common.md#clear-and-simple-design One effect on one directory; which directory it is stays with the compile.
+   * @evidence contracts/common.md#principled-implementation The removal is the last effect of both operations, so its refusal can be answered from outside like every other effect.
+   * @evidence contracts/common.md#clear-and-simple-design One effect on one directory; which directory it is stays with the operation.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A substitute throws the refusal instead of reporting a removal that did not happen.
    * @evidence contracts/common.md#meaningful-documentation The comment names the directory and its owner.
    * @evidence contracts/portability.md#os-neutral-implementation The directory is a native path, and a refusal by any system arrives as a thrown error.

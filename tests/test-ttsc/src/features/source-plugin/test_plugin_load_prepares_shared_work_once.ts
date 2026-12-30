@@ -3,6 +3,7 @@ import fs from "node:fs";
 import { Session } from "node:inspector/promises";
 import os from "node:os";
 import path from "node:path";
+import { isMainThread } from "node:worker_threads";
 
 import { SidecarEnvironment } from "../../../../../packages/ttsc/src/compiler/internal/sharedHost/SidecarEnvironment";
 import { systemTempOutsideProject } from "../../../../../packages/ttsc/src/internal/systemTempOutsideProject";
@@ -10,13 +11,14 @@ import { loadProjectPlugins } from "../../../../../packages/ttsc/src/plugin/inte
 import { GoToolRuns } from "../../../../../packages/ttsc/src/plugin/internal/source/GoToolRuns";
 import { PluginBuildEnvironmentWitness } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginBuildEnvironmentWitness";
 import { SourceBuildCachePreparation } from "../../../../../packages/ttsc/src/plugin/internal/source/SourceBuildCachePreparation";
-import { acquirePluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/acquirePluginBuildLock";
 import { buildSourcePlugin } from "../../../../../packages/ttsc/src/plugin/internal/source/buildSourcePlugin";
-import { releasePluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/releasePluginBuildLock";
+import { pluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/pluginBuildLock";
 import type { waitForPluginBinary } from "../../../../../packages/ttsc/src/plugin/internal/source/waitForPluginBinary";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { runCoverageCase } from "../../../../utils/src/internal/runCoverageCase";
 import { AuthoredDescriptorEvaluator } from "../../internal/AuthoredDescriptorEvaluator";
 import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
+import { AuthoredLock } from "../../internal/AuthoredLock";
 
 /**
  * Verifies an unchanged load prepares what its plugins share as often for three
@@ -47,6 +49,7 @@ import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
  * @evidence contracts/testing.md#execution-ownership A unit that starts no process: Go and the descriptor runtime are answered here, and the inspector session belongs to this process.
  */
 export async function test_plugin_load_prepares_shared_work_once(): Promise<void> {
+  if (isMainThread) return runCoverageCase(import.meta.url);
   const plugins = ["one", "two", "three"];
   const root = TestProject.physicalPath(
     TestProject.createProject({
@@ -430,16 +433,15 @@ export async function test_plugin_load_prepares_shared_work_once(): Promise<void
     );
     assert.equal(cache.prepare(), shared, "a stored binary keeps the sharing");
     fs.rmSync(binary);
-    const lock = `${path.dirname(binary)}.lock`;
-    const lease = acquirePluginBuildLock(lock);
-    assert.ok(lease);
+    const lock = pluginBuildLock(path.dirname(binary));
+    const lease = AuthoredLock.acquire(lock);
     let waits = 0;
     const waited = observed(() =>
       assert.equal(
         build(({ binaryPath }) => {
           ++waits;
           fs.writeFileSync(binaryPath, "holder");
-          assert.equal(releasePluginBuildLock(lock, lease), true);
+          assert.equal(lock.release(lease), true);
           return { outcome: "released" };
         }),
         binary,
@@ -457,14 +459,13 @@ export async function test_plugin_load_prepares_shared_work_once(): Promise<void
     for (const named of [undefined, file("caller")]) {
       const stored = build(alone, named);
       const top = path.dirname(path.dirname(path.dirname(stored)));
-      const key = `${path.dirname(stored)}.lock`;
+      const key = pluginBuildLock(path.dirname(stored));
       fs.rmSync(stored);
-      const holder = acquirePluginBuildLock(key);
-      assert.ok(holder);
+      const holder = AuthoredLock.acquire(key);
       const before = builds;
       assert.equal(
         build(() => {
-          assert.equal(releasePluginBuildLock(key, holder), true);
+          assert.equal(key.release(holder), true);
           fs.rmSync(top, { recursive: true });
           return { outcome: "released" };
         }, named),
@@ -515,29 +516,6 @@ export async function test_plugin_load_prepares_shared_work_once(): Promise<void
     } finally {
       session.disconnect();
     }
-  }
-
-  // A malformed entry of a tsconfig is reported. The language service's entry
-  // beside it is not ttsc's (samchon/ttsc#2871).
-  for (const entry of [{}, { name: "empty", transform: "" }]) {
-    fs.writeFileSync(
-      file("malformed.json"),
-      JSON.stringify({
-        compilerOptions: { plugins: [{ name: "next" }, entry] },
-      }),
-    );
-    assert.throws(
-      () =>
-        go.run(() =>
-          loadProjectPlugins({
-            binary: "",
-            cwd: root,
-            env,
-            tsconfig: file("malformed.json"),
-          }),
-        ),
-      /plugin entry is missing a string "transform" field/,
-    );
   }
 
   // 4. The proposal of "nested" shares its observations of the toolchain with

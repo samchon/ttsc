@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 
+import { TestFailureLedger } from "../../../utils/src/TestFailureLedger";
 import { withEvidenceProject } from "../../../utils/src/evidence/withEvidenceProject";
 
 /**
@@ -115,7 +116,7 @@ export function test_evidence_project_cleanup_preserves_primary_and_release_fail
       release: undefined,
     },
   ];
-  const assertionFailures: unknown[] = [];
+  const failures = new TestFailureLedger();
   for (const scenario of scenarios) {
     try {
       const order: string[] = [];
@@ -159,13 +160,8 @@ export function test_evidence_project_cleanup_preserves_primary_and_release_fail
           scenario.name,
         );
     } catch (error) {
-      assertionFailures.push(error);
+      failures.add(error);
     }
   }
-  if (assertionFailures.length === 1) throw assertionFailures[0];
-  if (assertionFailures.length > 1)
-    throw new AggregateError(
-      assertionFailures,
-      "Evidence cleanup ownership cases failed.",
-    );
+  failures.throwIfFailed("Evidence cleanup ownership cases failed.");
 }

@@ -1,6 +1,7 @@
 import { createRequire } from "node:module";
 
 import type { UpstreamTransformer } from "./UpstreamTransformer";
+import { hasErrorCode } from "./hasErrorCode";
 
 const nodeRequire = createRequire(import.meta.url);
 
@@ -234,11 +235,11 @@ function tryRequire(modulePath: string): UpstreamTransformer | undefined {
  * initialization failure and is never routed here — the caller preserves it.
  */
 function isCandidateAbsent(error: unknown): boolean {
-  const code = (error as { code?: unknown } | null | undefined)?.code;
-  return (
-    code === "MODULE_NOT_FOUND" ||
-    code === "ERR_MODULE_NOT_FOUND" ||
-    code === "ERR_PACKAGE_PATH_NOT_EXPORTED"
+  return hasErrorCode(
+    error,
+    "MODULE_NOT_FOUND",
+    "ERR_MODULE_NOT_FOUND",
+    "ERR_PACKAGE_PATH_NOT_EXPORTED",
   );
 }
 

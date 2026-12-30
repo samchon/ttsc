@@ -145,7 +145,7 @@ func (s *solidState) reportValidateJSXNesting(ctx *Context) {
 // lowercase, or "" for a component and for a tag that does not tell.
 func solidOwnTag(opening *shimast.Node) string {
   name := identifierText(opening.TagName())
-  if !solidIsDOMTag(name) {
+  if !isDOMTagName(name) {
     return ""
   }
   return strings.ToLower(name)
@@ -181,12 +181,7 @@ func solidDOMParent(element *shimast.Node) *shimast.Node {
     case shimast.KindJsxFragment, shimast.KindJsxExpression, shimast.KindArrayLiteralExpression:
     case shimast.KindBinaryExpression:
       binary := parent.AsBinaryExpression()
-      switch binary.OperatorToken.Kind {
-      case shimast.KindAmpersandAmpersandToken, shimast.KindBarBarToken, shimast.KindQuestionQuestionToken:
-      default:
-        return nil
-      }
-      if binary.Right != child {
+      if !isLogicalOperator(binary.OperatorToken.Kind) || binary.Right != child {
         return nil
       }
     case shimast.KindConditionalExpression:
@@ -254,7 +249,7 @@ func solidReturnsToHTML(opening *shimast.Node, tag, namespace string) bool {
     if attribute.Kind != shimast.KindJsxAttribute {
       continue
     }
-    name := strings.ToLower(solidJSXAttrName(attribute))
+    name := strings.ToLower(jsxAttrName(attribute.Name()))
     switch {
     case tag == "font" && (name == "color" || name == "face" || name == "size"):
       return true

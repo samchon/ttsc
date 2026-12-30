@@ -1,4 +1,5 @@
 import type { TtscTransformFilesystemOperations } from "../../filesystem/TtscTransformFilesystemOperations";
+import type { TrackerEventFilters } from "../TrackerEventFilters";
 import type { TtscProjectMutationTracker } from "../TtscProjectMutationTracker";
 import type { WatchBrokerLocation } from "./WatchBrokerLocation";
 import { brokeredTrackerSink } from "./brokeredTrackerSink";
@@ -25,7 +26,7 @@ import { openBrokeredWatch } from "./openBrokeredWatch";
  * @param locations The directories to watch, in the tracker's spelling.
  * @param allEvents Whether `change` events are wanted, or renames alone.
  * @param filesystem The filesystem the canonical directories are read through.
- * @param options.filters The tracker's event decision (`brokeredTrackerSink`).
+ * @param options.filters The tracker's event decision (`recordTrackerEvent`).
  * @param options.open Opens the registration; with this process's own broker
  *   when omitted.
  * @param options.probeRoot The project root, below whose tool cache a probe may
@@ -73,7 +74,7 @@ export async function registerBrokeredMutationTracker(
   allEvents: boolean,
   filesystem: TtscTransformFilesystemOperations,
   options: {
-    filters?: Parameters<typeof brokeredTrackerSink>[1];
+    filters?: TrackerEventFilters;
     open?: typeof openBrokeredWatch;
     probeRoot?: string;
   } = {},

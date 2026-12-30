@@ -14,18 +14,18 @@ Source: [`@vitest/eslint-plugin`](https://github.com/vitest-dev/eslint-plugin-vi
 
 Each rule name links to the detailed section below.
 
-Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tree/master/tests/test-lint/src/cases) or package-level rule tests when project layout matters.
+Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tree/master/packages/lint/test/testdata/corpus) or package-level rule tests when project layout matters.
 
-- [`vitest/expect-expect`](#rule-vitest-expect-expect): Require every Vitest test body to contain at least one `expect(...)` call.
-- [`vitest/no-conditional-expect`](#rule-vitest-no-conditional-expect): Reject `expect(...)` calls under `if`, `catch`, loops or other conditional branches in Vitest tests.
-- [`vitest/no-conditional-tests`](#rule-vitest-no-conditional-tests): Reject `test(...)`/`it(...)` declarations inside loops or `if` branches.
-- [`vitest/no-disabled-tests`](#rule-vitest-no-disabled-tests): Reject `test.skip`, `it.skip`, `describe.skip`, and `.todo` variants.
+- [`vitest/expect-expect`](#rule-vitest-expect-expect): Require every Vitest test body to call `expect`, `expectTypeOf` or `assert`.
+- [`vitest/no-conditional-expect`](#rule-vitest-no-conditional-expect): Reject `expect(...)` and `assert(...)` calls under `if`, `catch`, loops or other conditional branches in Vitest tests.
+- [`vitest/no-conditional-tests`](#rule-vitest-no-conditional-tests): Reject declarations of tests and suites inside loops or conditional branches.
+- [`vitest/no-disabled-tests`](#rule-vitest-no-disabled-tests): Reject skipped tests and suites (`.skip`, `.todo`, `xit`, ...).
 - [`vitest/no-done-callback`](#rule-vitest-no-done-callback): Reject `done` callback parameters in Vitest tests and lifecycle hooks.
-- [`vitest/no-focused-tests`](#rule-vitest-no-focused-tests): Reject `test.only`, `it.only`, and `describe.only`.
+- [`vitest/no-focused-tests`](#rule-vitest-no-focused-tests): Reject focused tests and suites (`.only`, `fit`, `fdescribe`).
 - [`vitest/no-identical-title`](#rule-vitest-no-identical-title): Reject duplicate Vitest test or `describe` titles within the same suite scope.
-- [`vitest/no-standalone-expect`](#rule-vitest-no-standalone-expect): Reject `expect(...)` calls outside Vitest tests and hooks.
+- [`vitest/no-standalone-expect`](#rule-vitest-no-standalone-expect): Reject `expect(...)` and `assert(...)` calls outside Vitest tests, hooks and helper functions.
 - [`vitest/no-test-return-statement`](#rule-vitest-no-test-return-statement): Reject `return` statements with a value in the callback of a Vitest test.
-- [`vitest/prefer-to-have-length`](#rule-vitest-prefer-to-have-length): Prefer `expect(value).toHaveLength(n)` over asserting on `value.length` with `toBe`.
+- [`vitest/prefer-to-have-length`](#rule-vitest-prefer-to-have-length): Prefer `expect(value).toHaveLength(n)` over an equality assertion on `value.length`.
 - [`vitest/valid-describe-callback`](#rule-vitest-valid-describe-callback): Validate the shape of Vitest `describe` callbacks.
 - [`vitest/valid-expect`](#rule-vitest-valid-expect): Validate `expect(...)` arity and matcher chaining.
 - [`vitest/valid-title`](#rule-vitest-valid-title): Require non-empty Vitest test and `describe` titles.
@@ -36,7 +36,7 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 
 ### `vitest/expect-expect`
 
-Require every Vitest test body to contain at least one `expect(...)` call. A test with no assertions still passes, giving a false-positive signal.
+Require every Vitest test body to call `expect`, `expectTypeOf` or `assert`, or a member of one, at least once. A test with no assertions still passes, giving a false-positive signal.
 
 Example:
 
@@ -51,7 +51,7 @@ test("loads", () => {
 
 ### `vitest/no-conditional-expect`
 
-Reject `expect(...)` calls in a branch of a Vitest test: `if`, `switch`, a conditional expression, `catch`, the callback of `.catch(...)`, a loop, or the right side of `&&`, `||` and `??`.
+Reject `expect(...)` and `assert(...)` calls in a branch of a Vitest test: `if`, `switch`, a conditional expression, `catch`, the callback of `.catch(...)`, a loop, or the right side of `&&`, `||` and `??`.
 
 A branch that never runs turns the assertion into a silent no-op rather than a failure. An `expect` in the condition itself or in the body of a `do` loop always runs, so it is not reported.
 
@@ -72,7 +72,7 @@ it("checks conditionally", () => {
 
 ### `vitest/no-conditional-tests`
 
-Reject `test(...)`/`it(...)` declarations inside loops or `if` branches.
+Reject declarations of tests and suites (`test`, `it`, `describe`) inside a loop, an `if`, a `switch` or a conditional expression.
 
 Vitest collects tests at module load, so a conditional declaration produces a different suite shape than the file appears to describe.
 
@@ -89,7 +89,7 @@ if (process.env.CI) {
 
 ### `vitest/no-disabled-tests`
 
-Reject `test.skip`, `it.skip`, `describe.skip`, and `.todo` variants.
+Reject `test.skip`, `it.skip`, `describe.skip`, the `.todo` variants, and `xit`, `xtest` and `xdescribe`.
 
 Disabled tests rot in place and quietly drop coverage for the feature they were meant to pin.
 
@@ -125,7 +125,7 @@ it("uses callback", (done) => {
 
 ### `vitest/no-focused-tests`
 
-Reject `test.only`, `it.only`, and `describe.only`.
+Reject `test.only`, `it.only`, `describe.only`, `fit` and `fdescribe`.
 
 A focused suite silently skips the rest of the file, so a stray `.only` left from debugging hides every other test in CI.
 
@@ -174,7 +174,7 @@ describe("math", () => {
 
 ### `vitest/no-standalone-expect`
 
-Reject `expect(...)` calls outside Vitest tests and hooks.
+Reject `expect(...)` and `assert(...)` calls outside Vitest tests and hooks. A call in a helper function is accepted, because a test may call the helper.
 
 Top-level assertions execute at module load before any test starts, so failures never attach to a named case.
 
@@ -207,7 +207,7 @@ test("returns", () => {
 
 ### `vitest/prefer-to-have-length`
 
-Prefer `expect(value).toHaveLength(n)` over asserting on `value.length` with `toBe`.
+Prefer `expect(value).toHaveLength(n)` over asserting on `value.length` with `toBe`, `toEqual` or `toStrictEqual`.
 
 The dedicated matcher reports the actual length on failure instead of a bare number mismatch.
 

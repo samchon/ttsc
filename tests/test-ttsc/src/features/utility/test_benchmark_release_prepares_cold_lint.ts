@@ -12,11 +12,12 @@ import { loadBenchmarkInstallation } from "../../internal/loadBenchmarkInstallat
  * 1. Seed the two installations with Go objects and plugin binaries.
  * 2. Supply a launcher with a metadata call and two timed build calls.
  * 3. Check isolation and reject absent plugins and invalid build records.
- * 4. Prepare both versions together and check that neither requests a trace.
+ * 4. Prepare both versions together and check that each starts cold and traced,
+ *    while a plugin without that observation keeps its caches (#3598).
  *
  * @evidence contracts/testing.md#behavioral-verification The installation prepares lint with a supplied launcher that sees the selected command and cache state at launch.
  * @evidence contracts/testing.md#independent-expectations The fixture spans 40 and 78 ms across two builds. A preceding metadata call must contribute neither duration. Only the selected installation starts cold.
- * @evidence contracts/testing.md#distinguishing-cases A missing plugin or build, unfinished attempt, failed start, nonzero exit, reversed clock or trace failure invalidates the entire sample. Paired runs keep their original setup.
+ * @evidence contracts/testing.md#distinguishing-cases A missing plugin or build, unfinished attempt, failed start, nonzero exit, reversed clock or trace failure invalidates the entire sample. Preparing the strip plugin clears nothing.
  * @evidence contracts/testing.md#execution-ownership The unit supplies local streams and trace records in the worker's temporary folder. It starts no process and measures no real build.
  */
 export async function test_benchmark_release_prepares_cold_lint(): Promise<void> {
@@ -151,18 +152,56 @@ export async function test_benchmark_release_prepares_cold_lint(): Promise<void>
     }
   }
   const logs: string[] = [];
+  const cold: boolean[] = [];
   const paired = load({
     variants: ["release", "candidate"],
     spawn: (_, __, { env }) => {
-      assert.equal(env.TTSC_E2E_TRACE, undefined);
-      const child = new EventEmitter();
-      queueMicrotask(() => child.emit("close", 0));
+      cold.push(!fs.existsSync(path.join(env.GOCACHE!, "object")));
+      const child = Object.assign(new EventEmitter(), {
+        stdout: new PassThrough(),
+      });
+      if (env.TTSC_E2E_TRACE !== undefined) {
+        const event = {
+          schema: 1,
+          argv: ["/bin/go", "build"],
+          invocation: "1",
+          startLowerBound: new Date(1_000).toISOString(),
+          startUpperBound: new Date(1_025).toISOString(),
+          data: { started: true, status: 0 },
+        };
+        fs.writeFileSync(
+          path.join(env.TTSC_E2E_TRACE, "go.jsonl"),
+          ["process-attempt", "process-result"]
+            .map((name) => JSON.stringify({ ...event, event: name }))
+            .join("\n"),
+        );
+      }
+      queueMicrotask(() => {
+        child.stdout.write("ttsc: prepared plugin\n");
+        child.emit("close", 0);
+      });
       return child;
     },
   });
+  for (const variant of paired.variants) {
+    const cache = path.join(paired.root, `state-${variant}`, "go");
+    fs.mkdirSync(cache, { recursive: true });
+    fs.mkdirSync(path.join(paired.root, `state-${variant}`, "tmp"), {
+      recursive: true,
+    });
+    fs.writeFileSync(path.join(cache, "object"), "cached");
+  }
+  await paired.prepare("strip", (line) => logs.push(line));
+  assert.deepEqual(cold.splice(0), [false, false]);
+  assert.deepEqual(logs.splice(0), []);
   await paired.prepare("lint", (line) => logs.push(line));
+  assert.deepEqual(
+    cold,
+    [true, true],
+    "a paired run prepared lint from a filled cache",
+  );
   assert.equal(logs.length, 2);
-  assert.match(logs[0]!, /^release lint preparation /);
-  assert.match(logs[1]!, /^candidate lint preparation /);
+  assert.match(logs[0]!, /^release cold lint preparation .* \[25\]\n$/);
+  assert.match(logs[1]!, /^candidate cold lint preparation .* \[25\]\n$/);
   paired.dispose();
 }

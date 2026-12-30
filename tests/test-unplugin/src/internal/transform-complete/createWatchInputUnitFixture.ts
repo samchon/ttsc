@@ -1,6 +1,7 @@
 import path from "node:path";
 import type { ITtscCompilerTransformation } from "ttsc";
 
+import { GenerationAuthority } from "../../../../../packages/unplugin/src/core/transform/cache/GenerationAuthority";
 import { DEFAULT_FILESYSTEM_OPERATIONS } from "../../../../../packages/unplugin/src/core/transform/filesystem/DEFAULT_FILESYSTEM_OPERATIONS";
 import { notifyWatchInputs } from "../../../../../packages/unplugin/src/core/transform/watch/notifyWatchInputs";
 import { readProjectMembershipPolicy } from "../../../../../packages/unplugin/src/core/tsconfig/readProjectMembershipPolicy";
@@ -36,6 +37,7 @@ export function createWatchInputUnitFixture(): {
       notifyWatchInputs(
         { addWatchFile: (input) => watched.push(input) },
         {
+          authority: GenerationAuthority.INCOMPLETE,
           inputHashes: {},
           membershipPolicy: readProjectMembershipPolicy(tsconfig),
           projectRoot: root,

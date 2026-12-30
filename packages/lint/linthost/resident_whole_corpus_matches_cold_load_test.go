@@ -9,9 +9,8 @@ import (
   "testing"
 )
 
-// TestResidentWholeCorpusMatchesColdLoad enables every registered rule and
-// compares the observed finding fingerprints after an incremental edit and a
-// cold load of the edited project.
+// TestResidentWholeCorpusMatchesColdLoad verifies that every built-in rule finds
+// the same after an incremental edit as after a cold load of the edited project.
 //
 // The two paths share rule implementations. The finding on a removed var tells
 // an ignored edit, while differential equality checks rule, file basename,
@@ -120,12 +119,12 @@ export function twice(n: number) {
     })
   }
   if !reported(before) || reported(incremental) {
-    t.Fatalf("no-var on b.ts before the edit = %t, after it = %t, want true and false", reported(before), reported(incremental))
+    t.Errorf("no-var on b.ts before the edit = %t, after it = %t, want true and false", reported(before), reported(incremental))
   }
-  if !equalFingerprints(incremental, want) {
-    t.Fatalf(
+  if !slices.Equal(incremental, want) {
+    t.Errorf(
       "incremental findings differ from a cold load of the same source\nincremental (%d):\n%s\ncold (%d):\n%s",
-      len(incremental), joinLines(incremental), len(want), joinLines(want),
+      len(incremental), strings.Join(incremental, "\n"), len(want), strings.Join(want, "\n"),
     )
   }
 }
@@ -148,25 +147,5 @@ func fingerprintFindings(findings []*Finding) []string {
       strconv.Itoa(finding.Pos)+"|"+strconv.Itoa(finding.End)+"|"+finding.Message)
   }
   sort.Strings(out)
-  return out
-}
-
-func equalFingerprints(a, b []string) bool {
-  if len(a) != len(b) {
-    return false
-  }
-  for i := range a {
-    if a[i] != b[i] {
-      return false
-    }
-  }
-  return true
-}
-
-func joinLines(values []string) string {
-  out := ""
-  for _, value := range values {
-    out += "  " + value + "\n"
-  }
   return out
 }

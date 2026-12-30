@@ -5,15 +5,11 @@ import (
   "encoding/hex"
   "slices"
   "strings"
-  "sync"
   "unicode/utf8"
 )
 
-// swaggerCacheLimit bounds the cache so a resident host cannot grow without
-// end. A project configures a handful of Swagger documents, not hundreds, so
-// this is a backstop against a pathological configuration rather than a tuning
-// knob — and the oldest entry is dropped rather than the whole map cleared, so
-// a project sitting exactly on the limit still gets hits.
+// swaggerCacheLimit bounds the outcomes that no recent round used, so a resident
+// host cannot grow without end while documents change.
 const swaggerCacheLimit = 64
 
 // swaggerDocumentOutcome is what one document's bytes normalized to.
@@ -41,30 +37,27 @@ type swaggerDocumentOutcome struct {
   References []swaggerReference
 }
 
-func newSwaggerCache() *swaggerCache {
-  return &swaggerCache{entries: map[string]swaggerDocumentOutcome{}}
+func newSwaggerCache(rounds ...*checkRounds) *swaggerCache {
+  return &swaggerCache{lruCache: newLRUCache[string, swaggerDocumentOutcome](swaggerCacheLimit, rounds...)}
 }
 
 // swaggerCache holds outcomes under one kind of key. A nil cache holds none.
 type swaggerCache struct {
-  mutex   sync.Mutex
-  entries map[string]swaggerDocumentOutcome
-  order   []string
+  lruCache[string, swaggerDocumentOutcome]
 }
 
 func (cache *swaggerCache) lookup(digest string) (swaggerDocumentOutcome, bool) {
   if cache == nil || digest == "" {
     return swaggerDocumentOutcome{}, false
   }
-  cache.mutex.Lock()
-  defer cache.mutex.Unlock()
-  outcome, hit := cache.entries[digest]
+  outcome, hit := cache.get(digest)
   if !hit {
     return swaggerDocumentOutcome{}, false
   }
   // Copied out because the caller builds units from it while another cycle
   // may be reading the same entry.
   outcome.Operations = append([]swaggerOperation(nil), outcome.Operations...)
+  outcome.References = append([]swaggerReference(nil), outcome.References...)
   return outcome, true
 }
 
@@ -72,18 +65,10 @@ func (cache *swaggerCache) store(digest string, outcome swaggerDocumentOutcome) 
   if cache == nil || digest == "" {
     return
   }
-  cache.mutex.Lock()
-  defer cache.mutex.Unlock()
-  // An outcome read from other documents is replaced once one of them changed.
-  if _, exists := cache.entries[digest]; !exists {
-    if len(cache.order) >= swaggerCacheLimit {
-      delete(cache.entries, cache.order[0])
-      cache.order = cache.order[1:]
-    }
-    cache.order = append(cache.order, digest)
-  }
   outcome.Operations = append([]swaggerOperation(nil), outcome.Operations...)
-  cache.entries[digest] = outcome
+  outcome.References = append([]swaggerReference(nil), outcome.References...)
+  // An outcome read from other documents is replaced once one of them changed.
+  cache.put(digest, outcome)
 }
 
 // swaggerDocumentLimit is the largest document the normalizer accepts, in bytes.
@@ -105,11 +90,11 @@ const swaggerDocumentLimit = 16 * 1024 * 1024
 // An HTTP(S) source gets neither answer. A URL has no validator without a
 // fetch, and the fetch is most of what the normalizer costs, so a remote
 // document cannot be shown unchanged without paying the price of finding out.
-func readSwaggerSource(root string, source string, readers ...evidenceInputReader) (digest string, refusal string) {
+func readSwaggerSource(root string, source string, inputs evidenceInputReader) (digest string, refusal string) {
   if isRemoteSwaggerSource(source) {
     return "", ""
   }
-  content, err := inputReader(readers).ReadFile(swaggerSourcePath(root, source))
+  content, err := inputs.ReadFile(swaggerSourcePath(root, source))
   switch {
   case err != nil:
     return "", err.Error()
@@ -119,11 +104,6 @@ func readSwaggerSource(root string, source string, readers ...evidenceInputReade
     return "", "the document is not valid UTF-8"
   }
   return swaggerDigestOf(content), ""
-}
-
-func swaggerContentDigest(root string, source string, readers ...evidenceInputReader) string {
-  digest, _ := readSwaggerSource(root, source, readers...)
-  return digest
 }
 
 func swaggerDigestOf(content []byte) string {
@@ -255,7 +235,8 @@ func (memory evidenceMemory) lookupSwaggerDocument(
       inputs.unrepeatable()
       continue
     }
-    if current, _ := readSwaggerSource("", reference.Location, inputs); current != reference.Digest {
+    current, refusal := readSwaggerSource("", reference.Location, inputs)
+    if current != reference.Digest || (reference.Digest == "" && refusal != reference.Refusal) {
       return swaggerDocumentOutcome{}, false
     }
   }
@@ -274,9 +255,6 @@ func swaggerUnitsFromOutcome(
   inventory *artifactInventory,
   outcome swaggerDocumentOutcome,
 ) []string {
-  if inventory == nil {
-    return nil
-  }
   if outcome.Rejected {
     message := swaggerNormalizationFailure(source, outcome.Problem)
     inventory.LoadFailed = true

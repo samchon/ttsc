@@ -1,7 +1,8 @@
-import type { ChildProcess } from "node:child_process";
 import crypto from "node:crypto";
 
-import type { StartHostProcess } from "./StartHostProcess";
+import { CallbackScope } from "../../system/process/CallbackScope";
+import type { StartHostProcess } from "../../system/process/StartHostProcess";
+import { StartedChild } from "../../system/process/StartedChild";
 import { StreamSequenceSearch } from "./StreamSequenceSearch";
 import { ensureExecutable } from "./ensureExecutable";
 
@@ -32,10 +33,13 @@ import { ensureExecutable } from "./ensureExecutable";
  * @evidence contracts/performance.md#bound-retention-and-release-resources Only a pending generation holds the pipes and its uncapped output. Retirement releases the buffers and pipes. One timer bounds draining and another attempts forced shutdown if ordinary termination fails. The OS can refuse a signal.
  */
 export class ResidentTransformServeHost {
-  private readonly child: ChildProcess;
+  private readonly child: StartedChild;
+  /** What fails while an answer is read makes that answer impossible. */
+  private readonly scope = new CallbackScope(() => this.fail());
   private pending: Pending | undefined;
   private dead = false;
-  private draining: NodeJS.Timeout | undefined;
+  /** Whether an end was seen and the other bytes have a last second. */
+  private draining = false;
 
   public constructor(
     props: {
@@ -52,48 +56,52 @@ export class ResidentTransformServeHost {
   ) {
     const viaNode = /\.(?:[cm]?js|ts)$/i.test(props.binary);
     if (!viaNode) ensureExecutable(props.binary);
-    this.child = start(
-      viaNode ? process.execPath : props.binary,
-      viaNode ? [props.binary, "transform-serve"] : ["transform-serve"],
-      {
-        cwd: props.cwd,
-        env: props.env,
-        stdio: ["pipe", "pipe", "pipe"],
-        windowsHide: true,
-      },
+    this.child = StartedChild.start(
+      () =>
+        start(
+          viaNode ? process.execPath : props.binary,
+          viaNode ? [props.binary, "transform-serve"] : ["transform-serve"],
+          {
+            cwd: props.cwd,
+            env: props.env,
+            stdio: ["pipe", "pipe", "pipe"],
+            windowsHide: true,
+          },
+        ),
+      true,
     );
-    for (const stream of [
-      this.child.stdin,
-      this.child.stdout,
-      this.child.stderr,
-    ]) {
-      // A dead host's pipes emit EPIPE or ECONNRESET; unhandled, Node would
-      // turn that into an uncaught exception in the consumer.
-      stream?.on("error", () => this.fail());
+    const { stdin, stdout, stderr } = this.child;
+    const fail = (): void => this.fail();
+    const drain = (): void => this.drain();
+    const { scope } = this;
+    for (const stream of [stdin, stdout, stderr])
+      scope.listen("pipe", stream, "error", fail);
+    if (this.child.process !== undefined) {
+      scope.listen("child", this.child.process, "error", fail);
+      scope.listen("child", this.child.process, "exit", drain);
+      scope.listen("child", this.child.process, "close", fail);
     }
-    this.hold(false);
-    this.child.on("error", () => this.fail());
-    this.child.on("exit", () => this.drain());
-    this.child.on("close", () => this.fail());
-    this.child.stdin?.on("close", () => this.drain());
+    scope.listen("pipe", stdin, "close", drain);
     for (const name of ["stdout", "stderr"] as const) {
       const stream = this.child[name];
       const ended = (): void => {
         if (this.pending?.[name].found) this.drain();
         else this.fail();
       };
-      stream?.on("end", ended);
-      stream?.on("close", ended);
-      stream?.on("data", (chunk: Buffer) => {
-        if (this.pending === undefined) return;
-        this.pending[name].push(chunk);
-        this.settle();
+      scope.listen("pipe", stream, "end", ended);
+      scope.listen("pipe", stream, "close", ended);
+      scope.listen("answer", stream, "data", (chunk: Buffer) => {
+        const { pending } = this;
+        if (pending === undefined) return;
+        pending[name].push(chunk);
+        this.settle(pending);
       });
     }
     if (
-      !this.child.stdin?.writable ||
-      !this.child.stdout?.readable ||
-      !this.child.stderr?.readable
+      this.child.refused ||
+      !stdin.writable ||
+      !stdout.readable ||
+      !stderr.readable
     )
       this.fail();
   }
@@ -132,7 +140,7 @@ export class ResidentTransformServeHost {
     const stdin = this.child.stdin;
     if (this.dead || this.pending !== undefined)
       return Promise.resolve(undefined);
-    if (!stdin?.writable) {
+    if (!stdin.writable) {
       this.fail();
       return Promise.resolve(undefined);
     }
@@ -147,8 +155,9 @@ export class ResidentTransformServeHost {
           Buffer.from(`ttsc-transform-serve:${nonce}\n`),
         ]),
         resolve,
+        // An awaited answer always arrives, and an idle host holds nobody.
+        leave: this.child.hold(),
       };
-      this.hold(true);
       try {
         const request = JSON.stringify({
           nonce,
@@ -200,9 +209,7 @@ export class ResidentTransformServeHost {
   }
 
   /** Resolve the pending generation once both of its frames arrived. */
-  private settle(): void {
-    const pending = this.pending;
-    if (pending === undefined) return;
+  private settle(pending: NonNullable<typeof this.pending>): void {
     if (!pending.stdout.found || !pending.stderr.found) return;
     const [markerAt, lineEnd] = pending.stdout.positions as [number, number];
     const errorEnd = pending.stderr.positions[0]!;
@@ -234,64 +241,29 @@ export class ResidentTransformServeHost {
       stderr: pending.stderr.bytes().subarray(0, errorEnd).toString("utf8"),
     };
     this.pending = undefined;
-    if (this.draining !== undefined) this.fail();
-    else this.hold(false);
+    pending.leave();
+    if (this.draining) this.fail();
     pending.resolve(answer);
   }
 
   /** A final frame may reach one pipe before its peer or after exit (#3232). */
   private drain(): void {
     if (this.pending === undefined) return this.fail();
-    this.draining ??= setTimeout(() => this.fail(), TERMINATION_GRACE_MS);
-  }
-
-  /**
-   * Keep the caller's event loop alive while a generation is pending, so an
-   * awaited answer always arrives, and release it while the host is idle.
-   */
-  private hold(pending: boolean): void {
-    for (const handle of [
-      this.child,
-      this.child.stdin,
-      this.child.stdout,
-      this.child.stderr,
-    ] as ({ ref?: () => void; unref?: () => void } | null)[]) {
-      if (pending) handle?.ref?.();
-      else handle?.unref?.();
-    }
+    if (this.draining) return;
+    this.draining = true;
+    this.scope.later("drain", () => this.fail(), TERMINATION_GRACE_MS, true);
   }
 
   /** Mark the host dead, stop it and resolve its pending generation undefined. */
   private fail(): void {
     if (this.dead) return;
     this.dead = true;
-    clearTimeout(this.draining);
-    this.draining = undefined;
+    this.scope.close();
     const pending = this.pending;
     this.pending = undefined;
-    this.hold(false);
     pending?.resolve(undefined);
-    this.child.stdin?.destroy();
-    this.child.stdout?.destroy();
-    this.child.stderr?.destroy();
-    if (this.child.exitCode !== null || this.child.signalCode !== null) return;
-    try {
-      this.child.kill();
-    } catch {
-      // Still attempt forced retirement if the host survives.
-    }
-    if (this.child.exitCode !== null || this.child.signalCode !== null) return;
-    const force = setTimeout(() => {
-      if (this.child.exitCode !== null || this.child.signalCode !== null)
-        return;
-      try {
-        this.child.kill("SIGKILL");
-      } catch {
-        // The process may have exited before the signal reached it.
-      }
-    }, TERMINATION_GRACE_MS);
-    force.unref();
-    this.child.once("exit", () => clearTimeout(force));
+    this.child.abandon();
+    this.child.stop(TERMINATION_GRACE_MS);
   }
 }
 export namespace ResidentTransformServeHost {
@@ -366,4 +338,7 @@ interface Pending {
   stderr: StreamSequenceSearch;
 
   resolve(answer: ResidentTransformServeHost.IAnswer | undefined): void;
+
+  /** Stops keeping this process alive for the answer. */
+  leave(): void;
 }

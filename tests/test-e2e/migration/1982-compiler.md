@@ -139,6 +139,8 @@ The Linux arm64 protocol registry requires separately recorded snapshot forwardi
 
 `compiler.loader-command-lifetimes` runs the original builtin Node peer and native containment controls on Linux arm64. `compiler.native-claim-recovery` uses the original holder and successor corpus on Windows. It stages only the native claim fixture and its producer. Both require candidate receipts.
 
+`compiler.mapped-drive-config` is new. On Windows it builds a project on a mapped network drive whose `@ttsc/banner` config is written in TypeScript. No unit crosses the network.
+
 The Linux arm64 protocol registry also runs the two original `test_testproject_exit_*` entry points. Each needs its own receipt for actual process-exit cleanup or the retention of unresolved inputs.
 
 The Windows observer originally started with empty module and object caches and tried downloading `golang.org/x/sys` despite a verified copy in the run's Go cache. The observer now shares those Go caches and builds its own source snapshot and executable.

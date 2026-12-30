@@ -7,6 +7,7 @@ import { normalizeGraphInputObservation } from "../../../../../packages/unplugin
 import { DEFAULT_FILESYSTEM_OPERATIONS } from "../../../../../packages/unplugin/src/core/transform/filesystem/DEFAULT_FILESYSTEM_OPERATIONS";
 import { createHostInputMutationTracker } from "../../../../../packages/unplugin/src/core/transform/tracker/createHostInputMutationTracker";
 import { trackedInputScope } from "../../../../../packages/unplugin/src/core/transform/tracker/trackedInputScope";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -96,92 +97,99 @@ export async function test_combined_input_observations_preserve_watch_dependenci
       mutation: true,
     },
   ];
+  const ledger = new TestFailureLedger();
   for (const row of rows) {
-    const observation = normalizeGraphInputObservation(row.observation);
-    assert.ok(observation, `${row.name}: compatible protocol observation`);
-    const listeners = new Map<
-      string,
-      (event: string, filename: string | null) => void
-    >();
-    const recursiveSubscriptions = new Set<string>();
-    const failKind =
-      row.name === "failed native kind preserves external subtree coverage";
-    let opened = 0;
-    let closed = 0;
-    const filesystem = {
-      ...DEFAULT_FILESYSTEM_OPERATIONS,
-      caseSensitive: () => true,
-      stat: (location: string) => {
-        if (failKind && location === row.input) {
-          throw Object.assign(new Error("authored kind observation failure"), {
-            code: "EIO",
-          });
+    await ledger.rowAsync(row.name, async () => {
+      const observation = normalizeGraphInputObservation(row.observation);
+      assert.ok(observation, `${row.name}: compatible protocol observation`);
+      const listeners = new Map<
+        string,
+        (event: string, filename: string | null) => void
+      >();
+      const recursiveSubscriptions = new Set<string>();
+      const failKind =
+        row.name === "failed native kind preserves external subtree coverage";
+      let opened = 0;
+      let closed = 0;
+      const filesystem = {
+        ...DEFAULT_FILESYSTEM_OPERATIONS,
+        caseSensitive: () => true,
+        stat: (location: string) => {
+          if (failKind && location === row.input) {
+            throw Object.assign(
+              new Error("authored kind observation failure"),
+              {
+                code: "EIO",
+              },
+            );
+          }
+          return DEFAULT_FILESYSTEM_OPERATIONS.stat(location);
+        },
+        watch: (
+          directory: string,
+          listener: (event: string, filename: string | null) => void,
+          _onError?: () => void,
+          recursive?: boolean,
+        ) => {
+          assert.equal(
+            fs.statSync(directory).isDirectory(),
+            true,
+            `${row.name}: watch requires directory`,
+          );
+          listeners.set(directory, listener);
+          if (recursive === true) recursiveSubscriptions.add(directory);
+          ++opened;
+          return {
+            close: () => {
+              ++closed;
+            },
+          };
+        },
+      };
+      const scope = trackedInputScope(row.input, observation, filesystem);
+      const tracker = await createHostInputMutationTracker(
+        [row.input],
+        filesystem,
+        new Set([row.input]),
+        "all",
+        undefined,
+        new Map([[row.input, scope]]),
+      );
+      try {
+        assert.equal(tracker.failed, false, row.name);
+        assert.equal(tracker.membershipChanged, false, row.name);
+        if (row.name === "failed read and nonempty directory listing") {
+          const parent = listeners.get(root);
+          assert.ok(parent, "directory replacement subscription");
+          parent("change", "listed");
+          assert.deepEqual(
+            [...tracker.changes],
+            [],
+            "listing is unchanged by directory own-content event",
+          );
+          assert.equal(tracker.membershipChanged, false);
         }
-        return DEFAULT_FILESYSTEM_OPERATIONS.stat(location);
-      },
-      watch: (
-        directory: string,
-        listener: (event: string, filename: string | null) => void,
-        _onError?: () => void,
-        recursive?: boolean,
-      ) => {
-        assert.equal(
-          fs.statSync(directory).isDirectory(),
-          true,
-          `${row.name}: watch requires directory`,
-        );
-        listeners.set(directory, listener);
-        if (recursive === true) recursiveSubscriptions.add(directory);
-        ++opened;
-        return {
-          close: () => {
-            ++closed;
-          },
-        };
-      },
-    };
-    const scope = trackedInputScope(row.input, observation, filesystem);
-    const tracker = await createHostInputMutationTracker(
-      [row.input],
-      filesystem,
-      new Set([row.input]),
-      "all",
-      undefined,
-      new Map([[row.input, scope]]),
-    );
-    try {
-      assert.equal(tracker.failed, false, row.name);
-      assert.equal(tracker.membershipChanged, false, row.name);
-      if (row.name === "failed read and nonempty directory listing") {
-        const parent = listeners.get(root);
-        assert.ok(parent, "directory replacement subscription");
-        parent("change", "listed");
+        const notify = listeners.get(row.directory);
+        assert.ok(notify, `${row.name}: actual notification coverage`);
+        if (failKind) {
+          assert.equal(
+            recursiveSubscriptions.has(row.directory),
+            true,
+            "nested event requires actual recursive subscription",
+          );
+        }
+        notify(row.event, row.filename);
         assert.deepEqual(
           [...tracker.changes],
-          [],
-          "listing is unchanged by directory own-content event",
+          [path.join(row.directory, row.filename)],
+          row.name,
         );
-        assert.equal(tracker.membershipChanged, false);
+        assert.equal(tracker.membershipChanged, row.mutation, row.name);
+      } finally {
+        tracker.close();
       }
-      const notify = listeners.get(row.directory);
-      assert.ok(notify, `${row.name}: actual notification coverage`);
-      if (failKind) {
-        assert.equal(
-          recursiveSubscriptions.has(row.directory),
-          true,
-          "nested event requires actual recursive subscription",
-        );
-      }
-      notify(row.event, row.filename);
-      assert.deepEqual(
-        [...tracker.changes],
-        [path.join(row.directory, row.filename)],
-        row.name,
-      );
-      assert.equal(tracker.membershipChanged, row.mutation, row.name);
-    } finally {
-      tracker.close();
-    }
-    assert.equal(closed, opened, `${row.name}: all acquired handles retired`);
+      assert.equal(closed, opened, `${row.name}: all acquired handles retired`);
+    });
   }
+  ledger.throwIfFailed("combined input observation watch rows failed");
 }

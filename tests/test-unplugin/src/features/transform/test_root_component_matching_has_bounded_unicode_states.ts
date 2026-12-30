@@ -1,19 +1,10 @@
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import path from "node:path";
 
-import { DEFAULT_FILESYSTEM_OPERATIONS } from "../../../../../packages/unplugin/src/core/transform/filesystem/DEFAULT_FILESYSTEM_OPERATIONS";
-import { isProjectWalkPath } from "../../../../../packages/unplugin/src/core/transform/project/isProjectWalkPath";
-import { reportsProgramMembership } from "../../../../../packages/unplugin/src/core/transform/project/reportsProgramMembership";
-import { walkProjectInputs } from "../../../../../packages/unplugin/src/core/transform/project/walkProjectInputs";
-import { matchesCachedSource } from "../../../../../packages/unplugin/src/core/transform/validation/matchesCachedSource";
 import type { ITtscProjectMembershipPolicy } from "../../../../../packages/unplugin/src/core/tsconfig/ITtscProjectMembershipPolicy";
 import { compile } from "../../../../../packages/unplugin/src/core/tsconfig/compile";
 import { matchesProjectRootFile } from "../../../../../packages/unplugin/src/core/tsconfig/matchesProjectRootFile";
 import { matchesRootComponent } from "../../../../../packages/unplugin/src/core/tsconfig/matchesRootComponent";
-import { selectReferencedProject } from "../../../../../packages/unplugin/src/core/tsconfig/selectReferencedProject";
-import { TestProject } from "../../../../utils/src/TestProject";
-import { observeValidationUnitGeneration } from "../../internal/transform-project-cache/observeValidationUnitGeneration";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 
 /**
  * Verifies root wildcards merge equivalent searches and preserve Unicode
@@ -27,15 +18,14 @@ import { observeValidationUnitGeneration } from "../../internal/transform-projec
  *    and the previous short-pattern regular-expression language.
  * 2. Count component literal comparisons on increasingly repeated stars, with both
  *    a matching suffix and a late missing suffix.
- * 3. Exercise walk/event admission, cached absence and referenced-project
- *    selection on one real project, then edit and restore its recorded input.
  *
- * @evidence contracts/testing.md#behavioral-verification Actual compile, matchesRootComponent and matchesProjectRootFile preserve wildcard, Unicode, literal, directory, hidden/package/min.js/JSON and alias answers. Real walk, membership event classification, cached-source validation and reference selection exercise the repeated-star policy through their owning APIs.
- * @evidence contracts/testing.md#independent-expectations Literal rows specify compiler-language answers, including one-code-point question marks and Unicode simple folding without normalization. A short-input legacy regexp oracle independently recognizes the former component language; it is never used on adversarial long patterns. Counted RegExp subclasses delegate literal comparison while observing calls, and the token-times-code-point upper bound follows finite distinct positions rather than observed timing. Literal planted membership and referenced config names prescribe consumer results; filesystem captures supply setup evidence only.
- * @evidence contracts/testing.md#distinguishing-cases Positive and late-negative repeated-star cases span four pattern sizes; empty matches, consecutive stars, escaped metacharacters, astral/lone-surrogate/combining text, case folding, full-string anchors, hidden/package/minified/JSON rules, recursive and implicit directories, root aliases, unknown policies and invalid trailing recursion have adjacent controls. Recorded source edits reject cached absence and restoration recovers it.
- * @evidence contracts/testing.md#execution-ownership One source unit owns a temporary native project and direct policy/validation calls. Counted literal RegExp instances are authored subclasses, not mutations of foreign methods or globals. The handwritten successful envelope is consumer input, not a compiler execution or emulation; no installation, native build, compiler or watch broker runs.
+ * @evidence contracts/testing.md#behavioral-verification Actual compile, matchesRootComponent and matchesProjectRootFile preserve wildcard, Unicode, literal, directory, hidden/package/min.js/JSON and alias answers.
+ * @evidence contracts/testing.md#independent-expectations Literal rows specify compiler-language answers, including one-code-point question marks and Unicode simple folding without normalization. A short-input legacy regexp oracle independently recognizes the former component language; it is never used on adversarial long patterns. Counted RegExp subclasses delegate literal comparison while observing calls, and the token-times-code-point upper bound follows finite distinct positions rather than observed timing.
+ * @evidence contracts/testing.md#distinguishing-cases Positive and late-negative repeated-star cases span four pattern sizes; empty matches, consecutive stars, escaped metacharacters, astral/lone-surrogate/combining text, case folding, full-string anchors, hidden/package/minified/JSON rules, recursive and implicit directories, root aliases, unknown policies and invalid trailing recursion have adjacent controls.
+ * @evidence contracts/testing.md#execution-ownership One source unit calls the matcher on literal patterns and names, without files. Counted literal RegExp instances are authored subclasses, not mutations of foreign methods or globals. The readers of a pattern are owned by test_a_repeated_star_pattern_decides_alike_for_every_reader.
  */
 export function test_root_component_matching_has_bounded_unicode_states(): void {
+  const ledger = new TestFailureLedger();
   for (const platform of ["linux", "win32"] as const) {
     const base = platform === "win32" ? "C:/project" : "/project";
     const policy = (
@@ -87,88 +77,59 @@ export function test_root_component_matching_has_bounded_unicode_states(): void 
       ["*.json", "data.json", true, true],
     ];
     for (const [spec, name, sensitive, expected] of rows)
-      assert.equal(
-        matchesProjectRootFile(
-          `${base}/${name}`,
-          policy([spec], sensitive),
-          false,
-          platform,
-        ),
-        expected,
+      ledger.row(
         `${platform} ${spec} ${JSON.stringify(name)} sensitive=${sensitive}`,
+        () =>
+          assert.equal(
+            matchesProjectRootFile(
+              `${base}/${name}`,
+              policy([spec], sensitive),
+              false,
+              platform,
+            ),
+            expected,
+          ),
       );
-    assert.equal(
-      matchesProjectRootFile(
-        `${base}/literal*?.json`,
-        policy([], false, ["literal*?.json"]),
-        false,
-        platform,
-      ),
-      true,
-    );
-    assert.equal(
-      matchesProjectRootFile(
-        `${base}/literalXX.json`,
-        policy([], false, ["literal*?.json"]),
-        false,
-        platform,
-      ),
-      false,
-    );
-    assert.equal(
-      matchesProjectRootFile(
-        `${base}/artifact.ts`,
-        policy(["*.ts"], true),
-        true,
-        platform,
-      ),
-      false,
-    );
-    assert.equal(
-      matchesProjectRootFile(
-        `${base}/lib`,
-        policy(["lib"], true),
-        true,
-        platform,
-      ),
-      true,
-    );
-    assert.equal(compile(`${base}/**`, false, true, platform), undefined);
-    assert.equal(
-      matchesProjectRootFile(
-        `${base}/anything.ts`,
-        { ...policy([], true), rootFileSpecs: undefined },
-        false,
-        platform,
-      ),
-      true,
-    );
-    const aliases = policy(["src/*a*b.ts"], true);
+    const listed = policy([], false, ["literal*?.json"]);
+    const linked = policy(["src/*a*b.ts"], true);
     const physical = `${base}-physical`;
     const aliased = {
-      ...aliases,
+      ...linked,
       rootFileSpecs: {
-        ...aliases.rootFileSpecs!,
+        ...linked.rootFileSpecs!,
         root: { path: base, realpath: physical },
       },
     };
-    assert.equal(
-      matchesProjectRootFile(
-        `${physical}/src/aaab.ts`,
-        aliased,
+    const unknown = { ...policy([], true), rootFileSpecs: undefined };
+    for (const [name, file, admission, directory, expected] of [
+      ["a listed name", `${base}/literal*?.json`, listed, false, true],
+      ["no wildcard in files", `${base}/literalXX.json`, listed, false, false],
+      [
+        "a folder named as a file pattern",
+        `${base}/artifact.ts`,
+        policy(["*.ts"], true),
+        true,
         false,
-        platform,
-      ),
-      true,
-    );
-    assert.equal(
-      matchesProjectRootFile(
+      ],
+      ["an included folder", `${base}/lib`, policy(["lib"], true), true, true],
+      ["an unknown policy", `${base}/anything.ts`, unknown, false, true],
+      ["a physical name", `${physical}/src/aaab.ts`, aliased, false, true],
+      [
+        "a missed physical name",
         `${physical}/src/aaa.ts`,
         aliased,
         false,
-        platform,
-      ),
-      false,
+        false,
+      ],
+    ] as const)
+      ledger.row(`${platform} ${name}`, () =>
+        assert.equal(
+          matchesProjectRootFile(file, admission, directory, platform),
+          expected,
+        ),
+      );
+    ledger.row(`${platform} a trailing recursion`, () =>
+      assert.equal(compile(`${base}/**`, false, true, platform), undefined),
     );
 
     for (const sensitive of [true, false])
@@ -202,16 +163,6 @@ export function test_root_component_matching_has_bounded_unicode_states(): void 
           "\ud800",
           "e\u0301",
         ]) {
-          const pattern = compile(
-            `${base}/${spec}`,
-            false,
-            sensitive,
-            platform,
-          )!;
-          const component = pattern.components.at(-1)!;
-          assert.notEqual(typeof component, "string");
-          if (typeof component === "string")
-            throw new Error("Expected a wildcard component");
           const escaped = [...spec]
             .map((char) =>
               char === "*"
@@ -225,10 +176,22 @@ export function test_root_component_matching_has_bounded_unicode_states(): void 
             `^${spec.startsWith("*") || spec.startsWith("?") ? "(?!\\.)" : ""}${escaped}$`,
             sensitive ? "u" : "iu",
           );
-          assert.equal(
-            matchesRootComponent(name, component.expression),
-            reference.test(name),
-            `${platform} ${spec} ${JSON.stringify(name)}`,
+          ledger.row(
+            `${platform} component ${spec} ${JSON.stringify(name)} sensitive=${sensitive}`,
+            () => {
+              const component = compile(
+                `${base}/${spec}`,
+                false,
+                sensitive,
+                platform,
+              )!.components.at(-1)!;
+              if (typeof component === "string")
+                throw new Error("Expected a wildcard component");
+              assert.equal(
+                matchesRootComponent(name, component.expression),
+                reference.test(name),
+              );
+            },
           );
         }
   }
@@ -248,15 +211,16 @@ export function test_root_component_matching_has_bounded_unicode_states(): void 
     for (const [candidate, expected] of [
       [`${"a".repeat(128)}b`, true],
       ["a".repeat(128), false],
-    ] as const) {
-      comparisons = 0;
-      assert.equal(matchesRootComponent(candidate, tokens), expected);
-      assert.ok(comparisons > 0);
-      assert.ok(
-        comparisons <= tokens.length * [...candidate].length,
-        `literal comparisons ${comparisons} exceed the token/character bound`,
-      );
-    }
+    ] as const)
+      ledger.row(`${stars} stars against a name: ${expected}`, () => {
+        comparisons = 0;
+        assert.equal(matchesRootComponent(candidate, tokens), expected);
+        assert.ok(comparisons > 0);
+        assert.ok(
+          comparisons <= tokens.length * [...candidate].length,
+          `literal comparisons ${comparisons} exceed the token/character bound`,
+        );
+      });
     const policy: ITtscProjectMembershipPolicy = {
       rootFileSpecs: {
         files: [],
@@ -267,122 +231,16 @@ export function test_root_component_matching_has_bounded_unicode_states(): void 
       sources: [],
       useCaseSensitiveFileNames: true,
     };
-    assert.equal(
-      matchesProjectRootFile(
-        `/project/${"a".repeat(128)}b.ts`,
-        policy,
-        false,
-        "linux",
-      ),
-      true,
-    );
-    assert.equal(
-      matchesProjectRootFile(
-        `/project/${"a".repeat(128)}.ts`,
-        policy,
-        false,
-        "linux",
-      ),
-      false,
-    );
+    for (const [name, expected] of [
+      [`${"a".repeat(128)}b.ts`, true],
+      [`${"a".repeat(128)}.ts`, false],
+    ] as const)
+      ledger.row(`${stars} stars in an include: ${expected}`, () =>
+        assert.equal(
+          matchesProjectRootFile(`/project/${name}`, policy, false, "linux"),
+          expected,
+        ),
+      );
   }
-
-  const root = fs.realpathSync.native(
-    TestProject.tmpdir("ttsc-bounded-root-component-"),
-  );
-  const admitted = `${"a".repeat(30)}b.ts`;
-  const rejected = `${"a".repeat(30)}.ts`;
-  const source = "export const value = 1;\n";
-  const config = JSON.stringify({ include: [`src/${"*a".repeat(12)}b.ts`] });
-  TestProject.writeFiles(root, {
-    [`src/${admitted}`]: source,
-    [`src/${rejected}`]: "export const unrelated = 1;\n",
-    "tsconfig.json": config,
-    "solution.json": JSON.stringify({
-      files: [],
-      references: [{ path: "./declines.json" }, { path: "./tsconfig.json" }],
-    }),
-    "declines.json": JSON.stringify({
-      include: [`src/${"*a".repeat(12)}z.ts`],
-    }),
-  });
-  const cached = observeValidationUnitGeneration(root, {
-    type: "success",
-    typescript: { [`src/${admitted}`]: source },
-  });
-  const included = path.join(root, "src", admitted);
-  const excluded = path.join(root, "src", rejected);
-  assert.deepEqual(
-    walkProjectInputs(
-      root,
-      DEFAULT_FILESYSTEM_OPERATIONS,
-      cached.membershipPolicy,
-    ).files,
-    [included],
-  );
-  for (const [file, expected] of [
-    [included, true],
-    [excluded, false],
-  ] as const) {
-    assert.equal(
-      isProjectWalkPath(
-        root,
-        file,
-        undefined,
-        DEFAULT_FILESYSTEM_OPERATIONS,
-        cached.membershipPolicy,
-      ),
-      expected,
-    );
-    assert.equal(
-      reportsProgramMembership(
-        root,
-        file,
-        path.basename(file),
-        cached.membershipPolicy,
-        DEFAULT_FILESYSTEM_OPERATIONS,
-      ),
-      expected,
-    );
-  }
-  assert.equal(
-    matchesCachedSource(
-      cached,
-      excluded,
-      fs.readFileSync(excluded, "utf8"),
-      undefined,
-    ),
-    true,
-  );
-  fs.writeFileSync(included, "export const value = 2;\n");
-  assert.equal(
-    matchesCachedSource(
-      cached,
-      excluded,
-      fs.readFileSync(excluded, "utf8"),
-      undefined,
-    ),
-    false,
-  );
-  fs.writeFileSync(included, source);
-  assert.equal(
-    matchesCachedSource(
-      cached,
-      excluded,
-      fs.readFileSync(excluded, "utf8"),
-      undefined,
-    ),
-    true,
-  );
-  const selection = selectReferencedProject(
-    included,
-    path.join(root, "solution.json"),
-  );
-  assert.equal(selection.tsconfig, path.join(root, "tsconfig.json"));
-  assert.ok(selection.consulted.includes(path.join(root, "declines.json")));
-  assert.equal(
-    selectReferencedProject(excluded, path.join(root, "solution.json"))
-      .tsconfig,
-    path.join(root, "solution.json"),
-  );
+  ledger.throwIfFailed("the language of an include pattern");
 }

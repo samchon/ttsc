@@ -7,12 +7,15 @@ import type {
 import {
   compilerEnvironment,
   resolveCompilerEnvironment,
-  watchInputEvidenceMatchesBaseline,
+  watchInputEvidenceHolds,
 } from "@ttsc/unplugin/api";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { createHash } from "node:crypto";
 import path from "node:path";
-import { windowsEnvironmentNames } from "ttsc/internal/compiler-input";
+import {
+  EnvironmentInputDigests,
+  nativeEnvironmentName,
+  windowsEnvironmentNames,
+} from "ttsc/internal/compiler-input";
 
 /** Config field carrying the wrapped worker transformer path to the adapter. */
 export const ORIGINAL_WORKER_TRANSFORMER_KEY =
@@ -109,6 +112,9 @@ export interface TransformEvidenceRound {
   /** Current baseline of an input with the facts its evidence needs. */
   observe: ReturnType<WatchInputWitnesses["round"]>;
 
+  /** The system whose rule for variable names applies; the running one. */
+  platform?: NodeJS.Platform;
+
   /** The environment the digests are read from. */
   variables: NodeJS.ProcessEnv;
 
@@ -128,22 +134,15 @@ type CaptureOptions = NonNullable<
 
 const slots = new AsyncLocalStorage<EvidenceSlot>();
 
-function nativeEnvironmentName(name: string): string {
-  return process.platform === "win32" ? name.toUpperCase() : name;
-}
-
-function environmentValueDigest(value: string | null): string {
-  return createHash("sha256").update(JSON.stringify(value)).digest("hex");
-}
-
 function environmentDigests(
   environmentInputs: Readonly<Record<string, string | null>> | undefined,
+  platform: NodeJS.Platform | undefined,
 ): Record<string, string> {
   if (environmentInputs === undefined) return {};
   return Object.fromEntries(
     Object.entries(environmentInputs).map(([name, value]) => [
-      nativeEnvironmentName(name),
-      environmentValueDigest(value),
+      nativeEnvironmentName(name, platform),
+      EnvironmentInputDigests.digest(value),
     ]),
   );
 }
@@ -159,7 +158,7 @@ function currentEnvironmentDigest(
     // Only this channel changes under an explicit invocation permission.
     // Resolve it lazily without copying unrelated process variables (#2185).
     const key =
-      process.platform === "win32"
+      (round.platform ?? process.platform) === "win32"
         ? (round.windowsNames ??= windowsEnvironmentNames(round.variables)).get(
             name,
           )
@@ -174,7 +173,7 @@ function currentEnvironmentDigest(
             TTSC_TSGO_ARGS: inherited,
           }).TTSC_TSGO_ARGS
         : inherited;
-    digest = environmentValueDigest(value ?? null);
+    digest = EnvironmentInputDigests.digest(value ?? null);
     round.environment.set(name, digest);
   }
   return digest;
@@ -193,10 +192,16 @@ function captureOptions(
     directoryLinks,
     nativePredicates = [],
   } = state.observation;
+  const predicateKinds =
+    nativePredicates.length === 0
+      ? []
+      : nativePredicates.length === 1
+        ? [nativePredicates[0]!.kind]
+        : [...new Set(nativePredicates.map(({ kind }) => kind))];
   return {
     accessibleEntries:
       accessibleEntries !== undefined || directoryLinks !== undefined,
-    nativePredicates: [...new Set(nativePredicates.map(({ kind }) => kind))],
+    nativePredicates: predicateKinds,
   };
 }
 
@@ -220,7 +225,7 @@ function inputHolds(
   const baseline = round.observe(input.file, options);
   return (
     baseline !== undefined &&
-    watchInputEvidenceMatchesBaseline(input.evidence, baseline)
+    watchInputEvidenceHolds(input.file, input.evidence, baseline)
   );
 }
 
@@ -243,7 +248,7 @@ function storedEvidence(
  * @evidence contracts/common.md#clear-and-simple-design Converts one callback batch and optional environment read map into the fixed transport shape.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Missing inputs remain an empty list and volatility remains an explicit refusal flag rather than an inferred cache decision.
  * @evidence contracts/common.md#meaningful-documentation Native prose states the callback batch, environment digest and volatility inputs.
- * @evidence contracts/portability.md#os-neutral-implementation Environment names use the same native canonicalization as the Metro fingerprint; no path is rewritten here.
+ * @evidence contracts/portability.md#os-neutral-implementation Environment names use the native canonicalization that the comparison uses; no path is rewritten here.
  * @evidence contracts/performance.md#efficient-algorithms Maps each supplied input and environment entry once in linear time.
  * @evidence contracts/performance.md#reuse-equivalent-work Records the exact facts a later cache read will need to validate before reuse.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Transfers one input array and digest map to the caller without retaining shared state.
@@ -253,6 +258,8 @@ export function buildTransformEvidence(
   environmentInputs: Readonly<Record<string, string | null>> | undefined,
   volatile = false,
   wholeEnvironment?: string,
+  /** The system whose rule for variable names applies; the running one. */
+  platform?: NodeJS.Platform,
 ): TransformEvidence {
   return {
     version: 1,
@@ -263,7 +270,7 @@ export function buildTransformEvidence(
         ? {}
         : { evidence: storedEvidence(input.evidence) }),
     })),
-    environment: environmentDigests(environmentInputs),
+    environment: environmentDigests(environmentInputs, platform),
     ...(wholeEnvironment === undefined ? {} : { wholeEnvironment }),
   };
 }
@@ -287,26 +294,34 @@ export function validateTransformEvidence(
   runExternalCode?: boolean,
 ): boolean {
   try {
-    return (
-      (evidence.wholeEnvironment === undefined ||
-        evidence.wholeEnvironment ===
-          (round.wholeEnvironment ??= compilerEnvironment.whole(
-            resolveCompilerEnvironment(runExternalCode, round.variables),
-          ))) &&
-      Object.entries(evidence.environment).every(
-        ([name, digest]) =>
-          nativeEnvironmentName(name) === name &&
-          currentEnvironmentDigest(name, round, runExternalCode) === digest,
-      ) &&
-      evidence.inputs.every((input) => {
-        let verdict = round.verdicts.get(input);
-        if (verdict === undefined) {
-          verdict = inputHolds(input, round);
-          round.verdicts.set(input, verdict);
-        }
-        return verdict;
-      })
-    );
+    if (
+      evidence.wholeEnvironment !== undefined &&
+      evidence.wholeEnvironment !==
+        (round.wholeEnvironment ??= compilerEnvironment.whole(
+          resolveCompilerEnvironment(runExternalCode, round.variables),
+          round.platform,
+        ))
+    ) {
+      return false;
+    }
+    for (const name in evidence.environment) {
+      if (
+        Object.hasOwn(evidence.environment, name) &&
+        (nativeEnvironmentName(name, round.platform) !== name ||
+          currentEnvironmentDigest(name, round, runExternalCode) !==
+            evidence.environment[name])
+      ) {
+        return false;
+      }
+    }
+    return evidence.inputs.every((input) => {
+      let verdict = round.verdicts.get(input);
+      if (verdict === undefined) {
+        verdict = inputHolds(input, round);
+        round.verdicts.set(input, verdict);
+      }
+      return verdict;
+    });
   } catch {
     // A malformed fact proves nothing.
     return false;

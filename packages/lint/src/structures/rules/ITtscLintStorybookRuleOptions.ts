@@ -16,7 +16,8 @@
 export interface ITtscLintStorybookNoUninstalledAddonsRuleOptions {
   /**
    * Explicit `package.json` path used to validate configured Storybook addons.
-   * When omitted, the rule walks upward from the linted config file.
+   * A relative path starts at the project directory. When omitted, the rule
+   * walks upward from the linted config file.
    */
   packageJsonLocation?: string;
 

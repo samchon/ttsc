@@ -24,10 +24,11 @@ import (
 //  3. Begin two requests with TEMP on the project's device and on another one,
 //     the clock turned back between them. Only the second needs the installation.
 //  4. Offer a clock directory everybody can write to, and one that is a link.
+//  5. Offer no temporary directory, and a file in the place of one.
 //
 // @evidence contracts/testing.md#behavioral-verification The real witness's begin mints its references through the filesystem, and the test reads the resulting directories.
 // @evidence contracts/testing.md#independent-expectations The repository marker and the two TEMP placements of the fixture decide each expected listing, without consulting the selector under test.
-// @evidence contracts/testing.md#distinguishing-cases A TEMP inside the repository but outside the root, which the previous root-only check accepted, contrasts with an external TEMP that must still serve as the clock parent.
+// @evidence contracts/testing.md#distinguishing-cases A TEMP inside the repository but outside the root, which the previous root-only check accepted, contrasts with an external TEMP that must still serve as the clock parent. Without a usable parent no clock exists.
 // @evidence contracts/testing.md#execution-ownership The test runs in process and starts nothing. Each session is given its temporary directories, so the environment of the test process and the directory all processes share stay untouched.
 func TestDiskWitnessKeepsClockProbesOutOfTheRepository(t *testing.T) {
   base, err := filepath.EvalSymlinks(t.TempDir())
@@ -120,5 +121,16 @@ func TestDiskWitnessKeepsClockProbesOutOfTheRepository(t *testing.T) {
   createAuxiliaryDirectoryLink(t, outside, filepath.Join(linked, name))
   if directory := temporaryClockDirectory(linked); directory != "" {
     t.Errorf("a link was trusted as the clock directory: %s", directory)
+  }
+
+  // No folder can hold one.
+  file := filepath.Join(base, "file")
+  if err := os.WriteFile(file, nil, 0o644); err != nil {
+    t.Fatal(err)
+  }
+  for _, parent := range []string{temporaryClockParent(root, nil), file} {
+    if directory := temporaryClockDirectory(parent); directory != "" {
+      t.Errorf("%q holds the clock directory %s", parent, directory)
+    }
   }
 }

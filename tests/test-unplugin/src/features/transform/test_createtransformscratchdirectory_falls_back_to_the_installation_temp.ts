@@ -24,7 +24,7 @@ import { withoutSystemTemp } from "../../../../utils/src/withoutSystemTemp";
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the production allocator inside the SDK's project-root scope and asserts the created scratch's parent, spelling and the untouched project.
  * @evidence contracts/testing.md#independent-expectations The documented `node_modules/.cache/ttsc/temp` layout below the fixture's installation defines the expected parent.
- * @evidence contracts/testing.md#distinguishing-cases A work tree whose system temporary directories are all project roots. Scratch outside the project is owned by test_generated_tsconfig_preserves_alias_and_plugin_option_boundaries, and siblings the private directory must not admit by test_systemtempoutsideproject_ends_with_the_installation_temp.
+ * @evidence contracts/testing.md#distinguishing-cases A work tree whose system temporary directories are all project roots. Scratch outside the project is owned by test_the_scratch_of_a_compile_lies_outside_every_project, and siblings the private directory must not admit by test_systemtempoutsideproject_ends_with_the_installation_temp.
  * @evidence contracts/testing.md#execution-ownership A unit test that calls repository source in-process on its own temporary tree and removes the scratch it created.
  */
 export function test_createtransformscratchdirectory_falls_back_to_the_installation_temp(): void {

@@ -10,12 +10,12 @@ import (
 // into the engine's dispatch table and produce zero findings.
 //
 // SeverityOff is the explicit dispatch opt-out value. Like omitting a rule,
-// it must not appear in EnabledRules() or fire. Declared options are still
+// it must not appear among the enabled rules or fire. Declared options are still
 // validated separately. This pins the severity-filter in NewEngine so a refactor that changes the
 // sentinel from 0 to some other value still needs to update the filter consistently.
 //
 // 1. Build an engine with noVar configured as SeverityOff.
-// 2. Assert EnabledRules() is empty (no active rules).
+// 2. Assert that no rule is enabled.
 // 3. Parse a source file with a var statement and assert zero findings.
 //
 // @evidence contracts/testing.md#behavioral-verification An off no-var configuration has no active rules and returns no findings for a var statement, while the same source with error severity reports one no-var error.
@@ -26,8 +26,8 @@ func TestEngineSkipsOffRules(t *testing.T) {
   engine := NewEngine(RuleConfig{
     "no-var": SeverityOff,
   })
-  if len(engine.EnabledRules()) != 0 {
-    t.Fatalf("want 0 enabled, got %d", len(engine.EnabledRules()))
+  if len(engine.enabled) != 0 {
+    t.Fatalf("want 0 enabled, got %d", len(engine.enabled))
   }
   file := parseTS(t, "var a = 1;")
   findings := engine.Run([]*shimast.SourceFile{file}, nil)

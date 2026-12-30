@@ -62,7 +62,7 @@ func TestTestingLibraryRulesFollowTheValueOfAnExpression(t *testing.T) {
     {"prefer-query-by-disappearance", library + "waitFor(() => expect(screen.getByText('a')).toBeNull()); waitFor(() => expect(screen.getByText('b')).toBeTruthy());", []string{"waitFor"}},
 
     {"prefer-screen-queries", library + "render(<A />).getByText('a'); within(b).getByText('c'); screen.getByText('d');", []string{"render(<A />).getByText('a')"}},
-    {"prefer-user-event", library + "fireEvent(a, b); fireEvent.click(c); other.fireEvent(d);", []string{"fireEvent(a, b)", "fireEvent.click(c)"}},
+    {"prefer-user-event", library + "fireEvent.click(c); rtl.click(d); other.fireEvent.click(d);", []string{"fireEvent.click(c)"}},
     {"no-await-sync-events", library + "async function t() { await fireEvent(a, b); await other.click(c); }", []string{"fireEvent(a, b)"}},
     {"no-manual-cleanup", library + "server.cleanup(); cleanup(); { const cleanup = g(); cleanup(1); }", []string{"cleanup()"}},
     {"no-render-in-lifecycle", library + "beforeEach(() => { root.render(<A />); render(<B />); }); test('t', () => { render(<C />); });", []string{"render(<B />)"}},
@@ -75,7 +75,7 @@ func TestTestingLibraryRulesFollowTheValueOfAnExpression(t *testing.T) {
 
     {"no-node-access", library + "async function t() { const a = screen.getByText('a'); a.parentElement; (await screen.findByText('b')).firstChild; screen.getByText('c')!.children; (screen.getByText('d') as any).nextSibling; screen.getAllByText('e')[0].closest('f'); }", []string{"a.parentElement", "(await screen.findByText('b')).firstChild", "screen.getByText('c')!.children", "(screen.getByText('d') as any).nextSibling", "screen.getAllByText('e')[0].closest"}},
     {"no-node-access", library + "document.body.firstChild; let a = screen.getByText('a'); a = document.body; a.firstChild; screen.getAllByText('b').children;", nil},
-    {"no-container", library + "const view = render(<A />); view.container.querySelector('a'); const { container: root } = view; root.getElementById('b'); document.querySelector('c'); const { container } = docker;", []string{"container: root", "view.container.querySelector('a')", "root.getElementById('b')"}},
+    {"no-container", library + "const view = render(<A />); view.container.querySelector('a'); const { container: root } = view; root.getElementById('b'); document.querySelector('c'); const { container } = docker;", []string{"view.container.querySelector('a')", "root.getElementById('b')"}},
     {"render-result-naming-convention", library + "async function t() { const view = render(<A />); const wrapper = await render(<B />); const c = other.render(<C />); }", []string{"wrapper"}},
   } {
     if got := run(row.rule, "", "/virtual/main.tsx", row.source); !reflect.DeepEqual(got, row.want) {
@@ -89,8 +89,8 @@ func TestTestingLibraryRulesFollowTheValueOfAnExpression(t *testing.T) {
     want             []string
   }{
     {"/virtual/Button.tsx", `const a = <p data-testid="Button__x" />; const b = <p data-testid="Bad" />; const c = <p data-testid={"Bad"} />;`, []string{`data-testid="Bad"`}},
-    // The brackets of a route file are text, not a class of characters.
-    {"/virtual/[id].tsx", `const a = <p data-testid="[id]__x" />; const b = <p data-testid="i__x" />;`, []string{`data-testid="i__x"`}},
+    // The brackets of a route file are no class of characters.
+    {"/virtual/[id].tsx", `const a = <p data-testid="__x" />; const b = <p data-testid="i__x" />; const c = <p data-testid="[id]__x" />;`, []string{`data-testid="__x"`, `data-testid="i__x"`}},
   } {
     if got := run("consistent-data-testid", pattern, row.fileName, row.source); !reflect.DeepEqual(got, row.want) {
       t.Errorf("consistent-data-testid on %q in %s reports %q, want %q", row.source, row.fileName, got, row.want)

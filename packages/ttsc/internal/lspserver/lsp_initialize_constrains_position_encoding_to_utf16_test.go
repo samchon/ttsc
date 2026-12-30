@@ -25,9 +25,9 @@ import (
 //     envelope are returned unchanged.
 //  3. Drive the actual buffered pump and assert the emitted offer is UTF-16.
 //
-// @evidence contracts/testing.md#behavioral-verification Actual constrainInitializePositionEncoding rewrites three authored offers to the literal UTF16 singleton, preserves selected decoded sibling values and returns seven quiet-case bodies byte for byte. The framed pump emits UTF16 and returns ErrFrameClosed. Actual Proxy.Run before initialize returns nil with empty editor bytes and closes the owned upstream io.Pipe writer so its reader observes EOF; no upstream process consumes bytes here.
+// @evidence contracts/testing.md#behavioral-verification Actual constrainInitializePositionEncoding rewrites three authored offers to the literal UTF16 singleton, preserves selected decoded sibling values and returns ten quiet-case bodies byte for byte. The framed pump emits UTF16 and returns ErrFrameClosed. Actual Proxy.Run before initialize returns nil with empty editor bytes and closes the owned upstream io.Pipe writer so its reader observes EOF; no upstream process consumes bytes here.
 // @evidence contracts/testing.md#independent-expectations Expected offer values, selected sibling values and EOF sentinel are independent literals; pass-through cases compare to their original authored bytes. Rewritten-frame byte identity and unlisted sibling fields are not asserted.
-// @evidence contracts/testing.md#distinguishing-cases UTF8+UTF16, UTF8-only and UTF32+UTF8 offers change; UTF16-only, missing/null/empty offer, missing general capabilities, another method and an initialize notification pass through. Shared branches are not claimed as ten distinct algorithms.
+// @evidence contracts/testing.md#distinguishing-cases UTF8+UTF16, UTF8-only and UTF32+UTF8 offers change; UTF16-only, missing/null/empty offer, missing general capabilities, params and offers of another shape, another method and an initialize notification pass through. Shared branches are not claimed as distinct algorithms.
 // @evidence contracts/testing.md#execution-ownership This Go unit directly invokes the actual constraint and actual framed editor-to-upstream pump through supported streams, then decodes returned frames. The empty-stream group runs actual Proxy.Run with owned io.Pipe endpoints and no supplied peer responses to verify EOF closure/returned nil; it authenticates no OS child or initialized server. No compiler, native process, installed consumer, product host or editor runs.
 func TestLSPInitializeConstrainsPositionEncodingToUTF16(t *testing.T) {
   const offeringUTF8 = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":` +
@@ -83,6 +83,18 @@ func TestLSPInitializeConstrainsPositionEncodingToUTF16(t *testing.T) {
     {
       name: "no general capabilities at all",
       body: `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{}}}`,
+    },
+    {
+      name: "params that are no object",
+      body: `{"jsonrpc":"2.0","id":1,"method":"initialize","params":["utf-8"]}`,
+    },
+    {
+      name: "no capabilities at all",
+      body: `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"processId":1}}`,
+    },
+    {
+      name: "an offer that is no list",
+      body: `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{"general":{"positionEncodings":"utf-8"}}}}`,
     },
     {
       name: "a later request is never rewritten",

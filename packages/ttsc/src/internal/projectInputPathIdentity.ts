@@ -3,10 +3,10 @@
  *
  * The filesystem-identity rules that decide when two spellings name one file
  * (Windows 8.3 names, symlinks and junctions, per-directory case sensitivity,
- * extended-length prefixes) are shared by the compiler host, the watch
- * launcher, the LSP host, `@ttsc/unplugin`, and the VS Code extension. This
- * barrel is the one module path those consumers import, so the implementation
- * can keep one declaration per file below `pathIdentity/`.
+ * extended-length prefixes, mapped network drives) are shared by the compiler
+ * host, the watch launcher, the LSP host, `@ttsc/unplugin`, and the VS Code
+ * extension. This barrel is the one module path those consumers import, so the
+ * implementation can keep one declaration per file below `pathIdentity/`.
  *
  * It also carries the compiler's own answer to which spelling of a selected
  * project is the one its Program and its plugins see, `resolveProjectIdentity`,
@@ -21,6 +21,7 @@ export * from "./pathIdentity/createFilesystemPathIdentityContext";
 export * from "./pathIdentity/filesystemPathIdentityKey";
 export * from "./pathIdentity/foldAsciiCase";
 export * from "./pathIdentity/isFilesystemPathIdentityWithin";
+export * from "./pathIdentity/nativeRealpath";
 export * from "./pathIdentity/resolveFilesystemPath";
 export * from "./pathIdentity/ProjectInputPathIdentity";
 export * from "./pathIdentity/ProjectInputPathIdentityOperations";

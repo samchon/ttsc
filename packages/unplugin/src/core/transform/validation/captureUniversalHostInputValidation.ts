@@ -1,4 +1,5 @@
 import path from "node:path";
+import { isMissingPathError } from "ttsc/internal/missing-path";
 import { PluginBuildEnvironmentWitness } from "ttsc/plugin-source";
 
 import type { TtscCachedProjectTransform } from "../cache/TtscCachedProjectTransform";
@@ -292,8 +293,7 @@ export function captureUniversalHostInputValidation(
       try {
         filesystem.stat(input);
       } catch (error) {
-        const code = (error as NodeJS.ErrnoException).code;
-        absent = code === "ENOENT" || code === "ENOTDIR";
+        absent = isMissingPathError(error);
       }
       if (absent) validation.directMissing!.add(absoluteInput);
       else {
@@ -316,8 +316,7 @@ export function captureUniversalHostInputValidation(
     try {
       filesystem.stat(pathApi.join(probe.directory, probe.name));
     } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
-      absent = code === "ENOENT" || code === "ENOTDIR";
+      absent = isMissingPathError(error);
     }
     if (!absent) {
       recordGenerationProofFailure(failures, {

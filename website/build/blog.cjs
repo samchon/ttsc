@@ -17,7 +17,7 @@ const escapeXml = (value) =>
 const posts = readBlogPosts().map((post) => ({
   title: post.frontMatter.title ?? post.slug,
   description: post.frontMatter.description ?? "",
-  date: post.frontMatter.date ?? new Date().toISOString().slice(0, 10),
+  date: post.frontMatter.date,
   slug: post.slug,
 }));
 

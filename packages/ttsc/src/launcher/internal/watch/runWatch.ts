@@ -4,12 +4,13 @@ import { ResidentCheckProcessPool } from "../../../compiler/internal/ResidentChe
 import { ResidentCheckWatchSession } from "../../../compiler/internal/build/ResidentCheckWatchSession";
 import { CompilerProjectSelection } from "../../../compiler/internal/project/CompilerProjectSelection";
 import { E2ETrace } from "../../../internal/E2ETrace";
-import { HeldTerminationSignals } from "../../../internal/HeldTerminationSignals";
 import type { PluginContentIdentities } from "../../../plugin/internal/source/PluginContentIdentities";
 import type { ITtscCompilerTransformation } from "../../../structures/ITtscCompilerTransformation";
 import type { ITtscProjectInputSnapshot } from "../../../structures/internal/ITtscProjectInputSnapshot";
 import type { TtscBuildResult } from "../../../structures/internal/TtscBuildResult";
 import type { TtscSingleFileEmitOptions } from "../../../structures/internal/TtscSingleFileEmitOptions";
+import { HeldTerminationSignals } from "../../../system/process/HeldTerminationSignals";
+import { settleAll } from "../../../system/process/settleAll";
 import { PendingResidentCheckWatchChanges } from "../PendingResidentCheckWatchChanges";
 import type { parseTtscBuildArgs } from "../parseTtscBuildArgs";
 import { relativeToCwd } from "../relativeToCwd";
@@ -60,6 +61,7 @@ export function runWatch(
       Pick<
         TtscSingleFileEmitOptions,
         | "lastProgramFile"
+        | "onDescriptorInputs"
         | "onProgramFiles"
         | "onProjectInputs"
         | "onWatchInputs"
@@ -86,6 +88,9 @@ export function runWatch(
         workspace,
         repairedWorkspaceAnchors,
       );
+    },
+    onDescriptorInputs: (files: readonly string[], since: number) => {
+      return topology?.setDescriptorInputs(files, since);
     },
     onProjectInputs: (inputs: ITtscProjectInputSnapshot) => {
       return topology?.setProjectInputs(inputs);
@@ -118,7 +123,7 @@ export function runWatch(
   ): void => {
     for (const root of roots) {
       host.stderr.write(
-        `[ttsc] project-input watch unavailable on ${watchMessagePath(cwd, root)}; changes under this root are not being observed\n`,
+        `[ttsc] project-input watch unavailable on ${watchMessagePath(cwd, root)}; changes under this root are found late or with the next build\n`,
       );
     }
   };
@@ -392,22 +397,17 @@ export function runWatch(
       residentClosing,
       workspaceClosing,
     ]).then(() => residentCheckProcesses.close());
-    closing = Promise.allSettled([
-      topologyClosing,
-      residentClosing,
-      workspaceClosing,
-      activeClosing,
-      poolClosing,
-    ]).then((results) => {
-      const errors = results.flatMap((result) =>
-        result.status === "rejected" ? [result.reason] : [],
-      );
-      if (errors.length !== 0)
-        throw new AggregateError(
-          errors,
-          `ttsc: watch shutdown failed: ${errors.map(formatError).join("; ")}`,
-        );
-    });
+    closing = settleAll(
+      [
+        topologyClosing,
+        residentClosing,
+        workspaceClosing,
+        activeClosing,
+        poolClosing,
+      ],
+      (errors) =>
+        `ttsc: watch shutdown failed: ${errors.map(formatError).join("; ")}`,
+    );
     if (host.env.TTSC_E2E_TRACE) {
       // Observe the original promises without substituting their settlements.
       void residentClosing.then(
@@ -603,6 +603,9 @@ export function runWatch(
   };
 
   topology = edges.topology(invocation, {
+    mayMissChanges: () => pendingChanges.lost,
+    onCompared: (reached) => pendingChanges.compare(reached),
+    onCovered: () => pendingChanges.regain(),
     onFailure,
     onError: (location, error, reload) => {
       pendingChanges.lose(reload);

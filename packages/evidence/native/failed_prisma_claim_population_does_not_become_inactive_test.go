@@ -29,19 +29,14 @@ func TestFailedPrismaClaimPopulationDoesNotBecomeInactive(t *testing.T) {
     "reference":{"type":"markdown","files":["docs/spec.md"],"symbol":"h2"}
   }]}`)
   address := config.Claims[0].Base.addressOf("prisma/schema/main.prisma")
-  active := activeGraphConfig(
-    config,
-    map[string]*artifactInventory{},
-    map[string]*artifactInventory{
-      address.Key: {
-        Address:    address.Key,
-        Path:       address.Display,
-        Type:       artifactPrisma,
-        LoadFailed: true,
-      },
+  active := activeGraphConfig(config, graphInventories{Prisma: map[string]*artifactInventory{
+    address.Key: {
+      Address:    address.Key,
+      Path:       address.Display,
+      Type:       artifactPrisma,
+      LoadFailed: true,
     },
-    map[string]*artifactInventory{},
-  )
+  }})
   if len(active.Claims) != 1 {
     t.Fatal("a parse-failed Prisma claim must remain active for its loader diagnostic")
   }

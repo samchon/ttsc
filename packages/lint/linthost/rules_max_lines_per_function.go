@@ -1,10 +1,10 @@
 // maxLinesPerFunction: a function that spans many lines is hard to scan
 // and almost always benefits from extraction. ESLint's default is
-// `{ max: 50 }`, which @ttsc/lint mirrors as the only built-in threshold
-// (option-decoding is deferred). The line-span is measured from the first
-// line of the function to its last, parameters included, so the count
-// reflects the real footprint a reader sees in the source — including
-// blank lines and comments. A function called where it stands is left out.
+// `{ max: 50 }`. The limit is fixed there: the rule takes no options. The
+// line-span is measured from the first line of the function to its last,
+// parameters included, so the count reflects the real footprint a reader
+// sees in the source — including blank lines and comments. A function
+// called where it stands is left out.
 // https://eslint.org/docs/latest/rules/max-lines-per-function
 package linthost
 
@@ -35,10 +35,9 @@ func (maxLinesPerFunction) Visits() []shimast.Kind {
   }
 }
 func (maxLinesPerFunction) Check(ctx *Context, node *shimast.Node) {
-  if node == nil || ctx == nil || ctx.File == nil {
-    return
-  }
-  if node.Body() == nil || isCalledWhereItStands(node) {
+  // A function called where it stands wraps the code around it, so ESLint leaves
+  // it out by default.
+  if node.Body() == nil || callOfFunction(node) != nil {
     return
   }
   startLine := shimscanner.GetECMALineOfPosition(ctx.File, shimscanner.SkipTrivia(ctx.File.Text(), node.Pos()))
@@ -47,18 +46,6 @@ func (maxLinesPerFunction) Check(ctx *Context, node *shimast.Node) {
   if lines > maxLinesPerFunctionLimit {
     ctx.Report(node, fmt.Sprintf("Function has too many lines (%d). Maximum allowed is %d.", lines, maxLinesPerFunctionLimit))
   }
-}
-
-// isCalledWhereItStands reports whether node is the callee of a call, as in
-// `(function () {})()`. Such a function wraps the code around it, so ESLint
-// leaves it out by default.
-func isCalledWhereItStands(node *shimast.Node) bool {
-  callee := node
-  for callee.Parent != nil && callee.Parent.Kind == shimast.KindParenthesizedExpression {
-    callee = callee.Parent
-  }
-  return callee.Parent != nil && callee.Parent.Kind == shimast.KindCallExpression &&
-    callee.Parent.AsCallExpression().Expression == callee
 }
 
 func init() {

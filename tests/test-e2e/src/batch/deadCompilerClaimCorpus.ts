@@ -104,7 +104,7 @@ export async function deadCompilerClaimCorpus(props: {
       });
   };
   const locks = () =>
-    fs.readdirSync(session).filter((name) => name.endsWith(".lock"));
+    fs.readdirSync(session).filter((name) => name.endsWith(".lock.v3"));
   const start = (mode = "holder") => {
     const child = E2eProcessTrace.spawn(
       process.execPath,
@@ -135,11 +135,11 @@ export async function deadCompilerClaimCorpus(props: {
     let stdout = "",
       stderr = "",
       error: Error | undefined;
-    child.stdout!.on("data", (data) => {
-      stdout += data;
+    child.stdout!.setEncoding("utf8").on("data", (text: string) => {
+      stdout += text;
     });
-    child.stderr!.on("data", (data) => {
-      stderr += data;
+    child.stderr!.setEncoding("utf8").on("data", (text: string) => {
+      stderr += text;
     });
     child.once("error", (caught) => {
       error = caught;
@@ -290,10 +290,11 @@ export async function deadCompilerClaimCorpus(props: {
       );
     }
     const lock = locks()[0]!;
-    const token = fs.readFileSync(path.join(session, lock, "owner"), "utf8");
-    // The holder's process id, its process table and its start, then the claim.
-    assert.match(token, /^\d+-[0-9a-f]{8}(?:-\d+)?:[0-9a-f-]+$/);
-    assert.equal(Number.parseInt(token, 10), holder.child.pid);
+    const owner = path.join(session, lock, "current", "owner.json");
+    const token = fs.readFileSync(owner, "utf8");
+    const record = JSON.parse(token);
+    assert.match(record.generation, /^[0-9a-f]{32}$/);
+    assert.equal(record.pid, holder.child.pid);
     assert.equal(
       Boolean(holder.result),
       false,
@@ -312,10 +313,7 @@ export async function deadCompilerClaimCorpus(props: {
       [lock],
       "actual holder death must leave its claim unreleased",
     );
-    assert.equal(
-      fs.readFileSync(path.join(session, lock, "owner"), "utf8"),
-      token,
-    );
+    assert.equal(fs.readFileSync(owner, "utf8"), token);
     release(firstNative);
     await retire(firstNative);
     const survivor = start("responsive");

@@ -5,12 +5,16 @@ import (
   "testing"
 )
 
-// TestUnicornPreferNumberPropertiesChecksInfinityWhenEnabled proves the opt-in
-// path maps positive and negated Infinity to their distinct property names and
-// interpolates the negated description.
+// TestUnicornPreferNumberPropertiesChecksInfinityWhenEnabled verifies that
+// `checkInfinity` reports positive and negated `Infinity` under their own
+// property names.
 //
-// 1. Run the authored positive/negative Infinity source with checkInfinity enabled through the owning Go operation.
-// 2. Assert the concrete diagnostic or authored full-source result described here.
+// The two constants live in different properties, and a message that named
+// one for the other would send the author to the wrong value.
+//
+//  1. Lint `Infinity` and `-Infinity` with `checkInfinity` on.
+//  2. Require one finding for each.
+//  3. Compare the two messages with the authored ones.
 //
 // @evidence contracts/testing.md#behavioral-verification The checker-backed rule runs with the literal option payload {"checkInfinity":true} over one `Infinity` and one `-Infinity` and must produce exactly two ordinary error findings whose messages are the authored POSITIVE_INFINITY and NEGATIVE_INFINITY texts.
 // @evidence contracts/testing.md#independent-expectations The supported checkInfinity option turns on the Number.POSITIVE_INFINITY and Number.NEGATIVE_INFINITY preferences; the two literal messages and the count of two are authored in the test rather than derived from the rule's output.
@@ -26,7 +30,7 @@ func TestUnicornPreferNumberPropertiesChecksInfinityWhenEnabled(t *testing.T) {
   )
   assertUnicornRuleErrorFindingIdentities(t, unicornPreferNumberPropertiesRuleName, findings)
   if len(findings) != 2 {
-    t.Fatalf("checkInfinity should report both, got %+v", findings)
+    t.Errorf("checkInfinity should report both, got %+v", findings)
   }
   messages := map[string]bool{}
   for _, finding := range findings {
@@ -37,7 +41,7 @@ func TestUnicornPreferNumberPropertiesChecksInfinityWhenEnabled(t *testing.T) {
     "Prefer `Number.NEGATIVE_INFINITY` over `-Infinity`.",
   } {
     if !messages[want] {
-      t.Fatalf("missing %q in %+v", want, findings)
+      t.Errorf("missing %q in %+v", want, findings)
     }
   }
 }

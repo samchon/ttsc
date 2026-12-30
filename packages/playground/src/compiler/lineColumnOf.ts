@@ -1,3 +1,5 @@
+import { isLineTerminatorCode } from "./internal/isLineTerminatorCode";
+
 /**
  * Compute one-based line and column from a zero-based UTF-16 source offset.
  * Missing or negative offsets point to the beginning; offsets past EOF clamp.
@@ -18,7 +20,7 @@ export function lineColumnOf(
   let lastNewline = -1;
   for (let index = 0; index < end; ++index) {
     const code = source.charCodeAt(index);
-    if (code === 13 || code === 10 || code === 0x2028 || code === 0x2029) {
+    if (isLineTerminatorCode(code)) {
       if (code === 13 && source.charCodeAt(index + 1) === 10 && index + 1 < end)
         ++index;
       ++line;

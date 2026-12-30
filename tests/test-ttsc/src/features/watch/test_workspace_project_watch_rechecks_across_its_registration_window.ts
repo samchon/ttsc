@@ -204,6 +204,8 @@ class ControlledTopology implements ReturnType<
     throw new Error("registration refused");
   }
 
+  public async setDescriptorInputs(): Promise<void> {}
+
   public async setExtraInputs(): Promise<void> {}
 
   public async setProjectInputs(): Promise<void> {}

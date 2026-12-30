@@ -40,7 +40,7 @@ func (unicornPreferStringStartsEndsWith) Check(ctx *Context, node *shimast.Node)
     return
   }
   bin := node.AsBinaryExpression()
-  if bin == nil || bin.OperatorToken == nil || bin.Left == nil || bin.Right == nil {
+  if bin.OperatorToken == nil || bin.Left == nil || bin.Right == nil {
     return
   }
   switch bin.OperatorToken.Kind {
@@ -98,17 +98,15 @@ func unicornPreferStringStartsEndsWithMatches(callSide, literalSide *shimast.Nod
   if callSide.Kind != shimast.KindCallExpression {
     return false
   }
-  if literalSide.Kind != shimast.KindStringLiteral &&
-    literalSide.Kind != shimast.KindNoSubstitutionTemplateLiteral {
+  if !isStringLikeLiteral(literalSide) {
     return false
   }
   call := callSide.AsCallExpression()
-  if call == nil || call.Expression == nil ||
+  if call.Expression == nil ||
     call.Expression.Kind != shimast.KindPropertyAccessExpression {
     return false
   }
-  access := call.Expression.AsPropertyAccessExpression()
-  if access == nil || identifierText(access.Name()) != "slice" {
+  if identifierText(call.Expression.AsPropertyAccessExpression().Name()) != "slice" {
     return false
   }
   if call.Arguments == nil {
@@ -138,7 +136,7 @@ func unicornPreferStringStartsEndsWithMatches(callSide, literalSide *shimast.Nod
       return false
     }
     prefix := only.AsPrefixUnaryExpression()
-    if prefix == nil || prefix.Operator != shimast.KindMinusToken ||
+    if prefix.Operator != shimast.KindMinusToken ||
       prefix.Operand == nil ||
       prefix.Operand.Kind != shimast.KindNumericLiteral {
       return false

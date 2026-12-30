@@ -8,6 +8,7 @@ import (
   "context"
   "slices"
   "strings"
+  "sync"
   "sync/atomic"
   "time"
   _ "unsafe"
@@ -283,7 +284,11 @@ type ResidentCompilation struct {
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources ResidentCompilation states what it holds.
 func NewResidentCompilation(options ResidentCompilationOptions) *ResidentCompilation {
   if options.Version != "" {
-    compilerVersion = options.Version
+    compilerVersionMu.Lock()
+    if compilerVersion != options.Version {
+      compilerVersion = options.Version
+    }
+    compilerVersionMu.Unlock()
   }
   return &ResidentCompilation{options: options}
 }
@@ -551,7 +556,7 @@ func (c *ResidentCompilation) Holds(path string) (member, same bool) {
 // @evidence contracts/common.md#prohibited-implementation-shortcuts A known change outweighs an unknown candidate in either order.
 // @evidence contracts/common.md#meaningful-documentation The summary states which mixed batches have a known answer.
 // @evidence contracts/portability.md#os-neutral-implementation Distinct rooted spellings still reach the compiler's own case and redirect checks.
-// @evidence contracts/performance.md#efficient-algorithms Read each distinct eligible name once. Probe missed lookups in one batch across both resolution phases. Resolution input checks are keyed lookups.
+// @evidence contracts/performance.md#efficient-algorithms Read each distinct eligible name once. List each folder of the members once where the letter case does not count. Probe missed lookups in one batch across both resolution phases. Resolution input checks are keyed lookups.
 // @evidence contracts/performance.md#reuse-equivalent-work Equal names share their source read. Siblings share ancestor probes across both phases. Members share the resolution input index.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Candidate names and keys live only for this question. Renamed manifest targets remain indexed until the next load.
 func (c *ResidentCompilation) Membership(paths []string) (known, same bool) {
@@ -566,6 +571,7 @@ func (c *ResidentCompilation) Membership(paths []string) (known, same bool) {
     members = make([]tspath.PathKey, 0, len(paths))
     seen = make(map[tspath.RootedFilePath]struct{}, len(paths))
   }
+  respelled := c.missed.Respelled(c.program, c.options.FS)
   for _, path := range paths {
     name, ok := tspath.TryRootedFilePathFromAbsolute(path)
     if !ok {
@@ -584,7 +590,7 @@ func (c *ResidentCompilation) Membership(paths []string) (known, same bool) {
       known = false
       continue
     }
-    if c.missed.Respelled(c.program, c.options.FS, file, name) {
+    if respelled.Has(file) {
       return true, false
     }
     if text, ok := c.options.FS.ReadFile(file.FileName()); !ok || text != file.OriginalText() {
@@ -639,10 +645,7 @@ func (c *ResidentCompilation) Rest() {
     return
   }
   c.rested = true
-  if fresh := withoutCheckers(c.program); fresh != nil {
-    c.state.replaceProgram(c.program, fresh)
-    c.program = fresh
-  }
+  c.program = c.state.Rest(c.program)
 }
 
 // withoutCheckers returns a Program over program's files that has made no
@@ -678,20 +681,17 @@ func (c *ResidentCompilation) follow(ctx context.Context, change ResidentChange,
   for _, path := range change.External {
     external[path] = struct{}{}
   }
-  mapped := false
   var members []tspath.PathKey
+  respelled := c.missed.Respelled(c.program, c.options.FS)
   for _, path := range change.Paths {
     name, ok := tspath.TryRootedFilePathFromAbsolute(path)
     if !ok {
       return nil, false, nil
     }
     key := c.program.PathKeyForFileName(name)
-    // Coalesce exact repeats. Two spellings of one key need a new listing
-    // even when the first notification still named the held file.
-    if reading, read := readings[key]; read {
-      if reading.name != name {
-        return nil, false, nil
-      }
+    // The disk, and not a report, says how a file is spelled now. The first
+    // notification of a key settled that for each spelling of it.
+    if _, read := readings[key]; read {
       continue
     }
     file := c.program.GetSourceFileByPath(key)
@@ -706,7 +706,7 @@ func (c *ResidentCompilation) follow(ctx context.Context, change ResidentChange,
       }
       return nil, false, nil
     }
-    if !c.canFollow(key, file) || c.missed.Respelled(c.program, c.options.FS, file, name) {
+    if !c.canFollow(key, file) || respelled.Has(file) {
       return nil, false, nil
     }
     members = append(members, key)
@@ -723,8 +723,6 @@ func (c *ResidentCompilation) follow(ctx context.Context, change ResidentChange,
     } else {
       if file.ContentMapper() == "" {
         reading.file = nil
-      } else {
-        mapped = true
       }
       if len(replaced) <= maxFileReplacements {
         replaced = append(replaced, file)
@@ -771,10 +769,6 @@ func (c *ResidentCompilation) follow(ctx context.Context, change ResidentChange,
       continue
     }
     return loadOver(ctx, c.config, next, host, readings), true, nil
-  }
-  // A content mapper can replace supplemental files as well.
-  if mapped {
-    replaced = nil
   }
   return next, false, replaced
 }
@@ -1175,3 +1169,5 @@ func (h *parsedFileHost) GetSourceFile(options innerast.SourceFileParseOptions) 
 //
 //go:linkname compilerVersion github.com/microsoft/TypeScript/tsc/internal/core.version
 var compilerVersion string
+
+var compilerVersionMu sync.Mutex

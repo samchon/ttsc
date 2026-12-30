@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import type { ChildProcess } from "node:child_process";
 import { Worker } from "node:worker_threads";
 
-import { HostProcessStart } from "../../../../../packages/ttsc/src/compiler/internal/HostProcessStart";
+import { HostProcessStart } from "../../../../../packages/ttsc/src/system/process/HostProcessStart";
 
 /**
  * Verifies resident hosts of one process start one after the other.

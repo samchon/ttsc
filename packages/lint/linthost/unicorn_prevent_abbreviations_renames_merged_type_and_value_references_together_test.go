@@ -4,9 +4,15 @@ import (
   "testing"
 )
 
-// TestUnicornPreventAbbreviationsRenamesMergedTypeAndValueReferencesTogether verifies that actual fix execution compares an authored merged interface/value/default-export output.
+// TestUnicornPreventAbbreviationsRenamesMergedTypeAndValueReferencesTogether
+// verifies that an interface and a constant of one name are renamed as one
+// binding.
 //
-// A merged type/value declaration independently shares one identity and must rename both namespaces consistently.
+// The two share the name in the type and the value space. Renaming one of
+// them would part a type from its value.
+//
+//  1. Fix an interface and a constant `Prop` that are exported as default.
+//  2. Compare the whole output with the authored one.
 //
 // @evidence contracts/testing.md#behavioral-verification Actual fix execution compares an authored merged interface/value/default-export output.
 // @evidence contracts/testing.md#independent-expectations A merged type/value declaration independently shares one identity and must rename both namespaces consistently.

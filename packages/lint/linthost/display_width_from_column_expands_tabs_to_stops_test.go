@@ -6,6 +6,12 @@ import "testing"
 // by the source-measuring rules advances to the next tab stop, and that it
 // measures each segment between tabs whole rather than per rune.
 //
+//  1. Write a tab at a stop, between two stops and behind narrow and wide text,
+//     an emoji sequence that is whole and one that is not, and a text without a
+//     tab.
+//  2. Measure each from its start column, and require the columns up to the stop
+//     that was counted by hand.
+//
 // @evidence contracts/testing.md#behavioral-verification displayWidthFromColumn must advance tabs to the next configured stop while measuring emoji sequences whole between tabs.
 // @evidence contracts/testing.md#independent-expectations Literal tab-stop arithmetic and the independently measured complete/incomplete emoji widths establish the expected four/eight-column outcomes.
 // @evidence contracts/testing.md#distinguishing-cases Named cases cover zero and offset starts, existing text, wide text, two tabs, complete/incomplete ZWJ twins, no tab and zero-width default.

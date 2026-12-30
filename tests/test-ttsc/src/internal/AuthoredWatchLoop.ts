@@ -21,6 +21,7 @@ import {
   recordWatchers,
 } from "../../../utils/src/RecordedWatchers";
 import { TestProject } from "../../../utils/src/TestProject";
+import type { AuthoredCaselessDisk } from "./AuthoredCaselessDisk";
 import { AuthoredOwnerThread } from "./AuthoredOwnerThread";
 import { waitPastFileTimeSlack } from "./waitPastFileTimeSlack";
 
@@ -69,20 +70,45 @@ export namespace AuthoredWatchLoop {
     return roots;
   }
 
+  /** What a test supplies in place of the loop's own disk and builds. */
+  export type Surroundings = {
+    /** The disk the topology and the builds see. */
+    disk?: AuthoredCaselessDisk;
+    /**
+     * Holds the builds that the topology leaves to later. Without it the clock
+     * asks for them.
+     */
+    later?: ConstructorParameters<typeof AsyncWatchTopology>[3];
+    /**
+     * When a file was written again with the same bytes. The watch takes one
+     * within a second of a build for a part of it. Without this the file's own
+     * time decides, and with it how long the test itself took.
+     */
+    rewrites?: "after the build";
+    /** Parts of the project's session, such as those of real hosts. */
+    session?: Partial<ReturnType<Edges["session"]>>;
+  };
+
   /** Start one watch whose events, builds and process are the test's. */
   export function open(
     root: string,
     argv: string[] = [],
     checkOnly: boolean = false,
     backend?: ConstructorParameters<typeof WatchTopology>[10],
+    { disk, later, rewrites, session }: Surroundings = {},
   ) {
     const source = path.join(root, "src");
     const at = (file: string) => path.join(source, file);
-    const members = () =>
-      fs
-        .readdirSync(source)
+    const members = (directory: string = source): string[] =>
+      (disk?.names(directory) ?? fs.readdirSync(directory))
         .sort()
-        .map((file) => at(file));
+        .map((name) => path.join(directory, name))
+        .flatMap((location) =>
+          // The compiler also lists what lies behind a linked folder.
+          fs.statSync(location, { throwIfNoEntry: false })?.isDirectory()
+            ? members(location)
+            : [location],
+        );
 
     // The process: its channel to the parent, its streams and its signals.
     const output: string[] = [];
@@ -132,13 +158,26 @@ export namespace AuthoredWatchLoop {
     const failing = new Map<(error: Error) => void, () => boolean>();
     let listings = 0;
     let located = 0;
+    let comparisons = 0;
+    /** The real topology, whose whole comparisons are counted. */
+    class CountedTopology extends WatchTopology {
+      public override compareInputs(): Promise<boolean> {
+        ++comparisons;
+        return super.compareInputs();
+      }
+    }
     const create = (
       options: WatchTopologyWorkerProtocol.Options,
       callbacks: ConstructorParameters<typeof WatchTopology>[1],
     ) =>
-      new WatchTopology(
+      new CountedTopology(
         options,
-        callbacks,
+        rewrites === undefined
+          ? callbacks
+          : {
+              ...callbacks,
+              onRewrite: (change) => callbacks.onRewrite?.(change, Infinity),
+            },
         (location, recursive, listener) => {
           const watcher = recorder.openDirectoryWatch(
             location,
@@ -158,13 +197,13 @@ export namespace AuthoredWatchLoop {
           };
         },
         recorder.openFileWatch,
-        fs.readdirSync,
+        disk?.readDirectory ?? fs.readdirSync,
         () => {
           ++listings;
           return members();
         },
-        undefined,
-        undefined,
+        disk?.policy,
+        disk?.snapshots,
         async () => {
           ++listings;
           return members();
@@ -188,6 +227,31 @@ export namespace AuthoredWatchLoop {
     const shared = new SharedWatchTopologyThread(
       () => thread as unknown as Worker,
     );
+    const told: string[] = [];
+    const connect: typeof shared.connect = (selected) => {
+      const endpoint = shared.connect(selected);
+      // It listens first, so the build is the one the change is compared with.
+      endpoint.on("message", (reply) => {
+        if (!("event" in reply)) return;
+        if (reply.event !== "input" && reply.event !== "rewrite") return;
+        const { change, changedAt, seenAt } = reply;
+        const build = topology["build"];
+        told.push(
+          JSON.stringify({
+            file: change.path,
+            changedAt,
+            seenAt,
+            toldAt: Date.now(),
+            build,
+            afterItsEnd:
+              changedAt === undefined || build?.endedAt === undefined
+                ? undefined
+                : Math.min(changedAt, seenAt ?? changedAt) - build.endedAt,
+          }),
+        );
+      });
+      return endpoint;
+    };
 
     // The builds.
     const builds: ResidentCheckWatchChange[] = [];
@@ -245,9 +309,10 @@ export namespace AuthoredWatchLoop {
           emits.push(request.emit);
           return build(change);
         },
+        ...session,
       }),
       topology: (options, callbacks) =>
-        (topology = new AsyncWatchTopology(options, callbacks, shared.connect)),
+        (topology = new AsyncWatchTopology(options, callbacks, connect, later)),
       waited: () => 0,
       workspace: (options, callbacks) => {
         delegate = callbacks;
@@ -282,6 +347,8 @@ export namespace AuthoredWatchLoop {
       /** What each build of the project was told. */
       builds,
       closed,
+      /** How often every input was compared because a watch was missing. */
+      comparisons: () => comparisons,
       config: path.join(root, "tsconfig.json"),
       /** The callbacks of the delegated projects' watch. */
       delegate,
@@ -331,6 +398,12 @@ export namespace AuthoredWatchLoop {
         await ended;
       },
       thread,
+      /**
+       * Each change the launcher heard of, with the times it decides by and the
+       * build it compares them with. A case that counts builds reports them
+       * when the count is wrong.
+       */
+      told,
     };
   }
 }

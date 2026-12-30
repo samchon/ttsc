@@ -1,20 +1,13 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { TtscBenchmarkObject } from "./TtscBenchmarkObject.ts";
+
 /**
  * Package-manifest and pinned-runtime version operations for performance
  * fixtures.
  */
 export namespace TtscBenchmarkPerformancePackage {
-  /** Tests whether an unknown JSON value is a non-null object record. */
-  export function isRecord(input: unknown): input is Record<string, unknown> {
-    return (
-      typeof input === "object" &&
-      input !== null &&
-      Array.isArray(input) === false
-    );
-  }
-
   /** Requires a string field at a trusted package metadata boundary. */
   export function requireString(input: unknown, message: string): string {
     if (typeof input !== "string" || input.length === 0)
@@ -28,7 +21,7 @@ export namespace TtscBenchmarkPerformancePackage {
     label: string,
   ): Record<string, unknown> {
     const input: unknown = JSON.parse(text);
-    if (isRecord(input) === false)
+    if (TtscBenchmarkObject.isRecord(input) === false)
       throw new Error(`${label} must contain a JSON object`);
     return input;
   }

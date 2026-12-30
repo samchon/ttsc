@@ -28,6 +28,9 @@ import (
 //     tsconfig extends + configFile.
 //  4. Verify a sibling declaring an uncompiled Go contributor falls back to
 //     WorkspaceConfigs while an ordinary unknown-rule typo warns in-process.
+//  5. Break the manifest of a sibling's local plugin and require each kind of
+//     check to pass with one line on it, until the manifest is repaired. Beside
+//     a dependency on @ttsc/lint the sibling is linted, with another line.
 //
 // @evidence contracts/testing.md#behavioral-verification Drives real residentCheckState, RunCheckWithIO, and LoadedProgramCheckState.CheckLoadedProgram cycles over temporary pnpm workspaces, verifying single-Program telemetry, per-sibling diagnostics, warm whole-sibling reuse, workspace input observations, lazy checker allocation, and missing-contributor fallback.
 // @evidence contracts/testing.md#independent-expectations Authored var, debugger, console.log, await-number, project-rule, unknown-rule, and contributor configs independently fix every expected diagnostic, reuse counter, observation digest, and fallback config path.
@@ -299,6 +302,74 @@ func TestCheckSingleProgramWorkspaceLint(t *testing.T) {
     }
     if !strings.Contains(stderr.String(), `ignoring unknown rule "no-varr"`) {
       t.Fatalf("expected unknown rule warning for typo sibling:\n%s", stderr.String())
+    }
+  })
+
+  t.Run("unread-plugin-manifest-warns", func(t *testing.T) {
+    t.Parallel()
+    root := realProjectPath(t.TempDir())
+    app := filepath.Join(root, "app")
+    api := filepath.Join(root, "packages", "api")
+    manifest := filepath.Join(api, "tool", "package.json")
+    writeFile(t, filepath.Join(root, "pnpm-workspace.yaml"), "packages: [app, packages/*]\n")
+    writeFile(t, filepath.Join(root, "package.json"), `{"name":"workspace-root"}`)
+    writeFile(t, filepath.Join(app, "package.json"), `{"name":"app"}`)
+    writeFile(t, filepath.Join(app, "tsconfig.json"), `{"compilerOptions":{"skipDefaultLibCheck":true,"lib":["ES2022"],"strict":true},"files":["src/main.ts"]}`)
+    writeFile(t, filepath.Join(app, "src", "main.ts"), `export { apiValue } from "../../packages/api/src/index";`+"\n")
+    seedLintRules(t, app, map[string]string{"no-var": "error"})
+    writeFile(t, filepath.Join(api, "package.json"), `{"name":"api"}`)
+    writeFile(t, filepath.Join(api, "tsconfig.json"), `{"compilerOptions":{"plugins":[{"transform":"./tool"}]},"files":["src/index.ts"]}`)
+    writeFile(t, filepath.Join(api, "src", "index.ts"), "export const apiValue = 1;\ndebugger;\n")
+    writeFile(t, manifest, `{`)
+    seedLintRules(t, api, map[string]string{"no-debugger": "error"})
+
+    sentence := "the sources of " + filepath.Join(api, "tsconfig.json") + " are not linted: parse " + manifest + ": "
+    warnsOnce := func(name string, status int, output string) {
+      t.Helper()
+      if status != 0 || strings.Count(output, "@ttsc/lint: "+sentence) != 1 || strings.Contains(output, "[no-debugger]") {
+        t.Fatalf("%s: status=%d, want 0 and one warning on %s:\n%s", name, status, manifest, output)
+      }
+    }
+    args := []string{"--cwd", app, "--plugins-json", lintManifest(t), "--workspace-projects"}
+
+    var stdout, stderr bytes.Buffer
+    status := fixtureProcess.checkProject(append([]string{
+      "--tsconfig", filepath.Join(app, "tsconfig.json"), "--check-observations-json", filepath.Join(root, "check.json"),
+    }, args...), &stdout, &stderr, suppliedPackages(), nil)
+    warnsOnce("one check", status, stderr.String())
+
+    opts, err := parseFixtureFlags("check-serve", args, nil, nil)
+    if err != nil {
+      t.Fatal(err)
+    }
+    opts.noEmit = true
+    state := workspaceCheckState()
+    defer state.close()
+    first := state.run(opts, false)
+    warnsOnce("resident check", first.Status, first.Stderr)
+    second := state.run(opts, state.apply(serveCheckRequest{}))
+    warnsOnce("repeated resident check", second.Status, second.Stderr)
+
+    linked := LoadedProgramCheckState{discovery: suppliedPackages()}
+    borrowed, err := linked.CheckLoadedProgram(state.program.tsProgram, state.program.parsed, nil, osvfs.FS(), args, LoadedProgramHistory{})
+    if err != nil || len(borrowed.Diagnostics) != 0 || len(borrowed.WorkspaceWarnings) != 1 || !strings.HasPrefix(borrowed.WorkspaceWarnings[0], sentence) {
+      t.Fatalf("borrowed check: diagnostics=%d warnings=%q err=%v", len(borrowed.Diagnostics), borrowed.WorkspaceWarnings, err)
+    }
+
+    writeFile(t, manifest, `{"name":"@ttsc/lint"}`)
+    repaired := state.run(opts, state.apply(serveCheckRequest{}))
+    if repaired.Status != 2 || strings.Count(repaired.Stderr, "[no-debugger]") != 1 || strings.Contains(repaired.Stderr, "the sources of ") {
+      t.Fatalf("repaired manifest: status=%d\n%s", repaired.Status, repaired.Stderr)
+    }
+
+    // A dependency names the rules where the plugin cannot be read.
+    dependency := filepath.Join(api, "package.json")
+    writeFile(t, manifest, `{`)
+    writeFile(t, dependency, `{"name":"api","devDependencies":{"@ttsc/lint":"workspace:*"}}`)
+    depends := state.run(opts, state.apply(serveCheckRequest{Changed: []string{dependency}}))
+    linted := "@ttsc/lint: the sources of " + filepath.Join(api, "tsconfig.json") + " are linted, but an unread file may name other rules: parse " + manifest + ": "
+    if depends.Status != 2 || strings.Count(depends.Stderr, "[no-debugger]") != 1 || strings.Count(depends.Stderr, linted) != 1 || strings.Contains(depends.Stderr, "are not linted") {
+      t.Fatalf("dependency beside a broken plugin: status=%d\n%s", depends.Status, depends.Stderr)
     }
   })
 }

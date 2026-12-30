@@ -15,6 +15,7 @@ import {
 } from "./bridge/buildHostRoot";
 import { createBuildWatchFile } from "./bridge/createBuildWatchFile";
 import { fallbackToolDirectoryLocation } from "./bridge/fallbackToolDirectoryLocation";
+import { hostRestoresModules } from "./bridge/hostRestoresModules";
 import { hostToolDirectory } from "./bridge/hostToolDirectory";
 import { openHostWatchBridge } from "./bridge/openHostWatchBridge";
 import { projectSignals } from "./bridge/projectSignals";
@@ -58,9 +59,10 @@ import { createViteServeWatchHooks } from "./vite/createViteServeWatchHooks";
 import { includeViteRollupProjectRecords } from "./vite/includeViteRollupProjectRecords";
 import { installViteDependencyScanPlugins } from "./vite/installViteDependencyScanPlugins";
 import { TTSC_SOURCE_MAP_STASH } from "./webpack/TTSC_SOURCE_MAP_STASH";
-import { registerTtscSourceMapLoader } from "./webpack/registerTtscSourceMapLoader";
-import { reportCompiledProjectRecords } from "./webpack/reportCompiledProjectRecords";
-import { watchProjectRecords } from "./webpack/watchProjectRecords";
+import {
+  type WebpackLikeCompiler,
+  wireWebpackCompilerHooks,
+} from "./webpack/wireWebpackCompilerHooks";
 
 const name = "ttsc-unplugin";
 
@@ -163,7 +165,7 @@ export function createTtscPluginOptions(
   // build reset the cache of their own at their own boundaries.
   const viteLifecycle = createViteBuildLifecycle(
     shared?.cache ?? rollup?.cache ?? system.createCache(),
-    meta.framework === "vite" ? openShared : undefined,
+    openShared,
   );
   const transformCache = (): TtscTransformCache => viteLifecycle.cache;
   const serveInputs = system.createServeInputs();
@@ -181,7 +183,12 @@ export function createTtscPluginOptions(
   // channel cannot observe, opened by the session's first watching delivery
   // and closed where the session ends (samchon/ttsc#1388).
   let bridge: HostWatchBridge | undefined;
+  // The build in progress while no bridge is open. The user of each session is
+  // warned once (`firstInSession`), and one instance can run several builds.
+  let build: object = {};
   let recordArgumentsIdentity: string | undefined;
+  // Whether an earlier pass took the inventory of the records.
+  let inventoried = false;
   // The bridge's change sequence when the current pass opened. A pass proves
   // the generation once, at its first delivery, and serves every later module
   // of the pass from it, so a delivery may carry a state a change since the
@@ -194,6 +201,8 @@ export function createTtscPluginOptions(
   // that watches: `farm start` and `farm watch` resolve it, `farm build` does
   // not.
   let farmWatching: boolean | undefined;
+  // Whether Farm may restore modules of an earlier process.
+  let farmRestores = true;
   // Farm's configured root, which Farm relates every watch file to. Its
   // records live below it like every host's, and Farm is told of each move,
   // since its watcher ignores `node_modules` (samchon/ttsc#1942).
@@ -297,6 +306,7 @@ export function createTtscPluginOptions(
       Parameters<typeof restoresUnanswered>[0],
   ): void => {
     const opening = bridge === undefined;
+    if (opening) build = {};
     if (opening && hostWatching(context))
       bridge = openBridge(context.getNativeBuildContext?.());
     passStartedAt = bridge?.begin();
@@ -306,6 +316,19 @@ export function createTtscPluginOptions(
     ).identity;
     if (!opening && recordArgumentsIdentity === identity) return;
     recordArgumentsIdentity = undefined;
+    const native = context.getNativeBuildContext?.();
+    const required =
+      native?.framework === "farm"
+        ? farmRestores
+        : (native?.framework === "webpack" || native?.framework === "rspack") &&
+          hostRestoresModules(
+            (
+              native.compiler as {
+                options?: Parameters<typeof hostRestoresModules>[0];
+              }
+            ).options,
+            inventoried,
+          );
     // Below the root, and in the fallback a host that cannot write there
     // keeps its records in (samchon/ttsc#1480).
     const refresh = (): void => {
@@ -314,6 +337,8 @@ export function createTtscPluginOptions(
         bridge,
         undefined,
         identity,
+        false,
+        required,
       );
       const fallback = recordFallback();
       if (fallback !== undefined)
@@ -323,7 +348,6 @@ export function createTtscPluginOptions(
     // its watcher, which opens afterwards, takes a signal newer than the build
     // for another change. In a later pass only the watcher can report one, so
     // the signal keeps its own time and starts another build.
-    const native = context.getNativeBuildContext?.();
     if (
       opening &&
       (native?.framework === "webpack" || native?.framework === "rspack")
@@ -342,6 +366,7 @@ export function createTtscPluginOptions(
       );
     } else refresh();
     recordArgumentsIdentity = identity;
+    inventoried = true;
   };
   // Whether a compiler hook opened the pass that `buildStart` belongs to.
   let passOpened = false;
@@ -421,74 +446,22 @@ export function createTtscPluginOptions(
     rollupSessions?.close();
     await closeBridge();
   };
-  // Shared compiler hook wiring for webpack and Rspack so both hosts stay
-  // identical across source-map restoration, dependency reporting, watch
-  // closure and shared-cache lease release.
-  const wireCompilerHooks = (compiler: {
-    options: { module: { rules: unknown[] } };
-    watching?: { watchOptions?: { ignored?: unknown } };
-    hooks: {
-      run?: { tap(name: string, callback: () => void): void };
-      watchRun?: { tap(name: string, callback: () => void): void };
-      done: {
-        tap(
-          name: string,
-          callback: (stats: {
-            compilation: { fileDependencies: Iterable<string> };
-          }) => void,
-        ): void;
-      };
-      invalid?: {
-        tap(name: string, callback: (file: string | null) => void): void;
-      };
-      watchClose: { tap(name: string, callback: () => void): void };
-      shutdown: { tap(name: string, callback: () => void): void };
-    };
-  }): void => {
-    registerTtscSourceMapLoader(compiler);
-    // unplugin calls `buildStart` in `make`, which is too late for Rspack to
-    // hear of a changed record: it has validated its persistent cache by then
-    // (samchon/ttsc#2811).
-    const native = {
+  const wireCompilerHooks = (compiler: WebpackLikeCompiler): void =>
+    wireWebpackCompilerHooks({
+      closeBridge,
       compiler,
       framework: meta.framework,
-    } as unknown as NativeBuildContext;
-    const open = (): void => {
-      openPass({ getNativeBuildContext: () => native });
-      passOpened = true;
-    };
-    compiler.hooks.run?.tap(name, open);
-    compiler.hooks.watchRun?.tap(name, () => {
-      const fallback = recordFallback();
-      watchProjectRecords(
-        compiler.watching,
-        [
-          hostToolDirectory(hostRoot()),
-          ...(fallback === undefined ? [] : [fallback]),
-        ].map((directory) => path.join(directory, PROJECT_RECORD_DIRECTORY)),
-      );
-      open();
+      getBridge: () => bridge,
+      hearHostChange,
+      hostRoot,
+      markPassOpened: () => {
+        passOpened = true;
+      },
+      name,
+      openPass,
+      recordFallback,
+      releaseLease: () => shared?.lease.release(),
     });
-    // Called at the first event of a change, before the build that the host
-    // delays by its aggregation time. The signals of the modules the change
-    // reaches then move in time for that build.
-    compiler.hooks.invalid?.tap(name, (file) => {
-      if (typeof file === "string") hearHostChange(file);
-    });
-    compiler.hooks.done.tap(name, (stats) => {
-      reportCompiledProjectRecords(bridge, stats.compilation.fileDependencies);
-    });
-    compiler.hooks.watchClose.tap(name, () => {
-      // A compiler can watch again with different session options.
-      closeBridge().catch(() => undefined);
-    });
-    compiler.hooks.shutdown.tap(name, () => {
-      // The shared generation outlives this compiler for the next one; the
-      // lease resets it once no compiler has used it for its grace.
-      shared?.lease.release();
-      closeBridge().catch(() => undefined);
-    });
-  };
 
   return {
     name,
@@ -667,11 +640,22 @@ export function createTtscPluginOptions(
       config: (config: {
         compilation?: { persistentCache?: unknown };
         root?: string;
-      }) => farmPersistentCacheWithoutRecords(config, system.cwd()),
+      }) =>
+        farmPersistentCacheWithoutRecords(
+          config,
+          system.cwd(),
+          build,
+          system.farmFallback,
+        ),
       configResolved(config: {
-        compilation?: { mode?: string; watch?: unknown };
+        compilation?: {
+          mode?: string;
+          persistentCache?: unknown;
+          watch?: unknown;
+        };
         root?: string;
       }) {
+        farmRestores = config.compilation?.persistentCache !== false;
         farmWatching =
           config.compilation?.mode === "development" ||
           (config.compilation?.watch ?? false) !== false;
@@ -860,6 +844,7 @@ export function createTtscPluginOptions(
                     [MANAGED_PROJECT_RECORDS]: "fallbackToolDirectory" as const,
                     fallbackToolDirectory: fallback,
                   }),
+              session: bridge ?? build,
               signalsModules: bridge !== undefined && native !== undefined,
               watching: bridge !== undefined,
             },

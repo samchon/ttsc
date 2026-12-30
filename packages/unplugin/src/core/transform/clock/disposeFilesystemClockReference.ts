@@ -1,5 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
+import { OwnedTempDirectory } from "ttsc/internal/owned-temp";
+
+import { ClockProbe } from "./ClockProbe";
 
 /**
  * Attempt removal of the known probe and its now-empty owned directory.
@@ -11,25 +14,19 @@ import path from "node:path";
  * @evidence contracts/portability.md#os-neutral-implementation OS-neutral cleanup uses native path joining and filesystem removal, tolerating missing or busy resources without hardcoded temporary roots.
  * @evidence contracts/performance.md#efficient-algorithms Cleanup performs two native removal attempts with path-text joining cost, rather than scanning or recursively deleting a tree; syscall duration remains native filesystem work.
  * @evidence contracts/performance.md#reuse-equivalent-work This is the shared disposal operation for retained generation and process clock probes, avoiding separate cleanup policies.
- * @evidence contracts/performance.md#bound-retention-and-release-resources Both removal failures are consumed with no retained retry task. Only an empty directory may be removed; a busy probe, permissions or foreign contents can leave residual storage after ownership cleanup. Repeated attempts preserve the same nonrecursive boundary.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Both removal failures are consumed with no retained retry task, and the owned directory's renewal claim is released immediately. Only an empty directory may be removed; a busy probe, permissions or foreign contents can leave residual storage after ownership cleanup. Repeated attempts preserve the same nonrecursive boundary.
  */
 export function disposeFilesystemClockReference(
   /** Owned reference storage; unknown children must survive cleanup failure. */
   referenceDirectory: string,
 ): void {
   try {
-    fs.rmSync(path.join(referenceDirectory, "clock-reference"), {
-      force: true,
-    });
+    fs.rmSync(path.join(referenceDirectory, ClockProbe.FILE), { force: true });
   } catch {
     // The probe may already have disappeared; the directory removal below is
     // still safe because it is deliberately non-recursive.
   }
-  try {
-    fs.rmdirSync(referenceDirectory);
-  } catch {
-    // Eviction schedules cleanup without awaiting its Promise. A foreign entry
-    // or native removal failure can leave residual storage; never remove unknown
-    // contents to make a cleanup attempt appear successful.
-  }
+  // Eviction schedules cleanup without awaiting its Promise. Non-recursive
+  // release drops the renewal claim and preserves any foreign entry.
+  OwnedTempDirectory.release(referenceDirectory, { recursive: false });
 }

@@ -197,6 +197,13 @@ export interface TtscTransformHooks {
      * moves them (`restoredModules`).
      */
     signalsModules?: boolean;
+
+    /**
+     * An object that lives as long as the host's build or watch session. Its
+     * user is warned once per session of a record that cannot be written. Left
+     * unset, the whole process warns once.
+     */
+    session?: object;
   };
 
   /**

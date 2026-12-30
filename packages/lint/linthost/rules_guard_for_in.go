@@ -31,11 +31,7 @@ type guardForIn struct{}
 func (guardForIn) Name() string           { return "guard-for-in" }
 func (guardForIn) Visits() []shimast.Kind { return []shimast.Kind{shimast.KindForInStatement} }
 func (guardForIn) Check(ctx *Context, node *shimast.Node) {
-  stmt := node.AsForInOrOfStatement()
-  if stmt == nil || stmt.Statement == nil {
-    return
-  }
-  if isGuardedForInBody(stmt.Statement) {
+  if isGuardedForInBody(node.Statement()) {
     return
   }
   ctx.Report(node, "The body of a `for...in` should be wrapped in an `if` statement to filter unwanted properties from the prototype.")
@@ -60,19 +56,14 @@ func isGuardedForInBody(body *shimast.Node) bool {
     return false
   }
 
-  block := body.AsBlock()
-  if block == nil || block.Statements == nil {
-    // A block with no statement list behaves like an empty block.
-    return true
-  }
-  stmts := block.Statements.Nodes
+  stmts := body.Statements()
   // Empty block.
   if len(stmts) == 0 {
     return true
   }
   // Every remaining accepted shape opens with an `if`.
   lead := stmts[0]
-  if lead == nil || lead.Kind != shimast.KindIfStatement {
+  if lead.Kind != shimast.KindIfStatement {
     return false
   }
   // Block whose sole statement is an `if`.
@@ -81,11 +72,7 @@ func isGuardedForInBody(body *shimast.Node) bool {
   }
   // Block that opens with an `if` whose consequent is a `continue`, so
   // the statements after it run only for retained keys.
-  ifStmt := lead.AsIfStatement()
-  if ifStmt == nil {
-    return false
-  }
-  return isContinueConsequent(ifStmt.ThenStatement)
+  return isContinueConsequent(lead.AsIfStatement().ThenStatement)
 }
 
 // isContinueConsequent reports whether an `if` consequent is a
@@ -93,9 +80,6 @@ func isGuardedForInBody(body *shimast.Node) bool {
 // statement is `continue;`. Mirrors ESLint's check on the leading
 // guard's consequent.
 func isContinueConsequent(consequent *shimast.Node) bool {
-  if consequent == nil {
-    return false
-  }
   if consequent.Kind == shimast.KindContinueStatement {
     return true
   }

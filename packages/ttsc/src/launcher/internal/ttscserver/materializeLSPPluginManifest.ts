@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { projectConsumerRoots } from "../../../compiler/internal/project/projectConsumerRoots";
+import { OwnedTempDirectory } from "../../../internal/OwnedTempDirectory";
 import { createProjectTempDirectory } from "../../../internal/createProjectTempDirectory";
 import type { ITtscProjectIdentity } from "../../../structures/internal/ITtscProjectIdentity";
 
@@ -50,6 +51,7 @@ export function materializeLSPPluginManifest(
       mode: 0o600,
     });
   } catch (error) {
+    OwnedTempDirectory.forget(directory);
     try {
       fs.rmSync(directory, { force: true, recursive: true });
     } catch (cleanupError) {
@@ -64,6 +66,7 @@ export function materializeLSPPluginManifest(
   return {
     dispose(): void {
       if (disposed) return;
+      OwnedTempDirectory.forget(directory);
       fs.rmSync(directory, { force: true, recursive: true });
       disposed = true;
     },

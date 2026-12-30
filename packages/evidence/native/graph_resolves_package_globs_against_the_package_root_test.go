@@ -13,7 +13,7 @@ import "testing"
  *  2. Narrow the reference to one of them with a package-relative glob.
  *  3. Assert only that area is demanded, under the address the entry gives it.
  *
- * @evidence contracts/testing.md#behavioral-verification runIndexRule runs the graph rule with a function claim over src/views/** and a package reference `@org/api` narrowed to `lib/questions/**`, where the package entry re-exports `questions` and `reviews` namespaces; the diagnostics must contain `Missing acknowledgement for 'questions.get'` and none for `'reviews.erase'`.
+ * @evidence contracts/testing.md#behavioral-verification runIndexRule runs the graph rule with a function claim over src/views/** and a package reference `@org/api` narrowed to `lib/questions/**`, where the package entry re-exports `questions` and `reviews` namespaces; the only diagnostic must be the missing acknowledgement for `questions.get`.
  * @evidence contracts/testing.md#independent-expectations The expectations are authored from the glob contract: package globs are relative to the package root, so the selected area is demanded under the address the entry gives it, and the other reachable area is not owed.
  * @evidence contracts/testing.md#distinguishing-cases Two areas both reachable from the entry with a package-relative glob selecting one; a glob resolved against the project root would match nothing, leaving no owed units.
  * @evidence contracts/testing.md#execution-ownership TestGraphResolvesPackageGlobsAgainstThePackageRoot is a Go unit entry in the native test process; runIndexRule holds the fixtures (including a node_modules package) in memory and calls the graph rule directly, with no consumer install or product host.
@@ -34,8 +34,6 @@ export * as reviews from "./reviews/erase.js";
     "symbol":"function",
     "reference":{"type":"typescript","package":"@org/api","files":["lib/questions/**"],"symbol":"function"}
   }]}`)
-  assertProblemContains(t, messages, "Missing acknowledgement for 'questions.get'")
-  if countProblemsContaining(messages, "Missing acknowledgement for 'reviews.erase'") != 0 {
-    t.Fatalf("a package glob leaked outside the area it selected:\n%v", messages)
-  }
+  // The list is exact, so a unit of the other area fails it by any name.
+  assertOwed(t, messages, "questions.get")
 }

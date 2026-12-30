@@ -123,6 +123,7 @@ const TEXT_FILE_REGEXP =
   /(^package\.json$|\.([cm]?js|jsx|[cm]?ts|tsx|json)$|\.d\.[cm]?ts$)/i;
 export const DECLARATION_FILE_REGEXP = /\.d\.[cm]?ts$/i;
 const RUNTIME_FILE_REGEXP = /(^package\.json$|\.([cm]?js|json)$)/i;
+const UTF8_DECODER = new TextDecoder();
 
 /**
  * Preserve the signal's abort reason; use AbortError only when no reason
@@ -135,8 +136,13 @@ const RUNTIME_FILE_REGEXP = /(^package\.json$|\.([cm]?js|json)$)/i;
  */
 export function throwIfAborted(signal: AbortSignal | undefined): void {
   if (!signal?.aborted) return;
-  if (signal.reason !== undefined) throw signal.reason;
-  throw new DOMException("The operation was aborted.", "AbortError");
+  throw abortReason(signal);
+}
+
+function abortReason(signal: AbortSignal): unknown {
+  return signal.reason !== undefined
+    ? signal.reason
+    : new DOMException("The operation was aborted.", "AbortError");
 }
 
 /**
@@ -382,7 +388,7 @@ export async function unpackNpmTarball(
   const byteLimit = validateNpmByteLimit(maxBytes, "expanded");
   const tar = await gunzip(tgz, byteLimit, signal);
   throwIfAborted(signal);
-  const decoder = new TextDecoder();
+  const decoder = UTF8_DECODER;
   const files: Record<string, string> = {};
   let packageJson: IPackageJson = {};
   let offset = 0;
@@ -416,7 +422,7 @@ export async function unpackNpmTarball(
     }
     const body = tar.subarray(offset, offset + size);
     const paddedSize = Math.ceil(size / 512) * 512;
-    if (!Number.isSafeInteger(paddedSize) || paddedSize > tar.length - offset) {
+    if (paddedSize > tar.length - offset) {
       throw new Error("Tar entry padding extends beyond the archive.");
     }
     offset += paddedSize;
@@ -472,9 +478,7 @@ async function gunzip(
     .stream()
     .pipeThrough(new DecompressionStream("gzip"));
   return new Uint8Array(
-    await collectBoundedStream(stream, maxBytes, "expanded", signal, async () =>
-      new Response(stream).arrayBuffer(),
-    ),
+    await collectBoundedStream(stream, maxBytes, "expanded", signal),
   );
 }
 
@@ -544,7 +548,7 @@ export function enqueuePackageDependencies(
 ): void {
   const optionalDependencies = packageJson.optionalDependencies ?? {};
   for (const [name, range] of Object.entries(packageJson.dependencies ?? {})) {
-    if (!(name in optionalDependencies) && isRegistryRange(range))
+    if (!Object.hasOwn(optionalDependencies, name) && isRegistryRange(range))
       enqueue({ name, range, optional: false, requester });
   }
   for (const [name, range] of Object.entries(optionalDependencies)) {
@@ -608,18 +612,15 @@ function trimNull(text: string): string {
 }
 
 function parseOctal(bytes: Uint8Array): number {
-  const text = trimNull(new TextDecoder().decode(bytes)).trim();
+  const text = trimNull(UTF8_DECODER.decode(bytes)).trim();
   if (text.length === 0) return 0;
   if (!/^[0-7]+$/.test(text)) throw new Error("Invalid tar entry size.");
-  const value = Number.parseInt(text, 8);
-  if (!Number.isSafeInteger(value) || value < 0) {
-    throw new Error("Tar entry size is outside the safe integer range.");
-  }
-  return value;
+  // Twelve octal digits stay far below the largest safe integer.
+  return Number.parseInt(text, 8);
 }
 
 function parsePaxPath(bytes: Uint8Array): string | null {
-  const decoder = new TextDecoder();
+  const decoder = UTF8_DECODER;
   let offset = 0;
   let path: string | null = null;
   while (offset < bytes.length) {
@@ -775,11 +776,11 @@ async function collectBoundedStream(
   maxBytes: ValidatedNpmByteLimit,
   kind: "compressed" | "expanded",
   signal: AbortSignal | undefined,
-  fallback: () => Promise<ArrayBuffer>,
+  fallback?: () => Promise<ArrayBuffer>,
 ): Promise<ArrayBuffer> {
   if (stream === null) {
     throwIfAborted(signal);
-    const bytes = await abortable(fallback, signal);
+    const bytes = await abortable(fallback!, signal);
     throwIfAborted(signal);
     if (bytes.byteLength > maxBytes) {
       throw new Error(
@@ -797,15 +798,7 @@ async function collectBoundedStream(
       ? undefined
       : new Promise<never>((_resolve, reject) => {
           abort = () => {
-            let error: unknown;
-            try {
-              throwIfAborted(signal);
-              return;
-            } catch (caught) {
-              error = caught;
-            }
-            void reader.cancel(error).catch(() => undefined);
-            reject(error);
+            reject(abortReason(signal));
           };
           signal.addEventListener("abort", abort, { once: true });
         });
@@ -817,7 +810,6 @@ async function collectBoundedStream(
       throwIfAborted(signal);
       if (next.done) break;
       if (next.value.byteLength > maxBytes - length) {
-        void reader.cancel().catch(() => undefined);
         throw new Error(
           `tarball exceeds the ${formatByteLimit(maxBytes)} ${kind} byte limit.`,
         );

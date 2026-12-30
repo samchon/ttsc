@@ -1,12 +1,13 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { nativeRealpath } from "../../../internal/pathIdentity/nativeRealpath";
+import { attemptEach } from "../../../system/process/attemptEach";
 import { PlaceWatch } from "./PlaceWatch";
 import { UnresolvedImportPlace } from "./UnresolvedImportPlace";
 import { WatchFileSnapshot } from "./WatchFileSnapshot";
 import { addPassedLinks } from "./addPassedLinks";
 import type { locateUnresolvedImports } from "./locateUnresolvedImports";
-import { visitWatchGroup } from "./visitWatchGroup";
 import type { watchDirectory } from "./watchDirectory";
 
 /**
@@ -57,6 +58,8 @@ export class UnresolvedImportWatch {
   private imports = "";
   private named: NamedPlaces | undefined;
   private readonly places: PlaceWatch<Place>;
+  /** Whether the compiler failed to answer the last question. */
+  private refused = false;
   /** Whether the places have to be asked for again. */
   private stale = false;
 
@@ -74,6 +77,8 @@ export class UnresolvedImportWatch {
         return true;
       },
       onError: topology.onError,
+      lookAgain: topology.lookAgain,
+      network: topology.network,
       onMoved: (moved, renew) => {
         this.named = undefined;
         const told: Place[] = [];
@@ -128,6 +133,7 @@ export class UnresolvedImportWatch {
       this.directories.clear();
       this.named = undefined;
       this.places.expect([]);
+      this.refused = false;
       this.stale = imports !== "";
     }
     if (this.stale) this.asking ??= this.ask();
@@ -143,14 +149,14 @@ export class UnresolvedImportWatch {
    *   responsibility for the event (#3480).
    * @evidence contracts/common.md#principled-implementation The event only asks the question the place's present state answers.
    * @evidence contracts/common.md#clear-and-simple-design `PlaceWatch` decides as for its own watchers.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts Lost names ask the places the topology's own search passes over; that search names the files that appeared.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Lost names ask the places the topology's own search passes over. That search names the files that appeared, and the topology asks for the rest after it (`settleArrivals`).
    * @evidence contracts/common.md#meaningful-documentation The parameter and the result state both cases.
    * @evidence contracts/portability.md#os-neutral-implementation A folded spelling prompts a check. The topology's own member lookup and exact spelling decide exclusive delivery.
    * @evidence contracts/performance.md#efficient-algorithms Indexing visits each place and its new ancestors once. A named event then needs bounded lookups. A lost name can require checking every place.
    * @evidence contracts/performance.md#reuse-equivalent-work Every event shares one index until the places are replaced.
    * @evidence contracts/performance.md#bound-retention-and-release-resources One index belongs to the present places, and close drops it.
    */
-  public hear(location?: string): boolean {
+  public hear(location?: string, network?: boolean): boolean {
     if (this.places.places.length === 0) return false;
     if (location === undefined) {
       if (
@@ -168,7 +174,7 @@ export class UnresolvedImportWatch {
     const key = PlaceWatch.candidateKey(resolved);
     const { above, ends } = this.namedPlaces();
     if (!ends.has(key) && !above.has(key)) return false;
-    this.places.hear(resolved);
+    this.places.hear(resolved, network);
     return ends.get(resolved) === true && !this.topology.holds(resolved);
   }
 
@@ -206,10 +212,13 @@ export class UnresolvedImportWatch {
    * waited for that arrived with something the compiler reads, but with no
    * member. A package without declarations is one (samchon/ttsc#2906). So is a
    * file waited for whose directory came back with it, since that directory
-   * alone is named then.
+   * alone is named then. A search after lost names passes over what is older
+   * than the build, so a file whose absence was an old answer of a network
+   * drive is left open too (samchon/ttsc#3802).
    *
    * @param covered Whether the members, or a movement of them announced
-   *   already, tell of what a directory holds.
+   *   already, tell of the place. It gets the directory waited for, or the one
+   *   that holds the file.
    * @evidence contracts/common.md#principled-implementation The compiler looked for the directory, so its arrival can resolve the import whether or not a member comes with it.
    * @evidence contracts/common.md#clear-and-simple-design The topology asks about the members first; what they do not tell is decided here, as for every other place.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts An arrival the members told of is not announced a second time.
@@ -219,7 +228,9 @@ export class UnresolvedImportWatch {
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work A place is asked about its present state.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Retains nothing.
    */
-  public settleArrivals(covered: (directory: string) => boolean): void {
+  public settleArrivals(
+    covered: (directory: string, kind: "directory" | "file") => boolean,
+  ): void {
     if (
       this.places.places.some(
         (place) =>
@@ -227,10 +238,45 @@ export class UnresolvedImportWatch {
           this.moved(place) &&
           !covered(
             place.kind === "directory" ? place.path : path.dirname(place.path),
+            place.kind,
           ),
       )
     )
       this.places.hear();
+  }
+
+  /**
+   * Open again what failed and is not open.
+   *
+   * @returns Whether anything was closed.
+   * @evidence contracts/common.md#principled-implementation `PlaceWatch` knows which of its watches failed and stayed closed.
+   * @evidence contracts/common.md#clear-and-simple-design The topology asks its owners alike and keeps the delay itself.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Nothing is claimed open; the next question tells again.
+   * @evidence contracts/common.md#meaningful-documentation The prose states the effect and the answer.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation The method passes a question on.
+   * @evidence contracts/performance.md#efficient-algorithms It visits the failed directories, normally none.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each attempt asks the system anew.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Nothing is retained.
+   */
+  public reopen(): boolean {
+    return this.places.reopen();
+  }
+
+  /**
+   * Whether a watch failed and is not open, or the places are unknown because
+   * the compiler has yet to answer for them. The next report of a build repairs
+   * both.
+   */
+  public get incomplete(): boolean {
+    return this.stale || this.places.incomplete;
+  }
+
+  /**
+   * Whether the last question failed, so that nobody knows the places. One that
+   * moved asks for them again too, but it was announced.
+   */
+  public get unknown(): boolean {
+    return this.refused;
   }
 
   /** The question or decision still in progress, if any. */
@@ -265,6 +311,7 @@ export class UnresolvedImportWatch {
     try {
       while (!this.closed && this.stale) {
         const imports = this.imports;
+        this.refused = false;
         this.stale = false;
         try {
           const located = await this.topology.locate();
@@ -276,10 +323,11 @@ export class UnresolvedImportWatch {
           if (this.stale || this.imports !== imports) continue;
           // A failed lookup or registration must not keep a rejected
           // question in place of the next report (#3481).
+          this.refused = true;
           this.stale = true;
           // Without an answer to reconcile them, retire unused watches even
           // if reporting one failure throws. A recheck can still have places.
-          visitWatchGroup(
+          attemptEach(
             [error],
             (failure) => this.topology.onError(failure),
             () => {
@@ -401,7 +449,7 @@ function passedLinks(places: readonly UnresolvedImportPlace[]): Place[] {
     if (target !== "") return [{ kind: "link", path: link, target }];
     try {
       const end = path.resolve(
-        fs.realpathSync.native(path.dirname(link)),
+        nativeRealpath(path.dirname(link)),
         fs.readlinkSync(link),
       );
       return [
@@ -435,7 +483,10 @@ type Owner = {
     arrived: readonly string[],
     alone: boolean,
   ) => void;
-  /** The compiler or a watch failed. */
-  onError: (error: unknown) => void;
+  /** The compiler or a watch failed, told as `PlaceWatch` tells it. */
+  onError: (error: unknown, cause?: "watch") => void;
+  /** What `PlaceWatch` needs where an answer of the system can be old. */
+  lookAgain?: (directory: string, look: () => void) => void;
+  network?: (directory: string) => boolean;
   openDirectoryWatch: typeof watchDirectory;
 };

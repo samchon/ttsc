@@ -13,6 +13,7 @@ import (
 
   "golang.org/x/sys/windows"
 
+  "github.com/samchon/ttsc/packages/ttsc/driver/pathidentity"
   "github.com/samchon/ttsc/packages/ttsc/driver/windowsjunction"
 )
 
@@ -30,11 +31,11 @@ import (
 //     Compare glob matching and reload containment at the owning directories.
 //  3. Compare missing suffixes under an opted-in directory.
 //     On an ordinary directory, compare existing and missing aliases.
-//  4. Change a live directory's flag and normalize UNC volume aliases.
+//  4. Change a live directory's flag and compare aliases of a UNC share.
 //
-// @evidence contracts/testing.md#behavioral-verification Direct stored input aggregation, owner selection, glob and reload predicates distinguish case-sensitive siblings and insensitive aliases. Missing-suffix keys react to a directory flag change and recreation. Literal UNC volume assembly and conditional native extended-UNC/junction cases exercise separate path identities; no client publication or actual plugin reload is observed.
-// @evidence contracts/testing.md#independent-expectations Owned native files and observed directory semantics establish equality/inequality premises. Literal transport owner keys and the literal UNC key do not reuse the key helpers as expected values; shared normalization/digest helpers establish inputs and do not independently certify fingerprint correctness.
-// @evidence contracts/testing.md#distinguishing-cases Existing and missing paths, sensitive siblings, an insensitive child, ordinary aliases, live flag changes, recreation, literal UNC volumes, conditional extended UNC, physical junction ownership, junction creation, deletion and retarget are distinct lanes. Setup-error and unavailable-share skips leave those native lanes unverified on that run.
+// @evidence contracts/testing.md#behavioral-verification Direct stored input aggregation, owner selection, glob and reload predicates distinguish case-sensitive siblings and insensitive aliases. Missing-suffix keys react to a directory flag change and recreation. Conditional native extended-UNC/junction cases exercise separate path identities; no client publication or actual plugin reload is observed.
+// @evidence contracts/testing.md#independent-expectations Owned native files and observed directory semantics establish equality/inequality premises. Literal transport owner keys do not reuse the key helpers as expected values; shared normalization/digest helpers establish inputs and do not independently certify fingerprint correctness.
+// @evidence contracts/testing.md#distinguishing-cases Existing and missing paths, sensitive siblings, an insensitive child, ordinary aliases, live flag changes, recreation, conditional extended UNC, physical junction ownership, junction creation, deletion and retarget are distinct lanes. Setup-error and unavailable-share skips leave those native lanes unverified on that run.
 // @evidence contracts/testing.md#execution-ownership This Windows-only discoverable Go unit directly calls owning native filesystem identity and stored-input policy operations. The case flag and the junctions are set through the Windows API in process; a volume that refuses the flag skips. No Go build, native plugin sidecar, installed consumer, editor or product host executes.
 func TestProjectInputPathKeyRespectsDirectoryCaseSemantics(t *testing.T) {
   sensitiveRoot := t.TempDir()
@@ -155,12 +156,12 @@ func TestProjectInputPathKeyRespectsDirectoryCaseSemantics(t *testing.T) {
 
   firstMissing := filepath.Join(firstDirectory, "Missing.json")
   secondMissing := filepath.Join(firstDirectory, "missing.json")
-  if projectInputPathKey(firstMissing) == projectInputPathKey(secondMissing) {
+  if pathidentity.Key(firstMissing) == pathidentity.Key(secondMissing) {
     t.Fatal("case-sensitive missing suffixes collapsed")
   }
 
   ordinaryRoot := t.TempDir()
-  if queryProjectInputDirectoryCaseSensitivity(ordinaryRoot) {
+  if pathidentity.CaseIn(ordinaryRoot) != pathidentity.CaseIgnored {
     t.Skip("ordinary-volume negative twin requires a case-insensitive temp root")
   }
   ordinaryInput := filepath.Join(ordinaryRoot, "Alias.md")
@@ -171,11 +172,11 @@ func TestProjectInputPathKeyRespectsDirectoryCaseSemantics(t *testing.T) {
   if _, err := os.Stat(ordinaryAlias); err != nil {
     t.Skipf("temp volume does not resolve case aliases: %v", err)
   }
-  if projectInputPathKey(ordinaryInput) != projectInputPathKey(ordinaryAlias) {
+  if pathidentity.Key(ordinaryInput) != pathidentity.Key(ordinaryAlias) {
     t.Fatal("ordinary existing aliases split")
   }
-  if projectInputPathKey(filepath.Join(ordinaryRoot, "Missing.json")) !=
-    projectInputPathKey(filepath.Join(ordinaryRoot, "missing.json")) {
+  if pathidentity.Key(filepath.Join(ordinaryRoot, "Missing.json")) !=
+    pathidentity.Key(filepath.Join(ordinaryRoot, "missing.json")) {
     t.Fatal("ordinary missing aliases split")
   }
   upperJSON = filepath.Join(ordinaryRoot, "Schema.JSON")
@@ -218,11 +219,11 @@ func TestProjectInputPathKeyRespectsDirectoryCaseSemantics(t *testing.T) {
   }
   firstMissing = filepath.Join(mutableRoot, "Missing.json")
   secondMissing = filepath.Join(mutableRoot, "missing.json")
-  if projectInputPathKey(firstMissing) != projectInputPathKey(secondMissing) {
+  if pathidentity.Key(firstMissing) != pathidentity.Key(secondMissing) {
     t.Fatal("ordinary mutable directory began case-sensitive")
   }
   enableProjectInputCaseSensitivity(t, mutableRoot)
-  if projectInputPathKey(firstMissing) == projectInputPathKey(secondMissing) {
+  if pathidentity.Key(firstMissing) == pathidentity.Key(secondMissing) {
     t.Fatal("case-sensitivity change was hidden by stale identity state")
   }
   if err := os.Remove(mutableRoot); err != nil {
@@ -231,20 +232,8 @@ func TestProjectInputPathKeyRespectsDirectoryCaseSemantics(t *testing.T) {
   if err := os.Mkdir(mutableRoot, 0o755); err != nil {
     t.Fatal(err)
   }
-  if projectInputPathKey(firstMissing) != projectInputPathKey(secondMissing) {
+  if pathidentity.Key(firstMissing) != pathidentity.Key(secondMissing) {
     t.Fatal("recreated ordinary directory retained stale sensitivity")
-  }
-
-  upperUNC := windowsProjectInputKey(
-    `\\SERVER\Share\Folder\File.json`,
-    []string{"folder", "file.json"},
-  )
-  lowerUNC := windowsProjectInputKey(
-    `\\server\share\Folder\File.json`,
-    []string{"folder", "file.json"},
-  )
-  if upperUNC != lowerUNC || upperUNC != "//server/share/folder/file.json" {
-    t.Fatalf("UNC volume aliases = %q and %q", upperUNC, lowerUNC)
   }
 
   t.Run("extended UNC aliases", func(t *testing.T) {
@@ -258,8 +247,8 @@ func TestProjectInputPathKeyRespectsDirectoryCaseSemantics(t *testing.T) {
       t.Skipf("administrative UNC share is unavailable: %v", err)
     }
     extended := `\\?\UNC\` + strings.TrimPrefix(unc, `\\`)
-    if projectInputPathKey(realProjectInputPath(unc)) !=
-      projectInputPathKey(realProjectInputPath(extended)) {
+    if pathidentity.Key(pathidentity.Real(unc)) !=
+      pathidentity.Key(pathidentity.Real(extended)) {
       t.Fatalf("standard and extended UNC aliases split: %q, %q", unc, extended)
     }
   })

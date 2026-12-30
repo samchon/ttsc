@@ -33,6 +33,7 @@ export function test_package_usage_receipt_ownership(): void {
       env,
       goBinary: go.binary,
       pluginName: "owned",
+      projectRoot: source,
       quiet: true,
       ttscVersion: "unit",
     }),

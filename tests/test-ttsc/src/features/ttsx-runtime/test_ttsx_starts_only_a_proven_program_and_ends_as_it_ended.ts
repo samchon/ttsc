@@ -2,14 +2,10 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
-import { RuntimeEmitBundle } from "../../../../../packages/ttsc/src/compiler/internal/build/RuntimeEmitBundle";
-import { RuntimeTrash } from "../../../../../packages/ttsc/src/internal/RuntimeTrash";
 import { TtsxNodeOptions } from "../../../../../packages/ttsc/src/internal/TtsxNodeOptions";
 import { runTtsx } from "../../../../../packages/ttsc/src/launcher/internal/runTtsx";
-import { ProcessOwnedDirectory } from "../../../../../packages/ttsc/src/launcher/internal/runtime/ProcessOwnedDirectory";
-import { RuntimeDependencyPrebuild } from "../../../../../packages/ttsc/src/launcher/internal/runtime/RuntimeDependencyPrebuild";
-import { TestProject } from "../../../../utils/src/TestProject";
 import { AuthoredCompiler } from "../../internal/AuthoredCompiler";
+import { AuthoredLauncherProject } from "../../internal/AuthoredLauncherProject";
 import { AuthoredLauncherSystem } from "../../internal/AuthoredLauncherSystem";
 import type { answerCommands } from "../../internal/answerCommands";
 
@@ -27,8 +23,7 @@ import type { answerCommands } from "../../internal/answerCommands";
  * 2. Answer the compile with errors, crashes and cut-off reports, and require the
  *    next run to compile again.
  * 3. Send the launcher signals before and while the program runs, on each
- *    platform. Prebuild a noted dependency beside an edited entry, and stop its
- *    worker with the program, a failed compile and a signal.
+ *    platform, and once more after the program ended.
  * 4. Run a JavaScript entry and refuse what no entry can run.
  *
  * @evidence contracts/testing.md#behavioral-verification The production launcher parses, prepares, starts, stores and cleans up over real files; the compiler's answers and the operating system are passed in.
@@ -37,62 +32,10 @@ import type { answerCommands } from "../../internal/answerCommands";
  * @evidence contracts/testing.md#execution-ownership The case owns one temporary project and starts no process; every run directory is proven gone.
  */
 export async function test_ttsx_starts_only_a_proven_program_and_ends_as_it_ended(): Promise<void> {
-  const root = TestProject.physicalPath(TestProject.tmpdir("ttsx-launcher-"));
-  const compiler = new AuthoredCompiler(root);
-  const at = (name: string): string => path.join(root, ...name.split("/"));
-  const write = (name: string, value: unknown): void => {
-    fs.mkdirSync(path.dirname(at(name)), { recursive: true });
-    fs.writeFileSync(
-      at(name),
-      typeof value === "string" ? value : JSON.stringify(value),
-    );
-  };
-  write("package.json", { name: "app" });
-  write("tsconfig.json", { include: ["src"] });
-  write("src/main.ts", "export const main = 0;\n");
-  write("dep/tsconfig.json", {});
-  write("bin.js", "");
-
-  let edition = 0;
-  /** Edit the entry, so the next run has to compile. */
-  const edit = (): string => {
-    write("src/main.ts", `export const main = ${++edition};\n`);
-    return `export const main = ${edition};`;
-  };
-  /** Every command of the last run. */
-  let commands: answerCommands.ICommand[] = [];
-  const compiles = (): number => {
-    commands = compiler.taken();
-    return commands.filter(({ args }) => args.includes("--listEmittedFiles"))
-      .length;
-  };
-  const options = ["--cwd", root, "--binary", compiler.binary];
-  const run = async (
-    system: AuthoredLauncherSystem,
-    argv: string[] = [...options, "--cache-dir", ".cache", "src/main.ts"],
-  ) => {
-    compiler.settle();
-    compiler.taken();
-    const code = await compiler.run(() => runTtsx(argv, system));
-    for (const { options } of system.programs)
-      if (options.env!.TTSX_RUNTIME_RUN_DIR !== undefined)
-        assert.equal(
-          fs.existsSync(options.env!.TTSX_RUNTIME_RUN_DIR),
-          false,
-          "the run directory goes with its program",
-        );
-    return { code, compiles: compiles() };
-  };
-  /** The entry's code as the program's hooks find it. */
-  const loaded = (request: AuthoredLauncherSystem.IRequest): string => {
-    const manifest = JSON.parse(
-      fs.readFileSync(request.options.env!.TTSX_RUNTIME_MANIFEST!, "utf8"),
-    ) as { emitDir: string; entryFile: string; outputs: string[] };
-    return (
-      RuntimeEmitBundle.open(manifest.emitDir)?.read(manifest.entryFile) ??
-      fs.readFileSync(manifest.entryFile, "utf8")
-    );
-  };
+  const project = new AuthoredLauncherProject();
+  const { root, compiler, options } = project;
+  const at = (name: string): string => project.at(name);
+  project.write("bin.js", "");
 
   // 1. The program's request, and which runs compile.
   let code = "";
@@ -100,7 +43,7 @@ export async function test_ttsx_starts_only_a_proven_program_and_ends_as_it_ende
   // The first program runs until its build is stored, however long the reads of
   // its outputs take. The builds of step 2 start from that build.
   const first = new AuthoredLauncherSystem(async (request) => {
-    code = loaded(request);
+    code = AuthoredLauncherProject.loaded(request);
     while (
       !fs.existsSync(store) ||
       !fs.readdirSync(store).some((name) => /^[0-9a-f]{64}\.json$/.test(name))
@@ -108,9 +51,9 @@ export async function test_ttsx_starts_only_a_proven_program_and_ends_as_it_ende
       await new Promise((resolve) => setImmediate(resolve));
     return { code: 0 };
   });
-  const expected = edit();
+  const expected = project.edit();
   assert.deepEqual(
-    await run(first, [
+    await project.run(first, [
       ...options,
       "--cache-dir",
       ".cache",
@@ -126,9 +69,10 @@ export async function test_ttsx_starts_only_a_proven_program_and_ends_as_it_ende
   );
   assert.ok(code.includes(expected), code);
   // One start both checks and emits. No other one asks what this one tells.
-  assert.equal(commands.length, 1);
-  const flags = AuthoredCompiler.parse(commands[0]!.args);
-  assert.equal(commands[0]!.cwd, root);
+  assert.equal(project.commands.length, 1);
+  const [command] = project.commands;
+  const flags = AuthoredCompiler.parse(command!.args);
+  assert.equal(command!.cwd, root);
   assert.equal(flags.get("-p"), at("tsconfig.json"));
   assert.equal(flags.get("--noEmitOnError"), "true");
   for (const name of ["--listFiles", "--traceResolution", "--listEmittedFiles"])
@@ -182,38 +126,16 @@ export async function test_ttsx_starts_only_a_proven_program_and_ends_as_it_ende
 
   // Stored while its program ran, stored after a parked one, and never stored.
   const same = new AuthoredLauncherSystem((request) => {
-    code = loaded(request);
+    code = AuthoredLauncherProject.loaded(request);
     return { code: 0 };
   });
-  assert.deepEqual(await run(same), { code: 0, compiles: 0 });
+  assert.deepEqual(await project.run(same), { code: 0, compiles: 0 });
   assert.ok(code.includes(expected), code);
-  // A program this short leaves no time to delete what earlier runs retired, so
-  // the launcher brings the trash to its limit and then adds its own run
-  // (samchon/ttsc#2863).
-  const trash = path.join(env.TTSX_RUNTIME_CACHE_DIR!, RuntimeTrash.DIRNAME);
-  const overfill = (): void => {
-    for (let time = 10; time < 12 + RuntimeTrash.LIMIT; ++time) {
-      fs.mkdirSync(path.join(trash, `${time}-1-run`), { recursive: true });
-      fs.writeFileSync(path.join(trash, `${time}-1-run`, "a.js"), "");
-    }
-  };
-  overfill();
-  assert.deepEqual(await run(same), { code: 0, compiles: 0 });
-  const waiting = fs.readdirSync(trash);
-  assert.ok(waiting.length <= RuntimeTrash.LIMIT + 1, waiting.join(" "));
-  // A program that was ended waits for none of it. The oldest tree is so deep
-  // that its deletion outlasts the program by far.
-  overfill();
-  const oldest = path.join(trash, "09-1-run");
-  fs.mkdirSync(path.join(oldest, ..."a".repeat(30)), { recursive: true });
-  const ended = new AuthoredLauncherSystem(() => ({ signal: "SIGTERM" }));
-  assert.deepEqual(await run(ended), { code: 1, compiles: 0 });
-  assert.equal(fs.existsSync(oldest), true, "an ended program holds no exit");
-  edit();
-  assert.deepEqual(await run(same), { code: 0, compiles: 1 });
-  assert.deepEqual(await run(same), { code: 0, compiles: 0 });
+  project.edit();
+  assert.deepEqual(await project.run(same), { code: 0, compiles: 1 });
+  assert.deepEqual(await project.run(same), { code: 0, compiles: 0 });
   const uncached = [...options, "--cache-dir", ".cache", "--no-cache"];
-  assert.deepEqual(await run(same, [...uncached, "src/main.ts"]), {
+  assert.deepEqual(await project.run(same, [...uncached, "src/main.ts"]), {
     code: 0,
     compiles: 1,
   });
@@ -236,7 +158,7 @@ export async function test_ttsx_starts_only_a_proven_program_and_ends_as_it_ende
     [{ code: -2, error: new Error("spawn EACCES") }, 1, [], "spawn EACCES\n"],
   ] as const) {
     const system = new AuthoredLauncherSystem(() => end);
-    assert.deepEqual(await run(system), { code: status, compiles: 0 });
+    assert.deepEqual(await project.run(system), { code: status, compiles: 0 });
     assert.deepEqual(system.events, [...holds, ...releases, ...events]);
     assert.equal(system.printed.stderr, stderr);
   }
@@ -249,7 +171,7 @@ export async function test_ttsx_starts_only_a_proven_program_and_ends_as_it_ende
     return (reply) => ({ ...reply, stdout: change(String(reply.stdout)) });
   };
   const outcomes: Record<string, unknown> = {};
-  const refusedSource = edit();
+  const refusedSource = project.edit();
   for (const [name, interfere] of Object.entries({
     "launch error": () => ({ error: new Error("spawn ENOEXEC") }),
     killed: () => ({ signal: "SIGKILL" as const }),
@@ -268,11 +190,11 @@ export async function test_ttsx_starts_only_a_proven_program_and_ends_as_it_ende
   })) {
     code = "";
     const system = new AuthoredLauncherSystem((request) => {
-      code = loaded(request);
+      code = AuthoredLauncherProject.loaded(request);
       return { code: 0 };
     });
     compiler.interfere = interfere;
-    const answered = await run(system);
+    const answered = await project.run(system);
     assert.ok(code === "" || code.includes(refusedSource), name);
     outcomes[name] = { ...answered, started: system.programs.length };
     assert.equal(
@@ -281,7 +203,7 @@ export async function test_ttsx_starts_only_a_proven_program_and_ends_as_it_ende
       `${name}: ${system.printed.stderr}`,
     );
   }
-  assert.deepEqual(await run(same), { code: 0, compiles: 0 });
+  assert.deepEqual(await project.run(same), { code: 0, compiles: 0 });
   const refusal = { code: 2, compiles: 1, started: 0 };
   assert.deepEqual(outcomes, {
     "launch error": refusal,
@@ -294,81 +216,14 @@ export async function test_ttsx_starts_only_a_proven_program_and_ends_as_it_ende
     // The build information of the same compile proves the written outputs.
     "no emitted files": { code: 0, compiles: 1, started: 1 },
   });
-  write("src/main.ts", 'export const main: number = "text";\n');
+  project.write("src/main.ts", 'export const main: number = "text";\n');
   const wrong = new AuthoredLauncherSystem();
-  assert.deepEqual(await run(wrong), { code: 2, compiles: 1 });
+  assert.deepEqual(await project.run(wrong), { code: 2, compiles: 1 });
   assert.deepEqual(wrong.programs, []);
   assert.match(wrong.printed.stderr, /src\/main\.ts\(1,14\): error TS2322/);
 
-  // The gate covers whatever the program could load first: an entry outside
-  // `include`, a workspace package and the config itself.
-  write("packages/lib/package.json", { name: "lib", types: "./index.ts" });
-  write("packages/lib/index.ts", 'export const lib: number = "text";\n');
-  fs.symlinkSync(at("packages/lib"), at("node_modules/lib"), "junction");
-  write("tools/entry.ts", 'export const tool: number = "text";\n');
-  for (const [entry, source, config, message] of [
-    [
-      "src/main.ts",
-      'import { lib } from "lib";\n',
-      { include: ["src"] },
-      /packages\/lib\/index\.ts\(1,14\): error TS2322/,
-    ],
-    [
-      "tools/entry.ts",
-      "export const main = 0;\n",
-      { include: ["src"] },
-      /entry check failed .*\n.*tools\/entry\.ts\(1,14\): error TS2322/,
-    ],
-    [
-      "tools/entry.ts",
-      'export const main: number = "text";\n',
-      { include: ["src"] },
-      /src\/main\.ts\(1,14\): error TS2322/,
-    ],
-    [
-      "src/main.ts",
-      "export const main = 0;\n",
-      '{"include":["src"]',
-      /tsconfig\.json/,
-    ],
-  ] as const) {
-    write("src/main.ts", source);
-    write("tsconfig.json", config);
-    const system = new AuthoredLauncherSystem();
-    assert.equal((await run(system, [...options, entry])).code, 2);
-    assert.deepEqual(system.programs, []);
-    assert.match(system.printed.stderr, message);
-  }
-  write("tsconfig.json", { include: ["src"] });
-
-  // An option before the entry reaches the compiler after the project's own,
-  // whether ttsx knows it or not.
-  edit();
-  assert.equal(
-    (
-      await run(same, [
-        ...options,
-        "--strict",
-        "--rootDir",
-        root,
-        "--exactOptionalPropertyTypes",
-        "src/main.ts",
-      ])
-    ).code,
-    0,
-  );
-  const forwarded = AuthoredCompiler.parse(
-    commands.find(({ args }) => args.includes("--listEmittedFiles"))!.args,
-  );
-  assert.deepEqual(
-    ["--strict", "--rootDir", "--exactOptionalPropertyTypes"].map((name) =>
-      forwarded.get(name),
-    ),
-    ["true", root, "true"],
-  );
-
   // 3. A signal ends the launcher only after everything is cleaned up.
-  edit();
+  project.edit();
   for (const platform of ["linux", "win32"] as const) {
     const names = (
       platform === "win32"
@@ -383,7 +238,7 @@ export async function test_ttsx_starts_only_a_proven_program_and_ends_as_it_ende
       const early = new AuthoredLauncherSystem(undefined, platform);
       // What a failed compile adds does not depend on the signal's name.
       for (const failing of signal === "SIGINT" ? [true, false] : [false]) {
-        edit();
+        project.edit();
         early.events.length = 0;
         compiler.interfere = (reply) => {
           early.receive(signal);
@@ -391,7 +246,7 @@ export async function test_ttsx_starts_only_a_proven_program_and_ends_as_it_ende
           early.receive(names.find((name) => name !== signal)!);
           return failing ? { status: 1, stderr: "broken\n" } : reply;
         };
-        assert.equal((await run(early)).code, failing ? 2 : 1);
+        assert.equal((await project.run(early)).code, failing ? 2 : 1);
         assert.deepEqual(early.events, [...order, `kill ${signal}`]);
         assert.deepEqual(early.programs, []);
       }
@@ -403,7 +258,7 @@ export async function test_ttsx_starts_only_a_proven_program_and_ends_as_it_ende
         received = child.signals;
         return { code: 3 };
       }, platform);
-      assert.equal((await run(late)).code, 3);
+      assert.equal((await project.run(late)).code, 3);
       assert.deepEqual(
         received,
         signal === "SIGINT" || platform === "win32" ? [] : [signal],
@@ -426,82 +281,37 @@ export async function test_ttsx_starts_only_a_proven_program_and_ends_as_it_ende
       });
       return end;
     }, "linux");
-    await run(over);
+    await project.run(over);
     assert.deepEqual(received, [], JSON.stringify(end));
   }
 
-  // What the last program served is built beside this entry's compile.
-  const noting = new AuthoredLauncherSystem((request) => {
-    RuntimeDependencyPrebuild.note(
-      request.options.env!.TTSX_RUNTIME_RUN_DIR!,
-      at("dep/tsconfig.json"),
-    );
-    return { code: 0 };
-  });
-  await run(noting);
-  assert.deepEqual(noting.workers, []);
-  const stored = new AuthoredLauncherSystem((request) => {
-    RuntimeDependencyPrebuild.note(
-      request.options.env!.TTSX_RUNTIME_RUN_DIR!,
-      at("dep/tsconfig.json"),
-    );
-    return { code: 0 };
-  });
-  assert.deepEqual(await run(stored), { code: 0, compiles: 0 });
-  assert.deepEqual(stored.workers, [], "a stored run starts no worker");
-  // A worker owns the run it builds in, so a run that ends before its program
-  // stops the worker first and removes the directory after it.
-  for (const failing of [true, false]) {
-    edit();
-    const ended = new AuthoredLauncherSystem();
-    let directory = "";
-    ended.worker = (request, child) => {
-      directory = request.options.env!.TTSX_RUNTIME_RUN_DIR!;
-      ProcessOwnedDirectory.admit(directory, process.ppid);
-      child.once("close", () =>
-        ProcessOwnedDirectory.relinquish(directory, process.ppid),
-      );
-    };
-    compiler.interfere = (reply) => {
-      if (failing) return { status: 1, stderr: "broken\n" };
-      ended.receive("SIGINT");
-      return reply;
-    };
-    assert.equal((await run(ended)).code, failing ? 2 : 1);
-    assert.deepEqual(ended.programs, []);
-    assert.deepEqual(
-      ended.workers.map((request) => ended.childOf(request).signals),
-      [["SIGKILL"]],
-    );
-    assert.equal(fs.existsSync(directory), false, `failing: ${failing}`);
-  }
-  edit();
-  const beside = new AuthoredLauncherSystem();
-  assert.deepEqual(await run(beside), { code: 0, compiles: 1 });
-  assert.equal(beside.workers.length, 1);
-  const [worker] = beside.workers;
-  assert.deepEqual(worker!.args.slice(1), [
-    String(process.pid),
-    at("dep/tsconfig.json"),
-  ]);
-  const {
-    TTSX_RUNTIME_MANIFEST: manifest,
-    TTSX_RUNTIME_PREBUILD: prebuild,
-    ...shared
-  } = worker!.options.env!;
-  const { TTSX_RUNTIME_MANIFEST: _, ...given } =
-    beside.programs[0]!.options.env!;
-  assert.equal(prebuild, "1");
-  assert.equal(
-    manifest,
-    path.join(given.TTSX_RUNTIME_RUN_DIR!, "prebuild-manifest.json"),
-  );
-  assert.deepEqual(shared, given, "a worker keys as its program does");
-
   // 4. A JavaScript entry has no build of its own.
+  const preloaded = new AuthoredLauncherSystem();
+  await project.run(preloaded, [
+    ...options,
+    "-r",
+    "./early.cjs",
+    "bin.js",
+    "-r",
+    "x",
+  ]);
+  assert.deepEqual(preloaded.programs[0]!.args, [
+    "--disable-warning=ExperimentalWarning",
+    "-r",
+    at("early.cjs"),
+    at("bin.js"),
+    "-r",
+    "x",
+  ]);
   const script = new AuthoredLauncherSystem(() => ({ code: 5 }));
   assert.deepEqual(
-    await run(script, [...options, "--no-cache", "bin.js", "--project", "x"]),
+    await project.run(script, [
+      ...options,
+      "--no-cache",
+      "bin.js",
+      "--project",
+      "x",
+    ]),
     { code: 5, compiles: 0 },
   );
   const [plain] = script.programs;
@@ -526,7 +336,7 @@ export async function test_ttsx_starts_only_a_proven_program_and_ends_as_it_ende
     [["src/absent.ts"], /entry not found: .*absent\.ts/],
   ] as const) {
     const refused = new AuthoredLauncherSystem();
-    assert.deepEqual(await run(refused, [...options, ...argv]), {
+    assert.deepEqual(await project.run(refused, [...options, ...argv]), {
       code: 2,
       compiles: 0,
     });

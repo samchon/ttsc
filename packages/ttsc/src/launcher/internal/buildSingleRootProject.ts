@@ -11,6 +11,7 @@ import { readEffectiveCompilerOptions } from "../../compiler/internal/readEffect
 import { resolveTsgo } from "../../compiler/internal/resolveTsgo";
 import { PRIVATE_CONFIG_OVERLAY_ENV } from "../../compiler/internal/sharedHost/PRIVATE_CONFIG_OVERLAY_ENV";
 import { SidecarEnvironment } from "../../compiler/internal/sharedHost/SidecarEnvironment";
+import { OwnedTempDirectory } from "../../internal/OwnedTempDirectory";
 import { createFilesystemPathIdentityContext } from "../../internal/pathIdentity/createFilesystemPathIdentityContext";
 import { hasProjectPluginEntries } from "../../plugin/internal/load/hasProjectPluginEntries";
 import { PluginContentIdentities } from "../../plugin/internal/source/PluginContentIdentities";
@@ -19,12 +20,12 @@ import { pruneCacheFileRoot } from "../../plugin/internal/source/pruneCacheFileR
 import { recordCacheFileUse } from "../../plugin/internal/source/recordCacheFileUse";
 import type { TtscBuildResult } from "../../structures/internal/TtscBuildResult";
 import type { TtscCommonOptions } from "../../structures/internal/TtscCommonOptions";
+import { isMissingPathError } from "../../system/path/isMissingPathError";
 import { SingleRootConfigPlacement } from "./SingleRootConfigPlacement";
 import { SingleRootTypeSearch } from "./SingleRootTypeSearch";
 import { buildSingleRootInMemory } from "./buildSingleRootInMemory";
 import { keptConfigBuild } from "./keptConfigBuild";
 import { DependencyBuildGeneration } from "./runtime/DependencyBuildGeneration";
-import { RuntimeFilesystem } from "./runtime/RuntimeFilesystem";
 import { runtimeCompilerArgs } from "./runtimeCompilerArgs";
 import { runtimeEmitProfile } from "./runtimeEmitProfile";
 import { singleRootProjectConfig } from "./singleRootProjectConfig";
@@ -350,7 +351,7 @@ function keepConfig(
     try {
       held = fs.readFileSync(file, "utf8");
     } catch (error) {
-      if (!RuntimeFilesystem.isMissingPathError(error)) return undefined;
+      if (!isMissingPathError(error)) return undefined;
     }
     if (held !== text) {
       fs.mkdirSync(directory, { recursive: true });
@@ -570,11 +571,7 @@ function overlayText(
 /** Retire the owned mirror and its directory links after compilation. */
 function removePrivateConfigDirectory(directory: string | undefined): void {
   if (directory === undefined) return;
-  try {
-    fs.rmSync(directory, { recursive: true });
-  } catch {
-    // Preserve the compiler result or acquisition failure.
-  }
+  OwnedTempDirectory.release(directory);
 }
 
 /**

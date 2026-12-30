@@ -57,7 +57,7 @@ func (p *Program) AuthoredSourceMap(file *ast.SourceFile, sourceMap string) (aut
     if target == nil {
       return nil
     }
-    return newAuthoredRegion(string(target.FileName()), target.Text(), p.SourcePreamble)
+    return newAuthoredRegionLazy(string(target.FileName()), target.Text(), p.SourcePreamble)
   })
   return authored, corrected, ok
 }
@@ -71,7 +71,8 @@ func (p *Program) AuthoredSourceMap(file *ast.SourceFile, sourceMap string) (aut
 // once. Unknown output-directory association, required decoding failures and
 // applicable segment-shape failures return errors. This is not a complete map
 // validator: without a discovered region mapping validation is skipped, and
-// non-null sourcesContent restoration follows the captured InlineSources policy.
+// any present non-null sourcesContent entry for a recognized source is
+// restored lazily to its preamble-stripped authored text.
 // The compiler-selected build-information artifact passes through regardless
 // of its configured extension. Non-map outputs, programs without a source
 // preamble and programs with no enabled map option pass through unchanged
@@ -132,7 +133,7 @@ func (p *Program) NewSourceMapCorrector() func(fileName, text string) (string, e
     }
     region, found := regions[target]
     if !found {
-      region = newAuthoredRegionWithText(string(target.FileName()), target.Text(), preamble, options.InlineSources.IsTrue())
+      region = newAuthoredRegionLazy(string(target.FileName()), target.Text(), preamble)
       regions[target] = region
     }
     return region
@@ -222,11 +223,7 @@ func correctAuthoredSourceMap(sourceMap string, resolve func(string) *authoredRe
   if !valid {
     return "", false
   }
-  encoded, err := marshalSourceMapJSON(remapped)
-  if err != nil {
-    return "", false
-  }
-  doc["mappings"] = encoded
+  doc["mappings"] = marshalSourceMapJSON(remapped)
   if raw, present := doc["sourcesContent"]; present {
     var contents []*string
     if json.Unmarshal(raw, &contents) != nil {
@@ -234,19 +231,13 @@ func correctAuthoredSourceMap(sourceMap string, resolve func(string) *authoredRe
     }
     for index, region := range regions {
       if region != nil && index < len(contents) && contents[index] != nil {
-        text := region.text
+        text := region.authoredText()
         contents[index] = &text
       }
     }
-    if doc["sourcesContent"], err = marshalSourceMapJSON(contents); err != nil {
-      return "", false
-    }
+    doc["sourcesContent"] = marshalSourceMapJSON(contents)
   }
-  out, err := marshalSourceMapJSON(doc)
-  if err != nil {
-    return "", false
-  }
-  return string(out), true
+  return string(marshalSourceMapJSON(doc)), true
 }
 
 // authoredRegion is where a source preamble sits in one parsed file, in the
@@ -259,19 +250,31 @@ type authoredRegion struct {
   // endLine and endColumn locate the first character after it.
   endLine, endColumn int
 
-  // text is the file without the preamble.
-  text string
+  // sourceText, start and length locate the injected region inside the parsed
+  // text so authoredText can strip the preamble lazily only when sourcesContent
+  // is present.
+  sourceText string
+  start      int
+  length     int
+  text       string
+  textReady  bool
 }
 
 // newAuthoredRegion locates preamble in the parsed text of fileName, or
-// returns nil when the preamble was never injected into it.
+// returns nil when the preamble was never injected into it, and populates text.
 func newAuthoredRegion(fileName, text, preamble string) *authoredRegion {
-  return newAuthoredRegionWithText(fileName, text, preamble, true)
+  region := newAuthoredRegionLazy(fileName, text, preamble)
+  if region != nil {
+    region.authoredText()
+  }
+  return region
 }
 
-// newAuthoredRegionWithText avoids copying entire authored source text when a
-// native map does not embed sourcesContent and only coordinates are needed.
-func newAuthoredRegionWithText(fileName, text, preamble string, includeText bool) *authoredRegion {
+// newAuthoredRegionLazy locates preamble in the parsed text of fileName, or
+// returns nil when the preamble was never injected into it. Authored text is
+// materialized lazily by authoredText so maps without sourcesContent pay zero
+// source-copy cost.
+func newAuthoredRegionLazy(fileName, text, preamble string) *authoredRegion {
   start, length, found := sourcePreambleRegion(fileName, text, preamble)
   if !found {
     return nil
@@ -282,16 +285,23 @@ func newAuthoredRegionWithText(fileName, text, preamble string, includeText bool
   if preambleLines == 0 {
     endColumn += startColumn
   }
-  region := &authoredRegion{
+  return &authoredRegion{
     startLine:   startLine,
     startColumn: startColumn,
     endLine:     startLine + preambleLines,
     endColumn:   endColumn,
+    sourceText:  text,
+    start:       start,
+    length:      length,
   }
-  if includeText {
-    region.text = text[:start] + text[start+length:]
+}
+
+func (r *authoredRegion) authoredText() string {
+  if !r.textReady {
+    r.text = r.sourceText[:r.start] + r.sourceText[r.start+r.length:]
+    r.textReady = true
   }
-  return region
+  return r.text
 }
 
 // authoredPosition maps a parsed-text position to the authored text. ok is false
@@ -328,7 +338,11 @@ func sourceMapPosition(text string) (int, int) {
     line++
     lineStart = index
   }
-  return line, len(utf16.Encode([]rune(text[lineStart:])))
+  column := 0
+  for _, r := range text[lineStart:] {
+    column += utf16.RuneLen(r)
+  }
+  return line, column
 }
 
 // remapSourcePositions rewrites every source position of a `mappings` string

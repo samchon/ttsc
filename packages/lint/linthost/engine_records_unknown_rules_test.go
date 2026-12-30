@@ -5,7 +5,7 @@ import (
 )
 
 // TestEngineRecordsUnknownRules verifies that rules not present in the registry are
-// tracked in UnknownRules() and excluded from EnabledRules(), while valid rules remain.
+// tracked in UnknownRules() and excluded from the enabled rules, while valid rules remain.
 //
 // When a config references a rule name that was never registered, the engine must not
 // silently drop it — it must surface the unrecognized name so the renderer can emit a
@@ -14,7 +14,7 @@ import (
 // and the non-contamination of the known-rule path.
 //
 // 1. Build an engine with one unknown rule name and one registered rule name.
-// 2. Call UnknownRules() and EnabledRules().
+// 2. Call UnknownRules() and read the enabled rules.
 // 3. Assert the unknown name is isolated and the known rule is still active.
 //
 // @evidence contracts/testing.md#behavioral-verification NewEngine isolates never-existed in UnknownRules and excludes it from dispatch while no-var remains enabled at error severity.
@@ -30,13 +30,13 @@ func TestEngineRecordsUnknownRules(t *testing.T) {
   if len(unknown) != 1 || unknown[0] != "never-existed" {
     t.Fatalf("want [never-existed], got %v", unknown)
   }
-  if _, ok := engine.EnabledRules()["never-existed"]; ok {
+  if _, ok := engine.enabled["never-existed"]; ok {
     t.Errorf("unknown rule should not be enabled")
   }
-  if _, ok := engine.EnabledRules()["no-var"]; !ok {
+  if _, ok := engine.enabled["no-var"]; !ok {
     t.Errorf("known rule should still be enabled")
   }
-  if enabled := engine.EnabledRules(); len(enabled) != 1 || enabled["no-var"] != SeverityError {
+  if enabled := engine.enabled; len(enabled) != 1 || enabled["no-var"] != SeverityError {
     t.Fatalf("known rule lost its configured severity: %v", enabled)
   }
 }

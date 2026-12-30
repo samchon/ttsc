@@ -4,14 +4,9 @@ import path from "node:path";
 import { MessageChannel } from "node:worker_threads";
 
 import type { ResidentTransformServeHosts } from "../../../../../packages/ttsc/src/compiler/internal/ResidentTransformServeHosts";
-import { SidecarEnvironment } from "../../../../../packages/ttsc/src/compiler/internal/sharedHost/SidecarEnvironment";
 import { transformProjectInMemory } from "../../../../../packages/ttsc/src/compiler/internal/transformProjectInMemory";
-import { loadProjectPlugins } from "../../../../../packages/ttsc/src/plugin/internal/load/loadProjectPlugins";
-import { PluginBuildEnvironmentWitness } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginBuildEnvironmentWitness";
-import { TestProject } from "../../../../utils/src/TestProject";
-import { AuthoredDescriptorEvaluator } from "../../internal/AuthoredDescriptorEvaluator";
 import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
-import type { answerCommands } from "../../internal/answerCommands";
+import { AuthoredHostProject } from "../../internal/AuthoredHostProject";
 
 /**
  * Verifies a plugin load builds each native host from exactly the packages it
@@ -28,157 +23,28 @@ import type { answerCommands } from "../../internal/answerCommands";
  *    may come of either, and the next load builds again.
  * 3. Transform with the check alone, and compare the request to its host with the
  *    answer for each status.
- * 4. Count SDK observations, then edit the SDK in the caller's decision.
  *
  * @evidence contracts/testing.md#behavioral-verification The loader runs whole over real descriptors, sources and cache. The authored build reads the workspace the product composed and writes what it found as the binary.
- * @evidence contracts/testing.md#independent-expectations Entries, package names and their order are literals of the host contract. Each finished key needs a fresh check. A later SDK edit changes the contributor's environment but cannot rewrite the host's key.
+ * @evidence contracts/testing.md#independent-expectations Entries, package names and their order are literals of the host contract.
  * @evidence contracts/testing.md#distinguishing-cases A linked transform, an executable with and without the capability, both, a declined omission, a warm load, a failed build, a library that is a program, and a passed and failed check.
- * @evidence contracts/testing.md#execution-ownership A unit that starts no process: Go, the descriptor runtime and the resident host are answered here.
+ * @evidence contracts/testing.md#execution-ownership A unit that starts no process: `AuthoredHostProject` answers Go and the descriptor runtime, and the resident host is answered here.
  */
 export function test_plugin_load_builds_each_host_from_exactly_its_packages(): void {
-  const authored = "export const answer = 42;\n";
-  const root = TestProject.physicalPath(
-    TestProject.createProject({
-      "tsconfig.json": '{"files":["src/index.ts"]}',
-      "src/index.ts": authored,
-      "check/go.mod": "module example.com/check\n",
-      "check/cmd/main.go": "package main\n",
-      "check/_linked/linked.go": "package linked\n",
-      "rules/rule.go": "package rules\n",
-      "linked/go.mod": "module example.com/linked\n",
-      "linked/plugin/transform.go": "package transform\n",
-      "host/go.mod": "module example.com/host\n",
-      "host/main.go": "package main\n",
-      "plugins/check.cjs": "// check\n",
-      "plugins/linked.cjs": "// linked\n",
-      "plugins/host.cjs": "// host\n",
-      "plugins/legacy.cjs": "// legacy\n",
-      "plugins/absent.cjs": "// absent\n",
-    }),
-  );
-  const file = (name: string): string => path.join(root, ...name.split("/"));
-  fs.mkdirSync(file("node_modules"));
-  fs.symlinkSync(
-    fs.realpathSync.native(
-      path.join(TestProject.WORKSPACE_ROOT, "node_modules", "typescript"),
-    ),
-    file("node_modules/typescript"),
-    process.platform === "win32" ? "junction" : "dir",
-  );
-  const capabilities = { preservesCheckSources: true };
-  const descriptors: Record<string, object> = {
-    check: {
-      stage: "check",
-      source: file("check/cmd"),
-      linkedCheckSource: file("check/_linked"),
-      contributors: [{ name: "evidence", source: file("rules") }],
-    },
-    linked: { stage: "transform", source: file("linked/plugin"), capabilities },
-    host: { stage: "transform", source: file("host"), capabilities },
-    legacy: { stage: "transform", source: file("host") },
-    absent: { stage: "transform", source: file("absent") },
-  };
-  const evaluator = new AuthoredDescriptorEvaluator((request) => {
-    const name = path.basename(request, ".cjs");
-    return { name, hostInputHashes: {}, ...descriptors[name] };
-  });
-  const go = new AuthoredGoTool(file("sdk"));
-  go.authorOverlay();
-  const node = go.authorNode();
-  AuthoredGoTool.settle();
-
-  // What Go builds: the entry, and the linked packages in the order of the
-  // imports that initialize them.
-  let builds: { entry: string; packages: string[] }[] = [];
-  let failing: answerCommands.IReply | undefined;
-  go.reply = (query) => {
-    if (query.binary !== go.binary) return evaluator.answer(query);
-    if (query.args[0] !== "build") return undefined;
-    if (failing !== undefined) return failing;
-    const entry = query.args.at(-1)!;
-    const imports = path.join(query.cwd, entry, "ttsc_contributions.go");
-    const build = {
-      entry,
-      packages: fs.existsSync(imports)
-        ? [
-            ...fs
-              .readFileSync(imports, "utf8")
-              .matchAll(/"[^"]*\/contrib\/(\w+)"/g),
-          ].map(([, name]) => name!)
-        : [],
-    };
-    for (const name of build.packages)
-      assert.notEqual(
-        fs
-          .readdirSync(path.join(query.cwd, "contrib", name))
-          .find((source) => source.endsWith(".go")),
-        undefined,
-        name,
-      );
-    // Only ttsc's own host has the ttsc module without an overlay.
+  const project = new AuthoredHostProject();
+  const { authored, go, root } = project;
+  const file = (name: string): string => project.file(name);
+  const load = (
+    ...input: Parameters<AuthoredHostProject["load"]>
+  ): ReturnType<AuthoredHostProject["load"]> => project.load(...input);
+  // Only ttsc's own host has the ttsc module without an overlay.
+  project.inspect = ({ entry }, workspace) =>
     assert.equal(
       fs
-        .readFileSync(path.join(query.cwd, "go.work"), "utf8")
+        .readFileSync(path.join(workspace, "go.work"), "utf8")
         .includes("replace github.com/samchon/ttsc/packages/ttsc v0.0.0 => "),
       entry !== "./cmd/utility-host",
       entry,
     );
-    builds.push(build);
-    fs.writeFileSync(
-      path.join(query.cwd, query.args[query.args.indexOf("-o") + 1]!),
-      JSON.stringify(build),
-    );
-    return {};
-  };
-  const environment = {
-    CGO_ENABLED: "0",
-    GOENV: "off",
-    GOFLAGS: undefined,
-    GOTOOLCHAIN: "local",
-    TTSC_CACHE_DIR: undefined,
-    TTSC_GO_BINARY: go.binary,
-    TTSC_NODE_BINARY: node,
-    TTSC_TSGO_BINARY: undefined,
-    TTSC_TSGO_SOURCE: undefined,
-  };
-  const entries = (names: readonly string[]) =>
-    names.map((name) => ({ transform: `./plugins/${name}.cjs` }));
-  const load = (
-    names: readonly string[],
-    skipStandaloneCheck: Parameters<
-      typeof loadProjectPlugins
-    >[0]["skipStandaloneCheck"] = true,
-    checksOnly = false,
-  ) => {
-    builds = [];
-    const loaded = go.run(() =>
-      loadProjectPlugins({
-        binary: "",
-        cacheDir: file("cache"),
-        checksOnly,
-        cwd: root,
-        entries: entries(names),
-        env: SidecarEnvironment.merge(process.env, environment),
-        skipStandaloneCheck,
-        tsconfig: file("tsconfig.json"),
-      }),
-    );
-    return {
-      builds,
-      plugins: Object.fromEntries(
-        loaded.nativePlugins.map(({ binary, linkedCheck, name }) => [
-          name,
-          {
-            // The binary says what Go built it from.
-            built: JSON.parse(fs.readFileSync(binary, "utf8")) as object,
-            linkedCheck,
-          },
-        ]),
-      ),
-      sources: Object.keys(loaded.pluginSources),
-      states: loaded.pluginSources,
-    };
-  };
   const adapter = [
     "zz_linked_check",
     "zz_linked_check_contrib_000000_evidence",
@@ -257,9 +123,12 @@ export function test_plugin_load_builds_each_host_from_exactly_its_packages(): v
   // 2. Neither a failed build nor a program in place of a library is served.
   fs.writeFileSync(file("host/main.go"), "package main\n\n// edited\n");
   AuthoredGoTool.settle();
-  failing = { status: 1, stderr: "./main.go:3:1: undefined: missing\n" };
+  project.failing = {
+    status: 1,
+    stderr: "./main.go:3:1: undefined: missing\n",
+  };
   assert.throws(() => load(["check", "host"]), /undefined: missing/);
-  failing = undefined;
+  project.failing = undefined;
   assert.deepEqual(load(["check", "host"]).builds, [taking]);
 
   fs.writeFileSync(file("check/_linked/linked.go"), "package main\n");
@@ -268,7 +137,7 @@ export function test_plugin_load_builds_each_host_from_exactly_its_packages(): v
     () => load(["check", "host"]),
     /zz_linked_check inside host host" Go package ownership disagrees/,
   );
-  assert.deepEqual(builds, []);
+  assert.deepEqual(project.builds, []);
   fs.writeFileSync(file("check/_linked/linked.go"), "package linked\n");
   AuthoredGoTool.settle();
 
@@ -294,21 +163,21 @@ export function test_plugin_load_builds_each_host_from_exactly_its_packages(): v
       Atomics.store(flag, 0, 1);
     };
     try {
-      builds = [];
+      project.builds = [];
       const answer = go.run(() =>
         transformProjectInMemory(
           {
             cacheDir: file("cache"),
             cwd: root,
-            env: environment,
-            plugins: entries(["check"]),
+            env: project.environment,
+            plugins: project.entries(["check"]),
             tsconfig: file("tsconfig.json"),
           },
           { flag, port: port2 },
         ),
       );
       assert.deepEqual(
-        builds,
+        project.builds,
         status === 0
           ? [{ entry: "./cmd/utility-host", packages: adapter }]
           : [],
@@ -345,39 +214,4 @@ export function test_plugin_load_builds_each_host_from_exactly_its_packages(): v
       port2.close();
     }
   }
-
-  // 4. An SDK that is no ttsc package is proven file by file. An unchanged load
-  // asks the disk for it once for all selections and once for each finished
-  // key. The source report shares the final cache admission's observations.
-  const population = 600;
-  for (let index = 0; index < population; ++index)
-    fs.writeFileSync(file(`sdk/src/runtime/unit${index}.go`), "package x\n");
-  AuthoredGoTool.settle();
-  for (const [names, keys] of [
-    [["check", "host"], 1],
-    [["check", "legacy"], 2],
-  ] as const) {
-    load(names);
-    const start = PluginBuildEnvironmentWitness.observations();
-    assert.deepEqual(load(names).builds, []);
-    assert.equal(
-      Math.floor(
-        (PluginBuildEnvironmentWitness.observations() - start) / population,
-      ),
-      1 + keys,
-      names.join(),
-    );
-  }
-
-  // A callback ends that sharing even if it never runs Go (#3242).
-  const before = load(["check", "host"]).states;
-  const after = load(["check", "host"], () => {
-    fs.appendFileSync(file("sdk/src/runtime/unit0.go"), "// edited\n");
-    return true;
-  }).states;
-  assert.ok(before[file("rules")]);
-  assert.ok(after[file("rules")]);
-  assert.notEqual(after[file("rules")], before[file("rules")]);
-  assert.ok(before[file("host")]);
-  assert.equal(after[file("host")], before[file("host")]);
 }

@@ -1,8 +1,8 @@
 // maxNestedCallbacks: deeply nested anonymous functions are the
 // classic "callback hell" shape — every new layer pushes the actual
 // work further to the right and makes control-flow harder to follow.
-// ESLint's default ceiling is ten levels of nesting, which @ttsc/lint
-// mirrors as the only built-in threshold (option-decoding is deferred).
+// ESLint's default ceiling is ten levels of nesting. The limit is
+// fixed there: the rule takes no options.
 // https://eslint.org/docs/latest/rules/max-nested-callbacks
 //
 // A "callback" here is a function-expression or arrow-function node
@@ -38,9 +38,6 @@ func (maxNestedCallbacks) Visits() []shimast.Kind {
   }
 }
 func (maxNestedCallbacks) Check(ctx *Context, node *shimast.Node) {
-  if node == nil {
-    return
-  }
   if !isCallbackFunction(node) {
     return
   }
@@ -65,10 +62,7 @@ func (maxNestedCallbacks) Check(ctx *Context, node *shimast.Node) {
 // isCallbackFunction reports whether the function node is an argument or
 // the callee of a call expression, looking through parentheses.
 func isCallbackFunction(fn *shimast.Node) bool {
-  parent := fn.Parent
-  for parent != nil && parent.Kind == shimast.KindParenthesizedExpression {
-    parent = parent.Parent
-  }
+  parent := skipParents(fn).Parent
   return parent != nil && parent.Kind == shimast.KindCallExpression
 }
 

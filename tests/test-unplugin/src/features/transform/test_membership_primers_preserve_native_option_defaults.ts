@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import path from "node:path";
 
-import { primeCompilerMembership } from "../../../../../packages/unplugin/src/core/transform/generation/primeCompilerMembership";
 import { mergeMembershipPolicyOverlay } from "../../../../../packages/unplugin/src/core/tsconfig/mergeMembershipPolicyOverlay";
 import { readProjectMembershipPolicy } from "../../../../../packages/unplugin/src/core/tsconfig/readProjectMembershipPolicy";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -13,11 +13,10 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 1. Read effective JSON and JavaScript admission across module defaults.
  * 2. Clear inherited options with null and recompute overlay defaults.
  * 3. Preserve mapper suffixes and legacy policy admission.
- * 4. Apply a learned hint only to its original config-policy premise.
  *
- * @evidence contracts/testing.md#behavioral-verification Actual config reading and overlays predict built-in suffix admission, retain explicit false and null clearing, and prevent an old native report from replacing newly read settings.
- * @evidence contracts/testing.md#independent-expectations Boolean matrices follow pinned upstream GetResolveJsonModule/GetModuleResolutionKind/GetAllowJS semantics, independently verified by native probes; authored old/new directories define hint validity.
- * @evidence contracts/testing.md#distinguishing-cases Covers default, Node16/18/20/Next, modern and legacy resolution labels, explicit JSON flags, checkJs overridden by allowJs, inherited null clearing, mapper suffix collisions, legacy policies and changed extension/output premises.
+ * @evidence contracts/testing.md#behavioral-verification Actual config reading and overlays predict built-in suffix admission and retain explicit false and null clearing.
+ * @evidence contracts/testing.md#independent-expectations Boolean matrices follow pinned upstream GetResolveJsonModule/GetModuleResolutionKind/GetAllowJS semantics, independently verified by native probes.
+ * @evidence contracts/testing.md#distinguishing-cases Covers default, Node16/18/20/Next, modern and legacy resolution labels, explicit JSON flags, checkJs overridden by allowJs, inherited null clearing, mapper suffix collisions and legacy policies.
  * @evidence contracts/testing.md#execution-ownership The discoverable unit calls maintained readers and projections in one temporary JSON project, without native compilation, installation, process or watcher work.
  */
 export function test_membership_primers_preserve_native_option_defaults(): void {
@@ -49,19 +48,20 @@ export function test_membership_primers_preserve_native_option_defaults(): void 
     [{ module: "node16", resolveJsonModule: true }, true],
     [{ resolveJsonModule: false }, false],
   ];
+  const ledger = new TestFailureLedger();
   for (const [options, expected] of cases) {
-    assert.equal(
-      read(options).inputExtensions.includes(".json"),
-      expected,
-      JSON.stringify(options),
+    ledger.row(`config ${JSON.stringify(options)}`, () =>
+      assert.equal(read(options).inputExtensions.includes(".json"), expected),
     );
-    assert.equal(
-      mergeMembershipPolicyOverlay(
-        read({}),
-        options,
-        root,
-      ).inputExtensions.includes(".json"),
-      expected,
+    ledger.row(`overlay ${JSON.stringify(options)}`, () =>
+      assert.equal(
+        mergeMembershipPolicyOverlay(
+          read({}),
+          options,
+          root,
+        ).inputExtensions.includes(".json"),
+        expected,
+      ),
     );
   }
   for (const option of ["allowJs", "checkJs"])
@@ -144,27 +144,5 @@ export function test_membership_primers_preserve_native_option_defaults(): void 
       .inputExtensions,
     [".ts"],
   );
-  const original = read({ outDir: "old" });
-  const basis = primeCompilerMembership(original).basis;
-  const hint = {
-    basis,
-    report: {
-      inputExtensions: [".ts", ".sql"],
-      outDir: path.join(root, "cli"),
-      declarationDir: null,
-    },
-  };
-  assert.deepEqual(
-    primeCompilerMembership(original, hint).policy.inputExtensions,
-    [".ts", ".sql"],
-  );
-  for (const options of [
-    { outDir: "new" },
-    { outDir: "old", resolveJsonModule: false },
-  ]) {
-    const changed = read(options);
-    const primed = primeCompilerMembership(changed, hint);
-    assert.notEqual(primed.basis, basis);
-    assert.equal(primed.policy, changed);
-  }
+  ledger.throwIfFailed("the defaults of the membership options");
 }

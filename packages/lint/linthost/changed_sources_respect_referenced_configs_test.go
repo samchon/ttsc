@@ -58,7 +58,7 @@ func TestChangedSourcesRespectReferencedConfigs(t *testing.T) {
   original := p.tsProgram
   for _, name := range []string{"lib/tsconfig.json", "lib/base.json", "alias.json"} {
     if p.sourceFileByPath(path(name)) == nil {
-      t.Fatalf("missing JSON member %s", name)
+      t.Errorf("missing JSON member %s", name)
     }
     if name == "lib/tsconfig.json" {
       disk.Set(path(name), `{"compilerOptions":{"composite":true,"strict":true},"files":["index.ts"]}`)
@@ -68,7 +68,7 @@ func TestChangedSourcesRespectReferencedConfigs(t *testing.T) {
     }
     updates, loads, ok := p.applyChangedSources([]string{data, path(name)}, nil)
     if ok || updates != 0 || loads != 0 || p.tsProgram != original {
-      t.Fatalf("admitted config edit %s with updates=%d loads=%d", name, updates, loads)
+      t.Errorf("admitted config edit %s with updates=%d loads=%d", name, updates, loads)
     }
     disk.Set(path("lib/tsconfig.json"), ref)
     disk.Set(string(disk.alias), base)

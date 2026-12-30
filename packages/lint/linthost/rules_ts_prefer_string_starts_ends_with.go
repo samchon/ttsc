@@ -102,7 +102,7 @@ func preferStringStartsEndsWithBinary(
     return false
   }
   call := callNode.AsCallExpression()
-  receiver, method, ok := promisePropertyAccessParts(call.Expression)
+  receiver, method, ok := memberParts(call.Expression)
   if !ok || method != "indexOf" && method != "lastIndexOf" {
     return false
   }
@@ -111,14 +111,12 @@ func preferStringStartsEndsWithBinary(
     !preferStringStartsEndsWithHasMethods(ctx, receiver) {
     return false
   }
-  receiverText := nodeText(ctx.File, receiver)
-  argText := nodeText(ctx.File, stripParens(args.Nodes[0]))
-  otherText := nodeText(ctx.File, otherNode)
+
   switch method {
   case "indexOf":
     // startsWith: `str.indexOf(p) === 0`
     if len(args.Nodes) == 1 {
-      return otherText == "0"
+      return nodeText(ctx.File, otherNode) == "0"
     }
     // endsWith via positional indexOf: the second argument must
     // equal `str.length - arg.length`, and the comparison must be
@@ -127,15 +125,14 @@ func preferStringStartsEndsWithBinary(
     if len(args.Nodes) != 2 {
       return false
     }
-    second := nodeText(ctx.File, stripParens(args.Nodes[1]))
-    return preferStringStartsEndsWithIsLengthMinusLength(second, receiverText, argText) &&
-      preferStringStartsEndsWithIsMinusOne(otherText)
+    return preferStringStartsEndsWithIsLengthMinusLength(ctx, args.Nodes[1], receiver, args.Nodes[0]) &&
+      preferStringStartsEndsWithIsMinusOne(otherNode)
   case "lastIndexOf":
     // endsWith: `str.lastIndexOf(p) === str.length - p.length`
     if len(args.Nodes) != 1 {
       return false
     }
-    return preferStringStartsEndsWithIsLengthMinusLength(otherText, receiverText, argText)
+    return preferStringStartsEndsWithIsLengthMinusLength(ctx, otherNode, receiver, args.Nodes[0])
   }
   return false
 }
@@ -160,7 +157,7 @@ func preferStringStartsEndsWithRegexTest(
   if len(call.Arguments.Nodes) != 1 || preferStringStartsEndsWithSpreads(call.Arguments.Nodes) {
     return false
   }
-  receiver, method, ok := promisePropertyAccessParts(call.Expression)
+  receiver, method, ok := memberParts(call.Expression)
   if !ok || method != "test" {
     return false
   }
@@ -178,15 +175,7 @@ func preferStringStartsEndsWithRegexTest(
 // like `i` would lower-case both sides, which `startsWith` does not
 // do — so the rewrite would change meaning.
 func preferStringStartsEndsWithIsAnchoredStaticRegex(raw string) bool {
-  if len(raw) < 3 || raw[0] != '/' {
-    return false
-  }
-  closing := strings.LastIndexByte(raw, '/')
-  if closing <= 0 {
-    return false
-  }
-  pattern := raw[1:closing]
-  flags := raw[closing+1:]
+  pattern, flags, _ := cutRegexpLiteral(raw)
   if pattern == "" {
     return false
   }
@@ -247,34 +236,36 @@ func preferStringStartsEndsWithIsStaticString(pattern string) bool {
   return true
 }
 
-// preferStringStartsEndsWithIsLengthMinusLength reports whether
-// `text` spells `<receiver>.length - <arg>.length`. The rewrite only fires
-// when the call site spelled the offset that way — matching the upstream
-// rule's textual shape detector.
-func preferStringStartsEndsWithIsLengthMinusLength(text, receiverText, argText string) bool {
-  wanted := receiverText + ".length-" + argText + ".length"
-  return preferStringStartsEndsWithStripSpaces(text) == wanted
-}
-
-// preferStringStartsEndsWithStripSpaces removes whitespace from `s`.
-// Used for the textual equality match — `a.length - b.length` and
-// `a.length-b.length` should both match the canonical form.
-func preferStringStartsEndsWithStripSpaces(s string) string {
-  var b strings.Builder
-  for i := 0; i < len(s); i++ {
-    ch := s[i]
-    if ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n' {
-      continue
-    }
-    b.WriteByte(ch)
+// preferStringStartsEndsWithIsLengthMinusLength reports whether node is
+// `<receiver>.length - <arg>.length`. The rewrite only fires when the call
+// site computed the offset that way.
+func preferStringStartsEndsWithIsLengthMinusLength(ctx *Context, node, receiver, arg *shimast.Node) bool {
+  node = stripParens(node)
+  if node.Kind != shimast.KindBinaryExpression {
+    return false
   }
-  return b.String()
+  binary := node.AsBinaryExpression()
+  isLengthOf := func(length, text *shimast.Node) bool {
+    object, name, ok := memberParts(length)
+    if !ok || name != "length" {
+      return false
+    }
+    object, text = stripParens(object), stripParens(text)
+    return sameReferenceExpression(object, text) || nodeText(ctx.File, object) == nodeText(ctx.File, text)
+  }
+  return binary.OperatorToken.Kind == shimast.KindMinusToken &&
+    isLengthOf(binary.Left, receiver) && isLengthOf(binary.Right, arg)
 }
 
-// preferStringStartsEndsWithIsMinusOne reports whether `text` is the
-// numeric literal `-1` (with or without internal whitespace).
-func preferStringStartsEndsWithIsMinusOne(text string) bool {
-  return preferStringStartsEndsWithStripSpaces(text) == "-1"
+// preferStringStartsEndsWithIsMinusOne reports whether node is `-1`.
+func preferStringStartsEndsWithIsMinusOne(node *shimast.Node) bool {
+  if node.Kind != shimast.KindPrefixUnaryExpression {
+    return false
+  }
+  negation := node.AsPrefixUnaryExpression()
+  operand := stripParens(negation.Operand)
+  return negation.Operator == shimast.KindMinusToken && operand.Kind == shimast.KindNumericLiteral &&
+    numericLiteralText(operand) == "1"
 }
 
 // preferStringStartsEndsWithHasMethods reports whether node is provably a

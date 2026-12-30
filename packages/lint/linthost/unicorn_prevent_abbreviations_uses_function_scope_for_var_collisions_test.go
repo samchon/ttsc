@@ -4,9 +4,14 @@ import (
   "testing"
 )
 
-// TestUnicornPreventAbbreviationsUsesFunctionScopeForVarCollisions verifies that the fixer checks authored renamed var bindings across separate conditional blocks.
+// TestUnicornPreventAbbreviationsUsesFunctionScopeForVarCollisions verifies
+// that a renamed `var` avoids a `var` in another block of the function.
 //
-// var is function-scoped independently of its block placement, so the retained error var collides with generated error.
+// A `var` belongs to the whole function, so an `error` in the other block
+// already holds the name.
+//
+//  1. Fix `var err` in one block beside `var error` in another.
+//  2. Require `error_` for the first in the authored output.
 //
 // @evidence contracts/testing.md#behavioral-verification The fixer checks authored renamed var bindings across separate conditional blocks.
 // @evidence contracts/testing.md#independent-expectations var is function-scoped independently of its block placement, so the retained error var collides with generated error.

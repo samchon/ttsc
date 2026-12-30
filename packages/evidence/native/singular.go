@@ -18,7 +18,9 @@ import (
 // beside `export namespace I`, `export const x` beside `export default x` — and
 // every one of those forms is a single identity here, so the permitted merges
 // fall out of what is counted rather than being carved out of it.
-type singularRule struct{}
+type singularRule struct {
+  cache *fileRuleCleanCache
+}
 
 func (singularRule) Name() string { return singularRuleName }
 
@@ -34,14 +36,8 @@ func (singularRule) AcceptsTtscLintOptions() bool { return false }
 
 func (singularRule) FileCacheScope() rule.FileCacheScope { return rule.FileCacheAST }
 
-func (singularRule) Check(ctx *rule.Context, node *shimast.Node) {
-  if ctx == nil || ctx.File == nil || node == nil {
-    return
-  }
-  if node.Kind != shimast.KindSourceFile {
-    return
-  }
-  if fileRuleCache.isSingularClean(ctx.File) {
+func (ruleImpl singularRule) Check(ctx *rule.Context, node *shimast.Node) {
+  if ruleImpl.cache.isSingularClean(ctx.File) {
     return
   }
   surface := collectPublicSurface(ctx.File)
@@ -68,20 +64,20 @@ func (singularRule) Check(ctx *rule.Context, node *shimast.Node) {
     return
   }
   if len(surface.Identities) == 0 {
-    fileRuleCache.markSingularClean(ctx.File)
+    ruleImpl.cache.markSingularClean(ctx.File)
     return
   }
 
   base, extension := splitModuleBaseName(string(ctx.File.FileName()))
   if base == "index" {
-    fileRuleCache.markSingularClean(ctx.File)
+    ruleImpl.cache.markSingularClean(ctx.File)
     return
   }
   identity := surface.Identities[0]
   names := identity.matchable()
   for _, name := range names {
     if name == base {
-      fileRuleCache.markSingularClean(ctx.File)
+      ruleImpl.cache.markSingularClean(ctx.File)
       return
     }
   }
@@ -92,8 +88,6 @@ func (singularRule) Check(ctx *rule.Context, node *shimast.Node) {
       names[0]+extension+"', or rename the identity to '"+base+"'.",
   )
 }
-
-func init() { rule.Register(singularRule{}) }
 
 // publicIdentity is one locally declared name that this file exposes.
 //
@@ -127,18 +121,12 @@ type publicSurface struct {
 // naming an import binding is the same case one step removed.
 func collectPublicSurface(file *shimast.SourceFile) publicSurface {
   surface := publicSurface{}
-  if file == nil || file.Statements == nil {
-    return surface
-  }
   order := []string{}
   nodes := map[string]*shimast.Node{}
   addresses := map[string]map[string]bool{}
   owned := map[string]bool{}
 
   declare := func(name string, node *shimast.Node) {
-    if name == "" {
-      return
-    }
     if _, exists := nodes[name]; !exists {
       order = append(order, name)
       nodes[name] = node
@@ -156,27 +144,24 @@ func collectPublicSurface(file *shimast.SourceFile) publicSurface {
   }
 
   for _, statement := range file.Statements.Nodes {
-    if statement == nil {
-      continue
-    }
     for _, declared := range topLevelDeclaredNames(statement) {
       declare(declared.Name, declared.Node)
     }
   }
   for _, statement := range file.Statements.Nodes {
-    if statement == nil {
-      continue
-    }
     switch statement.Kind {
     case shimast.KindExportDeclaration:
-      for _, alias := range localExportAliases(statement) {
-        expose(alias.Local, alias.Public)
+      for _, exported := range localExports(statement) {
+        // `export { x as default }` exposes `x` without giving it an addressable
+        // name, which is the same state `export default x` produces.
+        public := exported.Public
+        if public == "default" {
+          public = ""
+        }
+        expose(exported.Local, public)
       }
     case shimast.KindExportAssignment:
       assignment := statement.AsExportAssignment()
-      if assignment == nil {
-        continue
-      }
       local := ""
       if assignment.Expression != nil &&
         assignment.Expression.Kind == shimast.KindIdentifier {
@@ -257,18 +242,9 @@ func topLevelDeclaredNames(statement *shimast.Node) []declaredName {
     return nil
   case shimast.KindVariableStatement:
     variable := statement.AsVariableStatement()
-    if variable == nil || variable.DeclarationList == nil {
-      return nil
-    }
     list := variable.DeclarationList.AsVariableDeclarationList()
-    if list == nil || list.Declarations == nil {
-      return nil
-    }
     names := []declaredName{}
     for _, declaration := range list.Declarations.Nodes {
-      if declaration == nil {
-        continue
-      }
       for _, binding := range bindingIdentifierNodes(declaration.Name()) {
         if name := declarationName(binding); name != "" {
           names = append(names, declaredName{Name: name, Node: binding})
@@ -279,61 +255,6 @@ func topLevelDeclaredNames(statement *shimast.Node) []declaredName {
   default:
     return nil
   }
-}
-
-// exportAlias is one entry of an export list: the local declaration it names,
-// and the public name it gives that declaration.
-//
-// Public is empty for `export { x as default }`, which exposes `x` without
-// giving it an addressable name — the same state `export default x` produces.
-type exportAlias struct {
-  Local  string
-  Public string
-}
-
-// localExportAliases lists the exposures an export list creates, skipping any
-// list that re-exports from another module.
-//
-// The result is a slice rather than a local-keyed map because one local may be
-// exported under several names. Collapsing those to one would drop every name
-// but the last, and a file legitimately named after a dropped name would then
-// be reported.
-func localExportAliases(statement *shimast.Node) []exportAlias {
-  aliases := []exportAlias{}
-  declaration := statement.AsExportDeclaration()
-  if declaration == nil ||
-    declaration.ModuleSpecifier != nil ||
-    declaration.ExportClause == nil ||
-    declaration.ExportClause.Kind != shimast.KindNamedExports {
-    return aliases
-  }
-  named := declaration.ExportClause.AsNamedExports()
-  if named == nil || named.Elements == nil {
-    return aliases
-  }
-  for _, element := range named.Elements.Nodes {
-    if element == nil || element.Kind != shimast.KindExportSpecifier {
-      continue
-    }
-    specifier := element.AsExportSpecifier()
-    if specifier == nil {
-      continue
-    }
-    localNode := specifier.PropertyName
-    if localNode == nil {
-      localNode = specifier.Name()
-    }
-    local := declarationName(localNode)
-    public := declarationName(specifier.Name())
-    if local == "" || public == "" {
-      continue
-    }
-    if public == "default" {
-      public = ""
-    }
-    aliases = append(aliases, exportAlias{Local: local, Public: public})
-  }
-  return aliases
 }
 
 func isDefaultExported(node *shimast.Node) bool {
@@ -353,12 +274,13 @@ func splitModuleBaseName(fileName string) (string, string) {
 }
 
 func describeIdentities(identities []publicIdentity, content string) string {
+  lines := newLineIndex(content)
   described := make([]string, 0, len(identities))
   for _, identity := range identities {
     described = append(
       described,
       "'"+strings.Join(identity.matchable(), "' / '")+"' (line "+
-        decimal(lineAt(content, identityOffset(identity.Node)))+")",
+        decimal(lines.lineAt(identityOffset(identity.Node)))+")",
     )
   }
   return strings.Join(described, ", ")
@@ -370,8 +292,5 @@ func describeIdentities(identities []publicIdentity, content string) string {
 // what keeps a reported line on the declaration rather than on the blank line
 // above it.
 func identityOffset(node *shimast.Node) int {
-  if node == nil || node.End() <= 0 {
-    return 0
-  }
   return node.End() - 1
 }

@@ -6,19 +6,16 @@ import (
   shimast "github.com/microsoft/typescript-go/shim/ast"
 )
 
-// tsdocSyntax validates a conservative subset of eslint-plugin-tsdoc's
-// `tsdoc/syntax` rule. It intentionally starts with structural diagnostics
-// that can be checked from source text alone: malformed top-level block tags
-// and malformed or unclosed inline tags.
+// tsdocSyntax validates the part of eslint-plugin-tsdoc's `tsdoc/syntax` rule
+// that the source text decides: malformed top-level block tags and malformed or
+// unclosed inline tags. jsdoc/check-tag-names judges the names of the tags and
+// jsdoc/no-types their types.
 type tsdocSyntax struct{}
 
 func (tsdocSyntax) Name() string           { return "jsdoc/tsdoc-syntax" }
 func (tsdocSyntax) Visits() []shimast.Kind { return []shimast.Kind{shimast.KindSourceFile} }
 
 func (tsdocSyntax) Check(ctx *Context, node *shimast.Node) {
-  if ctx == nil || ctx.File == nil {
-    return
-  }
   src := ctx.File.Text()
   for _, block := range jsdocBlocksOf(ctx) {
     checkTSDocBlockTags(ctx, src, block)

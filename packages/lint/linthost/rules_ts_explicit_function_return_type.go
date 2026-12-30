@@ -77,7 +77,7 @@ func explicitReturnTypeIsWrittenInside(function *shimast.Node) bool {
     returned = statements[0].AsReturnStatement().Expression
   }
   returned = stripParens(returned)
-  if returned == nil || returned.Kind != shimast.KindArrowFunction && returned.Kind != shimast.KindFunctionExpression {
+  if !isFunctionExpression(returned) {
     return false
   }
   return returned.Type() != nil || explicitReturnTypeIsWrittenInside(returned)

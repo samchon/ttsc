@@ -3,8 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { isPathWithin } from "../../../plugin/internal/source/isPathWithin";
+import { attemptEach } from "../../../system/process/attemptEach";
 import type { DirectoryWatcher } from "./DirectoryWatcher";
-import { visitWatchGroup } from "./visitWatchGroup";
 
 /**
  * The FSEventStreams serving this process's macOS directory watches.
@@ -73,9 +73,15 @@ export class FseventsStreams {
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work The selecting owner caches availability; calling this constructor directly does not coordinate caller reuse.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The returned registry owns no stream until open acquires one; module loading has no independently released watcher here.
    */
-  public static load(): FseventsStreams | null {
+  public static load(
+    loadBinding: () => unknown = () => require("fsevents"),
+    warn: (message: string, options: { code: string }) => void = (
+      message,
+      options,
+    ) => process.emitWarning(message, options),
+  ): FseventsStreams | null {
     try {
-      const loaded: unknown = require("fsevents");
+      const loaded: unknown = loadBinding();
       if (
         typeof loaded !== "object" ||
         loaded === null ||
@@ -90,7 +96,7 @@ export class FseventsStreams {
         watch: (root, handler) => native.watch(root, handler),
       });
     } catch {
-      process.emitWarning(
+      warn(
         "the optional `fsevents` package could not be loaded, so `ttsc --watch` watches through `fs.watch`, which on macOS can lose events without notice. npm can drop the package from a first install. Keep `package-lock.json`, do not omit optional dependencies, and run `npm install` once more.",
         { code: "TTSC_WATCH_FSEVENTS_UNAVAILABLE" },
       );
@@ -218,7 +224,7 @@ export class FseventsStreams {
     stream.active = false;
     this.unregisterStream(stream);
     stopStream(stream);
-    visitWatchGroup(snapshotWatches(stream), (watch) => {
+    attemptEach(snapshotWatches(stream), (watch) => {
       if (watch.active) watch.emitter.emit("error", error);
     });
   }
@@ -414,7 +420,7 @@ function deliver(stream: Stream, file: string, flags: number): void {
       if (isPathWithin(lost, target))
         for (const watch of watches)
           deliveries.push({ name: path.basename(lost), watch });
-  visitWatchGroup(deliveries, ({ name, watch }) => {
+  attemptEach(deliveries, ({ name, watch }) => {
     if (watch.active && watch.stream === stream) watch.listener(event, name);
   });
 }
@@ -431,7 +437,7 @@ function deliverGap(
   stream: Stream,
   watches: Iterable<Watch> = snapshotWatches(stream),
 ): void {
-  visitWatchGroup(watches, (watch) => {
+  attemptEach(watches, (watch) => {
     if (watch.active && watch.stream === stream) {
       watch.listener("rename", null, true);
     }

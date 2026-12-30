@@ -128,18 +128,16 @@ func TestMarkdownCapturePreservesPopulationBoundaries(t *testing.T) {
     reader.entryFailures = map[string]error{private: fs.ErrPermission}
     reader.afterWalk = func() { delete(reader.entryFailures, private); reader.afterWalk = nil }
     config := decodeInventoryConfig(t, root, `{"claims":[{"type":"markdown","files":["docs/**/*.md"],"symbol":"h2","reference":{"type":"markdown","files":["**/*.md"],"symbol":"h2"}}]}`)
-    config.inputs = evidenceInputReader{host: reader}
-    resolveGraphBases(root, &config)
-    capture := &markdownCapture{}
-    _, firstProblems := loadMarkdownInventories(root, claimPopulationConfig(config, artifactMarkdown), capture)
+    capture := &markdownCapture{inputs: evidenceInputReader{host: reader}}
+    _, firstProblems := loadMarkdownInventories(claimPopulationConfig(config, artifactMarkdown), capture)
     assertProblemContains(t, firstProblems, "could not inspect 'docs/private'")
-    complete, problems := loadMarkdownInventories(root, config, capture)
+    complete, problems := loadMarkdownInventories(config, capture)
     assertProblemContains(t, problems, "could not inspect 'docs/private'")
     base := config.Claims[0].Base
     if populationIsHealthy(complete, base, matchingInventoryPaths(complete, base, config.Claims[0].Files)) || reader.reads[filepath.Join(private, "hidden.md")] != 0 {
       t.Fatal("new selection erased a failed directory observation")
     }
-    refreshed, refreshProblems := loadMarkdownInventories(root, config)
+    refreshed, refreshProblems := loadMarkdownInventories(config, &markdownCapture{inputs: evidenceInputReader{host: reader}})
     assertNoProblems(t, refreshProblems)
     if !populationIsHealthy(refreshed, base, matchingInventoryPaths(refreshed, base, config.Claims[0].Files)) || reader.reads[filepath.Join(private, "hidden.md")] != 1 {
       t.Fatal("fresh capture did not observe repaired directory")
@@ -156,12 +154,10 @@ func TestMarkdownCapturePreservesPopulationBoundaries(t *testing.T) {
     }
     config := decodeInventoryConfig(t, root, `{"claims":[{"type":"markdown","files":["docs/**/*.md"],"symbol":"h2","severity":"warning","reference":{"type":"markdown","files":["**/*.md"],"symbol":"h2","severity":"error"}}]}`)
     resolveGraphSeverities(&config, rule.SeverityError)
-    config.inputs = evidenceInputReader{host: reader}
-    resolveGraphBases(root, &config)
-    capture := &markdownCapture{}
-    _, firstProblems := loadMarkdownInventories(root, claimPopulationConfig(config, artifactMarkdown), capture)
+    capture := &markdownCapture{inputs: evidenceInputReader{host: reader}}
+    _, firstProblems := loadMarkdownInventories(claimPopulationConfig(config, artifactMarkdown), capture)
     assertProblemContains(t, firstProblems, "could not inspect 'docs/private'")
-    complete, problems := loadMarkdownInventories(root, config, capture)
+    complete, problems := loadMarkdownInventories(config, capture)
     assertProblemContains(t, problems, "could not inspect 'docs/private'")
     if populationIsHealthy(complete, config.Claims[0].Base, nil) {
       t.Fatal("new traversal erased an absent failed observation")
@@ -169,19 +165,35 @@ func TestMarkdownCapturePreservesPopulationBoundaries(t *testing.T) {
     if len(problems) != 1 || problems[0].Severity != rule.SeverityError {
       t.Fatalf("absent failure lost reference severity: %v", problems)
     }
-    refreshed, refreshProblems := loadMarkdownInventories(root, config)
+    refreshed, refreshProblems := loadMarkdownInventories(config, &markdownCapture{inputs: evidenceInputReader{host: reader}})
     assertNoProblems(t, refreshProblems)
     if !populationIsHealthy(refreshed, config.Claims[0].Base, nil) {
       t.Fatal("fresh capture retained an earlier failed directory")
     }
   })
+  t.Run("broader discovery retains a consumed file that disappeared", func(t *testing.T) {
+    root, reader := newMarkdownCapture(map[string]string{"docs/public.md": "## Public {#public}\n", "docs/gone.md": "## Gone {#gone}\n"})
+    config := decodeInventoryConfig(t, root, `{"claims":[{"type":"markdown","files":["docs/*.md"],"symbol":"h2","reference":{"type":"markdown","files":["**/*.md"],"symbol":"h2"}}]}`)
+    capture := &markdownCapture{inputs: evidenceInputReader{host: reader}}
+    first, firstProblems := loadMarkdownInventories(claimPopulationConfig(config, artifactMarkdown), capture)
+    assertNoProblems(t, firstProblems)
+    reader.remove(filepath.Join(root, "docs", "gone.md"))
+    complete, problems := loadMarkdownInventories(config, capture)
+    assertNoProblems(t, problems)
+    if len(complete) != 2 || complete["docs/gone.md"] == nil || complete["docs/gone.md"] != first["docs/gone.md"] {
+      t.Fatalf("a consumed file left the snapshot: %v", complete)
+    }
+    refreshed, refreshProblems := loadMarkdownInventories(config, &markdownCapture{inputs: evidenceInputReader{host: reader}})
+    assertNoProblems(t, refreshProblems)
+    if len(refreshed) != 1 || refreshed["docs/public.md"] == nil {
+      t.Fatalf("a fresh capture kept a file that is gone: %v", refreshed)
+    }
+  })
   t.Run("one physical file keeps two citation spaces", func(t *testing.T) {
     root, reader := newMarkdownCapture(map[string]string{"docs/doc.md": "## Entry {#entry}\n"})
     config := decodeInventoryConfig(t, root, `{"claims":[{"type":"typescript","files":["src/**"],"reference":[{"type":"markdown","files":["docs/doc.md"],"symbol":"h2"},{"type":"markdown","root":"docs","files":["doc.md"],"symbol":"h2"}]}]}`)
-    config.inputs = evidenceInputReader{host: reader}
-    resolveGraphBases(root, &config)
-    capture := &markdownCapture{}
-    inventories, problems := loadMarkdownInventories(root, config, capture)
+    capture := &markdownCapture{inputs: evidenceInputReader{host: reader}}
+    inventories, problems := loadMarkdownInventories(config, capture)
     assertNoProblems(t, problems)
     defaultInventory := inventories["docs/doc.md"]
     rootedInventory := inventories[resolvePopulationBase(root, "docs").address("doc.md")]
@@ -194,7 +206,7 @@ func TestMarkdownCapturePreservesPopulationBoundaries(t *testing.T) {
     if reader.reads[filepath.Join(root, "docs", "doc.md")] != 2 || len(reader.walks) != 2 {
       t.Fatal("different address interpretation shared a capture")
     }
-    again, repeatProblems := loadMarkdownInventories(root, config, capture)
+    again, repeatProblems := loadMarkdownInventories(config, capture)
     assertNoProblems(t, repeatProblems)
     if again["docs/doc.md"] != defaultInventory || reader.reads[filepath.Join(root, "docs", "doc.md")] != 2 || len(reader.walks) != 2 {
       t.Fatal("equivalent address space was not reused")
@@ -206,15 +218,13 @@ func TestMarkdownCapturePreservesPopulationBoundaries(t *testing.T) {
     // The failure fires only when a walk lists the excluded directory, so it
     // observes the descent itself rather than what the globs later discard.
     reader.entryFailures = map[string]error{filepath.Join(root, "docs", "vendor", "nested"): fs.ErrPermission}
-    config.inputs = evidenceInputReader{host: reader}
-    resolveGraphBases(root, &config)
-    capture := &markdownCapture{}
-    claims, claimProblems := loadMarkdownInventories(root, claimPopulationConfig(config, artifactMarkdown), capture)
+    capture := &markdownCapture{inputs: evidenceInputReader{host: reader}}
+    claims, claimProblems := loadMarkdownInventories(claimPopulationConfig(config, artifactMarkdown), capture)
     assertNoProblems(t, claimProblems)
     if len(claims) != 1 || reader.reads[filepath.Join(root, "docs", "private.md")] != 0 {
       t.Fatal("claim file exclusion was ignored")
     }
-    complete, problems := loadMarkdownInventories(root, config, capture)
+    complete, problems := loadMarkdownInventories(config, capture)
     assertNoProblems(t, problems)
     if len(complete) != 2 || reader.reads[filepath.Join(root, "docs", "private.md")] != 1 || reader.reads[filepath.Join(root, "docs", "public.md")] != 1 || len(reader.walks) != 2 {
       t.Fatal("expanded reference selection reused an incomplete traversal or repeated parsing")
@@ -225,16 +235,14 @@ func TestMarkdownCapturePreservesPopulationBoundaries(t *testing.T) {
   })
   t.Run("literal leading exclusion marker keeps its glob meaning", func(t *testing.T) {
     root, reader := newMarkdownCapture(map[string]string{"!docs/item.md": "## Literal {#literal}\n", "other/item.md": "## Other {#other}\n"})
-    capture := &markdownCapture{}
+    capture := &markdownCapture{inputs: evidenceInputReader{host: reader}}
     for _, literal := range []bool{false, true} {
       pattern := "!docs/**"
       if literal {
         pattern = "./!docs/**"
       }
       config := decodeInventoryConfig(t, root, fmt.Sprintf(`{"claims":[{"type":"markdown","files":[%q,"other/**"],"symbol":"h2","reference":{"type":"markdown","files":["other/**"],"symbol":"h2"}}]}`, pattern))
-      config.inputs = evidenceInputReader{host: reader}
-      resolveGraphBases(root, &config)
-      inventories, problems := loadMarkdownInventories(root, claimPopulationConfig(config, artifactMarkdown), capture)
+      inventories, problems := loadMarkdownInventories(claimPopulationConfig(config, artifactMarkdown), capture)
       assertNoProblems(t, problems)
       expected := 1
       if literal {

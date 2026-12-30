@@ -10,7 +10,7 @@ import "testing"
 //
 // @evidence contracts/testing.md#behavioral-verification Actual lexicalScopeAt at len(text) returns literal code or JSDoc scopes for authored statement-header, operator, declaration/member, template and CR-recovery strings. Closed-regex rows observe the final code scope, not the interior lexicalScopeRegex state; positive unfinished comments distinguish an always-code result.
 // @evidence contracts/testing.md#independent-expectations Each case's expected scope is a literal written next to its source text.
-// @evidence contracts/testing.md#distinguishing-cases Statement headers (if, while, for, with), division and unary operators decide whether a slash starts a regex, so each is its own row.
+// @evidence contracts/testing.md#distinguishing-cases Statement headers (if, while, for, with), division and unary operators decide whether a slash starts a regex, so each is its own row. An exclamation mark asserts or negates by its place, and default precedes a value or a declaration.
 // @evidence contracts/testing.md#execution-ownership This Go unit calls the actual package-local lexical scanner on supplied strings and compares the returned enum to each literal expectation. It substitutes no operation and creates no directory or sidecar; no compiler, native process, product host or LSP transport runs, and request matching/publication is outside this table.
 func TestLSPCompletionScopeClassifiesRegexStatementAndOperatorBoundaries(t *testing.T) {
   cases := []struct {
@@ -47,12 +47,28 @@ func TestLSPCompletionScopeClassifiesRegexStatementAndOperatorBoundaries(t *test
     {"division after a class expression", "const value = class {} / 2; /** @tag", lexicalScopeJSDoc},
     {"object property named function", "const object = { function: (1) }; const value = {} / 2; /** @tag", lexicalScopeJSDoc},
     {"for await header", "for await (const item of items) /[/** @tag]/.test(item)", lexicalScopeCode},
+    {"regex after export default", "export default /[/** @tag]/.source", lexicalScopeCode},
+    {"default exported function declaration", "export default function () {} /[/** @tag]/.test(value)", lexicalScopeCode},
+    {"member named default", "const value = module.default / 2; /** @tag", lexicalScopeJSDoc},
+    {"division after a non-null assertion", "const value = size! / 2; /** @tag", lexicalScopeJSDoc},
+    {"division after an asserted call", "const value = size() ! / 2; /** @tag", lexicalScopeJSDoc},
+    {"negated regex", "const value = !/[/** @tag]/.test(text)", lexicalScopeCode},
+    {"negated regex after return", "return !/[/** @tag]/.test(text)", lexicalScopeCode},
+    {"negated regex on a new line", "first\n!/[/** @tag]/.test(text)", lexicalScopeCode},
+    {"negated regex behind a comment over two lines", "first /*\n*/ !/[/** @tag]/.test(text)", lexicalScopeCode},
+    {"regex after an inequality", "const value = text !== /[/** @tag]/.source", lexicalScopeCode},
+    {"division after an element access", "const value = list[0] / 2; /** @tag", lexicalScopeJSDoc},
+    {"division after an underscore name", "const value = _ / 2; /** @tag", lexicalScopeJSDoc},
+    {"division after a dollar name", "const value = $ / 2; /** @tag", lexicalScopeJSDoc},
+    {"block of an if statement", "if (ok) {} /[/** @tag]/.test(value)", lexicalScopeCode},
+    {"block that starts the text", "{} /[/** @tag]/.test(value)", lexicalScopeCode},
+    {"regex that touches return", "return/[/** @tag]/.test(value)", lexicalScopeCode},
     {"finally block", "try {} finally {} /[/** @tag]/.test(value)", lexicalScopeCode},
   }
 
   for _, entry := range cases {
     if got := lexicalScopeAt(entry.text, len(entry.text)); got != entry.want {
-      t.Errorf("%s: scope = %s, want %s", entry.name, got, entry.want)
+      t.Errorf("%s: scope = %d, want %d", entry.name, got, entry.want)
     }
   }
 }

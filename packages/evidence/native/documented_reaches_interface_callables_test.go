@@ -45,6 +45,6 @@ export interface ISale {
   if len(messages) != 2 {
     t.Fatalf("expected two findings, got %d:\n%s", len(messages), strings.Join(messages, "\n"))
   }
-  assertReportedAmong(t, messages, "Missing JSDoc on exported function 'ISale.settle'")
-  assertReportedAmong(t, messages, "Missing JSDoc on exported function 'ISale.refund'")
+  assertProblemContains(t, messages, "Missing JSDoc on exported function 'ISale.settle'")
+  assertProblemContains(t, messages, "Missing JSDoc on exported function 'ISale.refund'")
 }

@@ -27,7 +27,7 @@ export namespace Outer.Inner {
   export const value: string = "1";
 }
 `
-  assertSilent(t, runSingularRule(t, "src/Outer.ts", source))
+  assertNoProblems(t, runSingularRule(t, "src/Outer.ts", source))
   assertReported(
     t,
     runSingularRule(t, "src/Inner.ts", source),

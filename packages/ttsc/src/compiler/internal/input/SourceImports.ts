@@ -38,6 +38,7 @@ export namespace SourceImports {
    * as names before reusing a previous compiler answer. The selection supplies
    * the implicit imports from compiler/fileloader.go (#3541).
    *
+   * @param detach Copy a name out of the text it was read from.
    * @evidence contracts/common.md#principled-implementation The prefix includes attributes that can override the import mode and possible external module indicators when they control tslib. Acorn decodes escapes.
    * @evidence contracts/common.md#clear-and-simple-design One reading serves callers that need all imports and those that need only the silent ones.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A source that cannot be read names nothing and is told as missing.
@@ -47,7 +48,11 @@ export namespace SourceImports {
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work The caller knows whether the source moved.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The text is dropped on return: every name is a copy, which refers neither to the text nor to the folders a path was joined of.
    */
-  export function read(file: string, helpers?: Rules["helpers"]): Imports {
+  export function read(
+    file: string,
+    helpers?: Rules["helpers"],
+    detach: (part: string) => string = detachText,
+  ): Imports {
     let text: string;
     try {
       text = compilerInputTextBytes(fs.readFileSync(file)).toString("utf8");
@@ -63,7 +68,7 @@ export namespace SourceImports {
     }
     const directory = path.dirname(file);
     const located = (specifier: string): string =>
-      detachText(
+      detach(
         /^\.{1,2}(?:[/\\]|$)/.test(specifier)
           ? relativeLocation(directory, specifier)
           : specifier,
@@ -175,7 +180,7 @@ export namespace SourceImports {
     let directives: Directive[] | undefined;
     const references = new Set<string>();
     for (const line of text.matchAll(DIRECTIVE)) {
-      const directive = reference(line[0], directory);
+      const directive = reference(line[0], directory, detach);
       if (!directive) continue;
       (directives ??= []).push(directive);
       references.add(directive.name);
@@ -743,7 +748,11 @@ const REQUIRE = 16;
 const DIRECTIVE = /^[^\S\r\n\u2028\u2029]*\/\/\/.*$/gm;
 
 /** Follow parser.extractPragmas and its directive precedence (#3558). */
-function reference(line: string, directory: string): Directive | undefined {
+function reference(
+  line: string,
+  directory: string,
+  detach: (part: string) => string,
+): Directive | undefined {
   const tag = /^\s*\/\/\/\s*<reference\b/i.exec(line);
   if (!tag) return undefined;
   const attribute = /\s*([a-z-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/iy;
@@ -757,7 +766,7 @@ function reference(line: string, directory: string): Directive | undefined {
     if (value !== undefined)
       return {
         kind,
-        name: detachText(
+        name: detach(
           kind === "path"
             ? path.resolve(directory, value.replaceAll("\\", "/"))
             : value,
@@ -1040,10 +1049,10 @@ function entryAnswered(
       SCRIPT_ENDINGS.some((suffix) => present(answers, folder + suffix))
     )
       return false;
-    // TypeScript-Go's getPackageFile prefers declarations to main.
-    // An unrelated index cannot vouch for a declared target.
-    const target =
-      entry === "." ? (typings ?? types ?? main ?? "index") : entry;
+    // TypeScript-Go's getPackageFile prefers declarations to main and skips
+    // an empty field (#3653). An unrelated index cannot vouch for a declared
+    // target.
+    const target = entry === "." ? typings || types || main || "index" : entry;
     return typeof target === "string" && supplied(target, entry === ".");
   }
   // As in the compiler's loadModuleFromExports, only conditions, arrays and

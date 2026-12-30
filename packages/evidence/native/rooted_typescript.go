@@ -20,7 +20,7 @@ func materializeRootedTypeScriptReference(claim claimSpec, reference referenceSp
     }
     return state, []string{context + " could not read TypeScript reference root '" + populationRootLabel(base) + "': " + cause + ". Select an existing readable directory containing the reference files."}
   }
-  from, resolved := resolvedBaseDirectory(base)
+  from, resolved := resolvedBaseDirectory(base, loader.inputs)
   if !resolved {
     return state, []string{unresolvedBaseProblem(base, artifactTypeScript)}
   }
@@ -34,10 +34,7 @@ func materializeRootedTypeScriptReference(claim claimSpec, reference referenceSp
     problems = append(problems, context+" could not list TypeScript root '"+populationRootLabel(base)+"': "+causeText(rooted.listing)+". Restore filesystem access before evaluating coverage.")
   }
   state.Paths = rooted.paths
-  population := materializeEntryUnits(rooted.loader, state.Paths, reference.Symbols)
-  state.Units, state.Hidden, state.Published = population.Units, population.Hidden, population.Published
-  state.Code = population.Code
-  applyTraversedScopes(&state, population.Reached)
+  state.fill(materializeEntryUnits(rooted.loader, state.Paths, reference.Symbols))
   failed := []string{}
   for module := range rooted.loader.failures {
     failed = append(failed, module)
@@ -70,10 +67,7 @@ type rootedPopulation struct {
 // rootedEntries lists a root once for every reference that selects it alike.
 // from is the physical directory of base.
 func (loader *typeScriptLoader) rootedEntries(base populationBase, from string, files globSet) *rootedPopulation {
-  key := base.Absolute
-  for _, pattern := range files.Patterns {
-    key += "\x00" + pattern.Raw
-  }
+  key := base.Absolute + "\x00" + files.key()
   if known := loader.rooted[key]; known != nil {
     return known
   }
@@ -82,11 +76,7 @@ func (loader *typeScriptLoader) rootedEntries(base populationBase, from string, 
     if walkErr != nil {
       return walkErr
     }
-    relative, err := filepath.Rel(from, current)
-    if err != nil {
-      return err
-    }
-    relative = filepath.ToSlash(relative)
+    relative, _ := relativeProjectPath(from, current)
     if entry.IsDir() {
       if relative != "." && (entry.Name() == "node_modules" || !files.couldMatchDescendant(relative)) {
         return filepath.SkipDir
@@ -117,12 +107,7 @@ func (loader *typeScriptLoader) rootedEntries(base populationBase, from string, 
     population.paths = append(population.paths, entry)
   }
   sort.Strings(population.paths)
-  confined := *loader
-  confined.boundary = &base
-  confined.resolved = map[string]string{}
-  confined.failures = map[string]string{}
-  confined.traversals = map[string]traversedPopulation{}
-  population.loader = &confined
+  population.loader = loader.typeScriptFiles.loader(&base)
   loader.rooted[key] = population
   return population
 }
@@ -133,15 +118,21 @@ func insideInstalledPackage(relative string) bool {
   return strings.Contains("/"+relative+"/", "/node_modules/")
 }
 
-func (loader *typeScriptLoader) withinBoundary(module string) bool {
+// boundaryProblem says why a loader confined to a root refuses module, or
+// nothing for a module inside the root.
+func (loader *typeScriptLoader) boundaryProblem(module string) string {
   if loader.boundary == nil {
-    return true
+    return ""
   }
   base, baseOK := loader.moduleIdentity(loader.boundary.Absolute)
   source, sourceOK := loader.moduleIdentity(module)
   if !baseOK || !sourceOK {
-    return false
+    // Where the links end is unknown, so nothing says that it is outside.
+    return "its path passes through a chain of links longer than this rule follows"
   }
   relative, ok := relativeProjectPath(resolveProjectPath(loader.ensureIdentityRoot(), base), resolveProjectPath(loader.ensureIdentityRoot(), source))
-  return ok && !insideInstalledPackage(relative)
+  if !ok || insideInstalledPackage(relative) {
+    return "the re-export leaves the explicitly configured root"
+  }
+  return ""
 }

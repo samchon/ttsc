@@ -11,13 +11,13 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import type { EmitOwnershipIndex } from "../../../compiler/internal/EmitOwnershipIndex";
 import type { RuntimeBuildCache } from "../../../compiler/internal/build/RuntimeBuildCache";
 import type { readProjectConfig } from "../../../compiler/internal/project/readProjectConfig";
-import { ConfigJsonText } from "../../../internal/ConfigJsonText";
 import { E2ETrace } from "../../../internal/E2ETrace";
 import { realPath } from "../../../internal/pathIdentity/realPath";
 import { systemTempOutsideProject } from "../../../internal/systemTempOutsideProject";
-import { HostInputMetadataSignatures } from "../../../plugin/internal/load/HostInputMetadataSignatures";
 import type { PluginContentIdentities } from "../../../plugin/internal/source/PluginContentIdentities";
+import { ttscPackageVersion } from "../../../plugin/internal/source/ttscPackageVersion";
 import { inlineServedSourceMap } from "../inlineServedSourceMap";
+import { BoundedRuntimeCache } from "./BoundedRuntimeCache";
 import { CommonJsRuntimeSource } from "./CommonJsRuntimeSource";
 import type { DependencyBuildGeneration } from "./DependencyBuildGeneration";
 import { JavaScriptExportMetadata } from "./JavaScriptExportMetadata";
@@ -33,7 +33,7 @@ import type { RuntimeHookOptions } from "./RuntimeHookOptions";
 import { RuntimeLoaderCapabilities } from "./RuntimeLoaderCapabilities";
 import type { RuntimeManifest } from "./RuntimeManifest";
 import type { RuntimeManifestRegistry } from "./RuntimeManifestRegistry";
-import { RuntimeProjectMarker } from "./RuntimeProjectMarker";
+import { RuntimeSpecifierRescue } from "./RuntimeSpecifierRescue";
 import { TypeScriptExportScan } from "./TypeScriptExportScan";
 import { advertiseTypeScriptExtensions } from "./advertiseTypeScriptExtensions";
 import { checkNodeRuntimeSupport } from "./checkNodeRuntimeSupport";
@@ -97,8 +97,8 @@ import { restoreStrippedNodeBuiltinScheme } from "./restoreStrippedNodeBuiltinSc
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs describe the three serving lanes, compile gates, source identity, capability-based local adaptation and extension-registry ownership; helper comments state ownership and failure effects with descriptive prose separated from tags.
  * @evidence contracts/portability.md#os-neutral-implementation Node URL conversion, native filesystem paths and physical resolution preserve OS spelling boundaries. Actual public-hook probes select runtime capabilities, native emit uses executable arguments without shell interpolation, and unresolved filesystem observation refuses reusable descriptor proof.
  * @evidence contracts/performance.md#efficient-algorithms Source ownership indexes replace repeated whole-emit scans with indexed source/native-identity queries. On runtimes whose require.resolve consults public hooks and whose loader keeps native require, CommonJS JavaScript loads pass through without reading, parsing or rewriting source, and CommonJS TypeScript loads omit CommonJsRuntimeSource.prepare. Export discovery processes source/emit bytes, reexport edges, native resolution and Set/name unions under traversal-local seen sets; separate roots can repeat traversal. Config-chain validation reads discovered inputs and shares ancestor metadata inspections within each before/after batch. Compiler identity brackets and streams executable bytes on valid lookups, refusing failed observations. Native build/name-scan/orphan paths add compilation, path/metadata/IO cost; recursive graphs remain subject to stack limits.
- * @evidence contracts/performance.md#reuse-equivalent-work Entry emits and dependency generations are shared within the current run; project/root keys include the same captured plugin policy compilation consumes, root keys also include source bytes, and orphan keys include source bytes, format, lowering policy and content-proven compiler identity. Nearest-config selection revalidates candidate existence. Descriptor resolutions share one recorder (PluginDescriptorInputRecorder), which reads each input once and keeps that first reading authoritative. Project and failed-build memos still use a helper-instance module-evaluation snapshot and do not certify arbitrary mid-run config or dependency edits.
- * @evidence contracts/performance.md#bound-retention-and-release-resources This installed helper retains hooks, callback and memoized module roles/builds, growing with distinct projects, roots and export scans without an eviction cap. A failed dependency publication releases its private bundle before checking removal authority. Synchronous isolated output/publication staging paths attempt cleanup; failed native removal can propagate or add a causal cleanup error rather than certify release. WeakMap indexes do not independently retain their build keys. Node module caches and cross-process generations have their separate retention owners.
+ * @evidence contracts/performance.md#reuse-equivalent-work Entry emits and dependency generations are shared within the current run; project/root keys include the same captured plugin policy compilation consumes, root keys also include source bytes, and orphan keys include source bytes, format, lowering policy and content-proven compiler identity. Nearest-config selection memoizes once per directory for the process lifetime outside descriptor recording (which always probes candidates afresh). Descriptor resolutions share one recorder (PluginDescriptorInputRecorder), which reads each input once and keeps that first reading authoritative. Project and failed-build memos use a helper-instance module-evaluation snapshot and do not certify arbitrary mid-run config or dependency edits.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Entry URL tracking (`runtimeEntryUrls`, `esmEntryUrls`), nearest-config memos (`nearestConfigs`), owning-config caches (`ownerConfigs`, `ownerExpansions`), and served-build reverse maps (`servedBuilds`) use bounded FIFO caps. A failed dependency publication releases its private bundle before checking removal authority. Synchronous isolated output/publication staging paths attempt cleanup; failed native removal can propagate or add a causal cleanup error rather than certify release. WeakMap indexes do not independently retain their build keys. Node module caches and cross-process generations have their separate retention owners.
  */
 export function installRuntimeHooks(options: RuntimeHookOptions = {}): void {
   if (options.prepareEntry !== undefined) {
@@ -275,19 +275,19 @@ function resolveCommonJsRequest(
   }
 }
 
-/** Source/JS extensions probed when an extensionless relative import fails. */
-const RESOLVABLE_EXTENSIONS = [
-  ".ts",
-  ".tsx",
-  ".mts",
-  ".cts",
-  ".js",
-  ".mjs",
-  ".cjs",
-] as const;
+/** Maximum URLs/paths retained in bounded per-process runtime hook caches. */
+const MAX_ENTRY_URLS = 4096;
+const MAX_SERVED_BUILDS = 8192;
+const MAX_NEAREST_CONFIGS = 4096;
+const MAX_OWNER_CONFIGS = 1024;
+const MAX_OWNER_EXPANSIONS = 512;
 
-/** TypeScript source extensions these hooks compile. */
-const TYPESCRIPT_EXTENSIONS = [".ts", ".tsx", ".mts", ".cts"] as const;
+const {
+  isRelativeSpecifier,
+  isTypeScriptSource,
+  probeRescuableSpecifier,
+  typescriptSourcesForJavaScriptSpecifier,
+} = RuntimeSpecifierRescue;
 
 interface ResolveContext {
   readonly parentURL?: string;
@@ -350,14 +350,16 @@ let prepareRuntimeEntry: ((filename: string) => RuntimeManifest) | undefined;
 let onDependencyCompile: ((tsconfig: string) => void) | undefined;
 
 /** TypeScript URLs resolved at a JavaScript-to-TypeScript entry boundary. */
-const runtimeEntryUrls = new Set<string>();
+const runtimeEntryUrls = new BoundedRuntimeCache.FifoSet<string>(
+  MAX_ENTRY_URLS,
+);
 
 /**
  * The process entry, where Node's ESM loader opens it: resolved with no parent
  * and without the `require` condition, as an `--import` preload makes Node run
  * every entry. The facade of a CommonJS entry loads it as the main module.
  */
-const esmEntryUrls = new Set<string>();
+const esmEntryUrls = new BoundedRuntimeCache.FifoSet<string>(MAX_ENTRY_URLS);
 
 /**
  * Rescue an extensionless or directory relative specifier that Node's resolver
@@ -435,50 +437,14 @@ function resolve(
   }
 }
 
-/** Report one input the evaluation read outside a module resolution. */
-function recordPluginDescriptorInput(
-  record: PluginDescriptorInputObserver.InputRecord,
-): void {
+/** Report the configs the evaluation read outside a module resolution. */
+function recordPluginDescriptorProjectInputs(inputs: Iterable<string>): void {
   if (process.env.TTSC_PLUGIN_DESCRIPTOR_INPUTS_ACTIVE !== "1") return;
-  PluginDescriptorInputReport.append(
-    PluginDescriptorInputObserver.observe(record, () =>
-      PluginDescriptorInputObservation.invalidate(),
-    ),
-  );
+  for (const input of inputs)
+    PluginDescriptorInputReport.append(
+      PluginDescriptorInputObserver.observe({ resolved: path.resolve(input) }),
+    );
 }
-
-function pluginDescriptorInputRealpath(file: string): string | null {
-  try {
-    return RuntimeFilesystem.realpathWitness(file);
-  } catch {
-    return null;
-  }
-}
-
-function pluginDescriptorInputHash(file: string): string | null {
-  try {
-    const info = fs.statSync(file);
-    if (info.isDirectory()) {
-      return PLUGIN_DESCRIPTOR_DIRECTORY_HASH;
-    }
-    const content = info.isFile()
-      ? RuntimeFilesystem.readObservedRegularFile(file)
-      : undefined;
-    if (content === undefined) return null;
-    const hash = crypto.createHash("sha256").update(content).digest("hex");
-    if (hash === PLUGIN_DESCRIPTOR_DIRECTORY_HASH)
-      PluginDescriptorInputObservation.invalidate();
-    return hash;
-  } catch {
-    return null;
-  }
-}
-
-/** Stable public fingerprint for an existing directory candidate's kind. */
-const PLUGIN_DESCRIPTOR_DIRECTORY_HASH = crypto
-  .createHash("sha256")
-  .update("ttsc:host-input:directory\0")
-  .digest("hex");
 
 function runtimeFilePath(value: string | undefined): string | undefined {
   if (value === undefined) return undefined;
@@ -711,7 +677,7 @@ function loaderAnswers(): RuntimeLoaderCapabilities.IAnswers | undefined {
   if (process.env.TTSX_DISABLE_CACHE === "1") return undefined;
   const { PluginLoadAnswers } = runtimeServePath();
   const root = recordRoot(runtimeServePath());
-  const version = ownPackageVersion();
+  const version = ttscPackageVersion();
   if (root === undefined || version === "unknown") return undefined;
   const store = {
     root,
@@ -805,143 +771,26 @@ function isProcessEntry(real: string): boolean {
 let processEntry: { spelling: string; physical: string } | undefined;
 
 /**
- * Read one owning config while its discovered chain stays unchanged.
- *
- * A preliminary read discovers `extends`; an accepted read is bracketed by
- * equal fingerprints over that exact chain. If churn never settles, ttsx can
- * still execute the last project but reports every observed config as unstable,
- * preventing a later snapshot from certifying the torn result.
+ * Read one owning config. A descriptor evaluation also reports the files it was
+ * read from, as `PluginDescriptorProjectInputs.read` observes them.
  */
 function readPluginDescriptorProjectConfig(
   tsconfig: string,
   templateOptions?: Record<string, unknown>,
 ): ReturnType<typeof readProjectConfig> {
-  const { readProjectConfig: readConfig } = runtimeBuildPath();
-  const read = () =>
+  const { PluginDescriptorProjectInputs, readProjectConfig: readConfig } =
+    runtimeBuildPath();
+  const readProject = () =>
     readConfig({ cwd: path.dirname(tsconfig), tsconfig }, templateOptions);
-  if (process.env.TTSC_PLUGIN_DESCRIPTOR_INPUTS_ACTIVE !== "1") return read();
-
-  const observed = new Set<string>([path.resolve(tsconfig)]);
-  let project: ReturnType<typeof readProjectConfig>;
-  try {
-    project = read();
-  } catch (error) {
-    recordPluginDescriptorProjectInputs(observed, true);
-    throw error;
-  }
-  if (!project.configInputsComplete)
-    PluginDescriptorInputObservation.invalidate();
-  let inputs = normalizedProjectConfigPaths(project, tsconfig);
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    for (const input of inputs) observed.add(input);
-    const before = pluginDescriptorInputHashes(inputs);
-    const beforeRealpaths = pluginDescriptorInputRealpaths(inputs);
-    const beforeSignatures = HostInputMetadataSignatures.observeAll(inputs);
-    let candidate: ReturnType<typeof readProjectConfig>;
-    try {
-      // A retry can drop an inherited option. Keep only this read's paths.
-      if (templateOptions !== undefined)
-        for (const key of Object.keys(templateOptions))
-          delete templateOptions[key];
-      candidate = read();
-    } catch (error) {
-      recordPluginDescriptorProjectInputs(observed, true);
-      throw error;
-    }
-    if (!candidate.configInputsComplete)
-      PluginDescriptorInputObservation.invalidate();
-    const candidateInputs = normalizedProjectConfigPaths(candidate, tsconfig);
-    for (const input of candidateInputs) observed.add(input);
-    const after = pluginDescriptorInputHashes(candidateInputs);
-    const afterRealpaths = pluginDescriptorInputRealpaths(candidateInputs);
-    const afterSignatures =
-      HostInputMetadataSignatures.observeAll(candidateInputs);
-    if (
-      equalPluginDescriptorInputLists(inputs, candidateInputs) &&
-      equalPluginDescriptorInputHashes(before, after) &&
-      equalPluginDescriptorInputHashes(beforeRealpaths, afterRealpaths) &&
-      beforeSignatures !== undefined &&
-      afterSignatures !== undefined &&
-      equalPluginDescriptorInputHashes(beforeSignatures, afterSignatures)
-    ) {
-      for (const input of candidateInputs) {
-        recordPluginDescriptorInput({
-          hash: after[input]!,
-          realpath: afterRealpaths[input]!,
-          resolved: input,
-        });
-      }
-      return candidate;
-    }
-    project = candidate;
-    inputs = candidateInputs;
-  }
-  recordPluginDescriptorProjectInputs(observed, true);
-  return project;
-}
-
-function normalizedProjectConfigPaths(
-  project: ReturnType<typeof readProjectConfig>,
-  requestedConfig: string,
-): string[] {
-  return [
-    ...new Set(
-      [
-        requestedConfig,
-        ...project.configPaths,
-        ...(project.configInputs ?? []),
-      ].map((file) => path.resolve(file)),
-    ),
-  ].sort();
-}
-
-function pluginDescriptorInputHashes(
-  inputs: readonly string[],
-): Record<string, string | null> {
-  return Object.fromEntries(
-    inputs.map((input) => [input, pluginDescriptorInputHash(input)]),
-  );
-}
-
-function pluginDescriptorInputRealpaths(
-  inputs: readonly string[],
-): Record<string, string | null> {
-  return Object.fromEntries(
-    inputs.map((input) => [input, pluginDescriptorInputRealpath(input)]),
-  );
-}
-
-function equalPluginDescriptorInputLists(
-  first: readonly string[],
-  second: readonly string[],
-): boolean {
-  return (
-    first.length === second.length &&
-    first.every((input, index) => input === second[index])
-  );
-}
-
-function equalPluginDescriptorInputHashes(
-  first: Readonly<Record<string, string | null>>,
-  second: Readonly<Record<string, string | null>>,
-): boolean {
-  return (
-    Object.keys(first).length === Object.keys(second).length &&
-    Object.entries(first).every(([input, hash]) => second[input] === hash)
-  );
-}
-
-function recordPluginDescriptorProjectInputs(
-  inputs: Iterable<string>,
-  unstable: boolean = false,
-): void {
-  for (const input of inputs) {
-    const resolved = path.resolve(input);
-    recordPluginDescriptorInput({
-      resolved,
-      ...(unstable ? { unstable: true } : {}),
-    });
-  }
+  if (process.env.TTSC_PLUGIN_DESCRIPTOR_INPUTS_ACTIVE !== "1")
+    return readProject();
+  return PluginDescriptorProjectInputs.read({
+    tsconfig,
+    readProject,
+    templateOptions,
+    report: PluginDescriptorInputReport.append,
+    invalidate: PluginDescriptorInputObservation.invalidate,
+  });
 }
 
 /**
@@ -1031,6 +880,7 @@ function emitDescriptorSourcesAlone(
 ): ReadonlyMap<string, string> {
   const {
     DescriptorEmitIndependence,
+    OwnedTempDirectory,
     createProjectTempDirectory,
     resolveTsgo,
     spawnNative,
@@ -1052,7 +902,7 @@ function emitDescriptorSourcesAlone(
       },
     });
   } finally {
-    fs.rmSync(directory, { force: true, recursive: true });
+    OwnedTempDirectory.release(directory);
   }
 }
 
@@ -1114,6 +964,7 @@ function emitOrphanSource(
   format: "commonjs" | "module",
 ): string | null {
   const {
+    OwnedTempDirectory,
     RuntimeIsolatedEmit,
     createProjectTempDirectory,
     recordCacheFileUse,
@@ -1206,7 +1057,7 @@ function emitOrphanSource(
     if (error instanceof RuntimeEmitOwnershipError) throw error;
     return null;
   } finally {
-    fs.rmSync(outDir, { force: true, recursive: true });
+    OwnedTempDirectory.release(outDir);
   }
 }
 
@@ -1229,6 +1080,7 @@ function readCommonJsScanSource(
   offer: (output: ServedSource | null) => void,
 ): string | null {
   const {
+    OwnedTempDirectory,
     RuntimeIsolatedEmit,
     RuntimeModuleFormat,
     createProjectTempDirectory,
@@ -1286,7 +1138,7 @@ function readCommonJsScanSource(
     if (error instanceof RuntimeEmitOwnershipError) throw error;
     return null;
   } finally {
-    fs.rmSync(outDir, { force: true, recursive: true });
+    OwnedTempDirectory.release(outDir);
   }
 }
 
@@ -1413,27 +1265,6 @@ let runtimeStore:
   | { root: string; store: PluginContentIdentities.Store | undefined }
   | undefined;
 
-/** The version of this ttsc package, which owns the orphan post-processing. */
-function ownPackageVersion(): string {
-  if (ownPackageVersionCache === undefined) {
-    try {
-      const manifest = ConfigJsonText.parse(
-        fs.readFileSync(
-          path.resolve(__dirname, "..", "..", "..", "..", "package.json"),
-          "utf8",
-        ),
-      ) as { version?: unknown };
-      ownPackageVersionCache =
-        typeof manifest.version === "string" ? manifest.version : "unknown";
-    } catch {
-      ownPackageVersionCache = "unknown";
-    }
-  }
-  return ownPackageVersionCache;
-}
-
-let ownPackageVersionCache: string | undefined;
-
 /**
  * Content-addressed cache path for isolated orphan lowering, or `null` when the
  * source cannot be read or private cache storage is unavailable.
@@ -1477,7 +1308,7 @@ function orphanCacheFile(
   const key = crypto
     .createHash("sha256")
     .update(compiler)
-    .update(`\0ttsc@${ownPackageVersion()}`)
+    .update(`\0ttsc@${ttscPackageVersion()}`)
     // The emit policy decides the lowering, so it is part of the key: a cache
     // filled under an earlier policy must not answer for the current one.
     .update(`\0${runtimeBuildPath().RuntimeIsolatedEmit.policyKey()}`)
@@ -1720,7 +1551,10 @@ function serveBuiltDependency(
  * its physical path, so a relative import inside it resolves to what that build
  * compiled ({@link compiledSourceOf}).
  */
-const servedBuilds = new Map<string, DependencyBuildGeneration.BuiltProject>();
+const servedBuilds = new BoundedRuntimeCache.FifoMap<
+  string,
+  DependencyBuildGeneration.BuiltProject
+>(MAX_SERVED_BUILDS);
 
 /**
  * The TypeScript source a relative import of a served module names, where
@@ -1902,8 +1736,7 @@ function buildRoot(
   const { cacheDir, metaPath, compilerProof, plugins, canChange } = paths;
   const {
     DependencyBuildGeneration,
-    EmitOwnershipIndex,
-    RuntimeEmitProvenance,
+    DependencyGenerationLifecycle,
     buildSingleRootProject,
     projectModuleOptions,
     resolvePhysicalPath,
@@ -1919,14 +1752,7 @@ function buildRoot(
     cacheDir,
     generation,
   );
-  if (canChange === undefined)
-    fs.rmSync(emitDir, { force: true, recursive: true });
-  else {
-    if (!canChange(emitDir))
-      throw new Error(`ttsx: unsafe system dependency output: ${emitDir}`);
-    fs.mkdirSync(cacheDir, { recursive: true });
-    fs.mkdirSync(emitDir);
-  }
+  DependencyGenerationLifecycle.prepareEmitDir(cacheDir, emitDir, canChange);
   try {
     const compilerCacheDir = dependencyCompilerCache(project.root, cacheDir);
     const { parkIn, runtimeCacheDir } = dependencyRuntimeStore(
@@ -1958,57 +1784,26 @@ function buildRoot(
       tsconfig,
     });
     const emittedProjectMarkers =
-      canChange === undefined
-        ? undefined
-        : RuntimeProjectMarker.capture(emitDir, built.emittedSources ?? {});
-    if (
-      !runtimeBuildPath().readDependencyCache.canUseEmit(
+      DependencyGenerationLifecycle.verifyEmitMarkers(
         emitDir,
-        emitDir,
-        built.emittedSources ?? {},
+        built.emittedSources,
         canChange,
-        emittedProjectMarkers,
-      )
-    )
-      throw new Error(`ttsx: unsafe system dependency output: ${emitDir}`);
-    const rootDir = resolvePhysicalPath(built.rootDir);
-    const moduleOptions = projectModuleOptions(built.project.compilerOptions);
-    const outputs = EmitOwnershipIndex.listOutputs(
-      emitDir,
-      built.bundledOutputs === true,
-    );
-    const emittedSources = built.emittedSources;
-    const emittedSourceProofFailures = built.emittedSourceProofFailures;
-    if (!RuntimeEmitProvenance.isRecord(emittedSources)) {
-      throw new Error(
-        `ttsx: root build of ${source} did not report authoritative emit provenance`,
       );
-    }
-    assertCompilerStillCurrent(tsconfig, compilerProof);
-    DependencyBuildGeneration.publish(
-      metaPath,
-      {
-        generation,
-        bundledOutputs: built.bundledOutputs,
-        moduleOptions,
-        outputs,
-        rootDir,
-        emittedSources,
-        emittedProjectMarkers,
-        emittedSourceProofFailures,
-      },
-      input,
-    );
-    return {
-      emitDir,
+    return DependencyGenerationLifecycle.finalize({
       bundledOutputs: built.bundledOutputs,
-      moduleOptions,
-      outputs,
-      rootDir,
-      emittedSources,
+      emitDir,
       emittedProjectMarkers,
-      emittedSourceProofFailures,
-    };
+      emittedSourceProofFailures: built.emittedSourceProofFailures,
+      emittedSources: built.emittedSources,
+      generation,
+      input,
+      metaPath,
+      missingProvenanceMessage: `ttsx: root build of ${source} did not report authoritative emit provenance`,
+      moduleOptions: projectModuleOptions(built.project.compilerOptions),
+      rootDir: resolvePhysicalPath(built.rootDir),
+      assertCompilerCurrent: () =>
+        assertCompilerStillCurrent(tsconfig, compilerProof),
+    });
   } catch (error) {
     return abandonDependencyGeneration(error, emitDir, canChange);
   }
@@ -2439,8 +2234,7 @@ function buildDependency(
   const canChangeRuntimeBuild = paths.canChange;
   const {
     DependencyBuildGeneration,
-    EmitOwnershipIndex,
-    RuntimeEmitProvenance,
+    DependencyGenerationLifecycle,
     dependencyBuildRejection,
     privateRuntimeRootDir,
     projectModuleOptions,
@@ -2460,14 +2254,11 @@ function buildDependency(
     cacheDir,
     generation,
   );
-  if (canChangeRuntimeBuild === undefined)
-    fs.rmSync(emitDir, { force: true, recursive: true });
-  else {
-    if (!canChangeRuntimeBuild(emitDir))
-      throw new Error(`ttsx: unsafe system dependency output: ${emitDir}`);
-    fs.mkdirSync(cacheDir, { recursive: true });
-    fs.mkdirSync(emitDir);
-  }
+  DependencyGenerationLifecycle.prepareEmitDir(
+    cacheDir,
+    emitDir,
+    canChangeRuntimeBuild,
+  );
   // One runBuild hands off at most one publication, fresh or adopted. Keep it
   // here until the marker commits. The worker skips publishPrebuilt on any
   // failure, so queuing earlier would strand this request's lock (#3515).
@@ -2550,19 +2341,11 @@ function buildDependency(
     if (rejection !== undefined) throw rejection;
     // An emit can still produce usable JavaScript alongside diagnostics.
     const emittedProjectMarkers =
-      canChangeRuntimeBuild === undefined
-        ? undefined
-        : RuntimeProjectMarker.capture(emitDir, result.emittedSources ?? {});
-    if (
-      !runtimeBuildPath().readDependencyCache.canUseEmit(
+      DependencyGenerationLifecycle.verifyEmitMarkers(
         emitDir,
-        emitDir,
-        result.emittedSources ?? {},
+        result.emittedSources,
         canChangeRuntimeBuild,
-        emittedProjectMarkers,
-      )
-    )
-      throw new Error(`ttsx: unsafe system dependency output: ${emitDir}`);
+      );
     if (
       !DependencyBuildGeneration.emittedAnything(
         emitDir,
@@ -2596,42 +2379,23 @@ function buildDependency(
     }
     // Absence above serves and publishes nothing. Every actual emitted byte
     // still requires the selected producer's authoritative ownership record.
-    const emittedSources = result.emittedSources;
-    const emittedSourceProofFailures = result.emittedSourceProofFailures;
-    if (!RuntimeEmitProvenance.isRecord(emittedSources)) {
-      throw new Error(
-        `ttsx: dependency build of ${tsconfig} did not report authoritative emit provenance`,
-        { cause: result },
-      );
-    }
-    const rootDir = resolveDependencySourceRoot(project);
-    const moduleOptions = projectModuleOptions(project.compilerOptions);
-    const outputs = EmitOwnershipIndex.listOutputs(
-      emitDir,
-      result.bundledOutputs === true,
-    );
-    assertCompilerStillCurrent(tsconfig, compilerProof);
-    DependencyBuildGeneration.publish(metaPath, {
-      generation,
+    const published = DependencyGenerationLifecycle.finalize({
       bundledOutputs: result.bundledOutputs,
-      moduleOptions,
-      outputs,
-      rootDir,
-      emittedSources,
+      emitDir,
       emittedProjectMarkers,
-      emittedSourceProofFailures,
+      emittedSourceProofFailures: result.emittedSourceProofFailures,
+      emittedSources: result.emittedSources,
+      generation,
+      metaPath,
+      missingProvenanceCause: result,
+      missingProvenanceMessage: `ttsx: dependency build of ${tsconfig} did not report authoritative emit provenance`,
+      moduleOptions: projectModuleOptions(project.compilerOptions),
+      rootDir: resolveDependencySourceRoot(project),
+      assertCompilerCurrent: () =>
+        assertCompilerStillCurrent(tsconfig, compilerProof),
     });
     if (publication !== undefined) prebuiltPublications.push(publication);
-    return {
-      emitDir,
-      bundledOutputs: result.bundledOutputs,
-      moduleOptions,
-      outputs,
-      rootDir,
-      emittedSources,
-      emittedProjectMarkers,
-      emittedSourceProofFailures,
-    };
+    return published;
   } catch (error) {
     publication?.abandon();
     return abandonDependencyGeneration(error, emitDir, canChangeRuntimeBuild);
@@ -2703,21 +2467,33 @@ function owningTsconfig(real: string): string | null {
  * What each config `owningTsconfig` read declares as references, with the
  * metadata it had; an unchanged one is not parsed again per module.
  */
-const ownerConfigs: NonNullable<
-  Parameters<
-    typeof import("./RuntimeBuildPath").resolveOwningProjectConfig
-  >[0]["configs"]
-> = new Map();
+const ownerConfigs = new BoundedRuntimeCache.FifoMap<
+  string,
+  NonNullable<
+    Parameters<
+      typeof import("./RuntimeBuildPath").resolveOwningProjectConfig
+    >[0]["configs"]
+  > extends Map<string, infer V>
+    ? V
+    : never
+>(MAX_OWNER_CONFIGS);
 
 /** The nearest config of each directory a served module lived in. */
-const nearestConfigs = new Map<string, string | null>();
+const nearestConfigs = new BoundedRuntimeCache.FifoMap<string, string | null>(
+  MAX_NEAREST_CONFIGS,
+);
 
 /** Reference roots `owningTsconfig` expanded in this process, by config. */
-const ownerExpansions: NonNullable<
-  Parameters<
-    typeof import("./RuntimeBuildPath").resolveOwningProjectConfig
-  >[0]["expansions"]
-> = new Map();
+const ownerExpansions = new BoundedRuntimeCache.FifoMap<
+  string,
+  NonNullable<
+    Parameters<
+      typeof import("./RuntimeBuildPath").resolveOwningProjectConfig
+    >[0]["expansions"]
+  > extends Map<string, infer V>
+    ? V
+    : never
+>(MAX_OWNER_EXPANSIONS);
 
 function readFileOrNull(file: string | null): string | null {
   if (file === null) {
@@ -2741,10 +2517,10 @@ function readFileOrNull(file: string | null): string | null {
  * but never resolved, so a `rootDir` that is itself a symlinked directory stays
  * unresolved. `project.root` arrives through plain `fs.realpathSync`, which
  * follows reparse points but leaves a Windows 8.3 component alone — and
- * {@link realPath} uses `fs.realpathSync.native`, which expands it. The
- * ownership index resolves both sides itself, so a stale spelling cannot make
- * it answer wrongly, but a physical one keeps every lookup on its cheap forward
- * mirror instead of the inverse scan.
+ * {@link realPath} uses `nativeRealpath`, which expands it. The ownership index
+ * resolves both sides itself, so a stale spelling cannot make it answer
+ * wrongly, but a physical one keeps every lookup on its cheap forward mirror
+ * instead of the inverse scan.
  *
  * The entry lane applies the same private-root policy and physical-resolution
  * pass. Volume roots do not enumerate or authorize other source files.
@@ -2760,144 +2536,5 @@ function resolveDependencySourceRoot(
       rootDir,
       project.compilerOptions.composite,
     ),
-  );
-}
-
-/**
- * Map the JavaScript extension a relative `specifier` carries to the TypeScript
- * source extensions tsgo would have emitted it from. Running from source, a
- * `"./x.js"` import (whether authored or rewritten from `"./x.ts"` by
- * `--rewriteRelativeImportExtensions`) has no `.js` on disk — only `./x.ts`.
- */
-const JS_TO_TS_EXTENSIONS: ReadonlyMap<string, readonly string[]> = new Map([
-  [".js", [".ts", ".tsx"]],
-  [".jsx", [".tsx"]],
-  [".mjs", [".mts"]],
-  [".cjs", [".cts"]],
-]);
-
-/** Candidate sources that can satisfy one missing JavaScript spelling. */
-function typescriptSourcesForJavaScriptSpecifier(file: string): string[] {
-  const extension = path.extname(file).toLowerCase();
-  const substitutions = JS_TO_TS_EXTENSIONS.get(extension);
-  if (substitutions === undefined) return [];
-  const stem = file.slice(0, file.length - extension.length);
-  return substitutions.map((candidate) => stem + candidate);
-}
-
-/**
- * Rescue a `specifier` that Node's resolver rejected: map a JavaScript
- * extension back to its TypeScript source, or probe candidate extensions /
- * directory indexes for an extensionless form. Returns a `file:` URL for the
- * first match, or `null` when nothing matches.
- *
- * Handles three shapes:
- *
- * - A relative specifier (`./x`) resolved against a `file:` parent — a normal
- *   `import`/`require` inside a served module. An `import` names it as a URL,
- *   as it does an absolute path, so `%20` is a space there and `#` ends the
- *   path. In a `require` both are plain text;
- * - A `file:` URL, as `new URL("./x.js", import.meta.url)` gives to `import()`
- *   and to a `Worker` (samchon/ttsc#2547);
- * - An already-absolute specifier with no parent — the main entry of a
- *   `child_process.fork(__dirname + "/servant.js")`. fork's main module reaches
- *   the resolve hook as an absolute `.js` path with `parentURL` undefined, and
- *   run-from-source ships only the `.ts`, so without this the child dies with
- *   `Cannot find module servant.js` and a tgrid master waits on it forever.
- */
-function probeRescuableSpecifier(
-  specifier: string,
-  parentURL: string | undefined,
-  imported: boolean,
-): string | null {
-  const relative = isRelativeSpecifier(specifier);
-  const inFile = parentURL?.startsWith("file:") === true;
-  if (relative && !inFile) return null;
-  const url =
-    imported &&
-    (/^file:/i.test(specifier) ||
-      (inFile && (relative || specifier.startsWith("/"))));
-  // A `?query` / `#hash` suffix is part of module identity, not the path; strip
-  // it before resolving and re-attach it to the resolved URL so a loader keying
-  // on the suffix (and `import.meta.url`) sees it preserved. In a path both
-  // characters belong to the name (samchon/ttsc#2758).
-  const suffixStart = url ? specifier.search(/[?#]/) : -1;
-  const suffix = suffixStart === -1 ? "" : specifier.slice(suffixStart);
-  const pathname =
-    suffixStart === -1 ? specifier : specifier.slice(0, suffixStart);
-  let base: string;
-  if (url) {
-    const named = pathOfFileURL(pathname, parentURL);
-    if (named === null) return null;
-    base = named;
-  } else if (relative) {
-    base = path.resolve(path.dirname(fileURLToPath(parentURL!)), pathname);
-  } else if (path.isAbsolute(pathname)) {
-    base = pathname;
-  } else {
-    return null;
-  }
-  const withSuffix = (candidate: string): string =>
-    pathToFileURL(candidate).href + suffix;
-
-  const jsExtension = path.extname(base).toLowerCase();
-  const tsExtensions = JS_TO_TS_EXTENSIONS.get(jsExtension);
-  if (tsExtensions !== undefined) {
-    const stem = base.slice(0, base.length - jsExtension.length);
-    for (const extension of tsExtensions) {
-      const candidate = stem + extension;
-      if (RuntimeFilesystem.isFile(candidate)) {
-        return withSuffix(candidate);
-      }
-    }
-    return null;
-  }
-  if (hasConcreteExtension(pathname)) {
-    return null;
-  }
-  for (const extension of RESOLVABLE_EXTENSIONS) {
-    const candidate = base + extension;
-    if (RuntimeFilesystem.isFile(candidate)) {
-      return withSuffix(candidate);
-    }
-  }
-  for (const extension of RESOLVABLE_EXTENSIONS) {
-    const candidate = path.join(base, `index${extension}`);
-    if (RuntimeFilesystem.isFile(candidate)) {
-      return withSuffix(candidate);
-    }
-  }
-  return null;
-}
-
-/**
- * The path a file URL names, or `null` for one that names no path, such as an
- * encoded separator. Node's own error then stands.
- */
-function pathOfFileURL(specifier: string, parentURL?: string): string | null {
-  try {
-    return path.resolve(fileURLToPath(new URL(specifier, parentURL)));
-  } catch {
-    return null;
-  }
-}
-
-function isRelativeSpecifier(specifier: string): boolean {
-  return (
-    specifier === "." ||
-    specifier === ".." ||
-    specifier.startsWith("./") ||
-    specifier.startsWith("../")
-  );
-}
-
-/** True when `specifier` already carries an extension Node can load directly. */
-function hasConcreteExtension(specifier: string): boolean {
-  return /\.(?:[cm]?jsx?|json|node|[cm]?tsx?)$/i.test(specifier);
-}
-
-function isTypeScriptSource(filename: string): boolean {
-  return TYPESCRIPT_EXTENSIONS.some((extension) =>
-    filename.endsWith(extension),
   );
 }

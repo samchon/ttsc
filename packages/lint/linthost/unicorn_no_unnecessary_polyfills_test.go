@@ -34,16 +34,16 @@ func runNoUnnecessaryPolyfills(t *testing.T, source, optionsJSON string) []strin
   entries := make([]positioned, 0, len(findings))
   for _, finding := range findings {
     if finding.engineFailure || finding.Severity != SeverityError {
-      t.Fatalf("expected a rule error, not a host failure or different severity: %+v", finding)
+      t.Errorf("expected a rule error, not a host failure or different severity: %+v", finding)
     }
     if finding.Rule != unicornNoUnnecessaryPolyfillsRuleName {
-      t.Fatalf("unexpected rule in findings: %+v", finding)
+      t.Errorf("unexpected rule in findings: %+v", finding)
     }
     if len(finding.Fix) != 0 || len(finding.Suggestions) != 0 {
-      t.Fatalf("%s must not offer edits: %+v", unicornNoUnnecessaryPolyfillsRuleName, finding)
+      t.Errorf("%s must not offer edits: %+v", unicornNoUnnecessaryPolyfillsRuleName, finding)
     }
     if finding.Pos < 0 || finding.End <= finding.Pos || finding.End > len(source) {
-      t.Fatalf("%s returned an invalid source range: %+v (len=%d)", unicornNoUnnecessaryPolyfillsRuleName, finding, len(source))
+      t.Errorf("%s returned an invalid source range: %+v (len=%d)", unicornNoUnnecessaryPolyfillsRuleName, finding, len(source))
     }
     entries = append(entries, positioned{pos: finding.Pos, message: finding.Message})
   }
@@ -58,7 +58,7 @@ func runNoUnnecessaryPolyfills(t *testing.T, source, optionsJSON string) []strin
 func assertPolyfillClean(t *testing.T, source, optionsJSON string) {
   t.Helper()
   if got := runNoUnnecessaryPolyfills(t, source, optionsJSON); len(got) != 0 {
-    t.Fatalf("want no findings for %q (options %s), got %v", source, optionsJSON, got)
+    t.Errorf("want no findings for %q (options %s), got %v", source, optionsJSON, got)
   }
 }
 
@@ -66,7 +66,7 @@ func assertPolyfillReports(t *testing.T, source, optionsJSON, wantMessage string
   t.Helper()
   got := runNoUnnecessaryPolyfills(t, source, optionsJSON)
   if len(got) != 1 || got[0] != wantMessage {
-    t.Fatalf("want single finding %q for %q (options %s), got %v", wantMessage, source, optionsJSON, got)
+    t.Errorf("want single finding %q for %q (options %s), got %v", wantMessage, source, optionsJSON, got)
   }
 }
 

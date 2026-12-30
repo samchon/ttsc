@@ -9,6 +9,7 @@ import { readEffectiveTsconfigPaths } from "../../../../../packages/unplugin/src
 import { readEffectiveTsconfigTemplateCompilerOptions } from "../../../../../packages/unplugin/src/core/tsconfig/readEffectiveTsconfigTemplateCompilerOptions";
 import { readEffectiveTsconfigTemplateFileSpecs } from "../../../../../packages/unplugin/src/core/tsconfig/readEffectiveTsconfigTemplateFileSpecs";
 import { readProjectMembershipPolicy } from "../../../../../packages/unplugin/src/core/tsconfig/readProjectMembershipPolicy";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { runCoverageCase } from "../../../../utils/src/internal/runCoverageCase";
 
@@ -36,14 +37,9 @@ export async function test_membership_policy_reuses_shared_config_dags(): Promis
   if (isMainThread) return runCoverageCase(import.meta.url);
   const root = TestProject.physicalPath(TestProject.tmpdir("ttsc-policy-dag-"));
   const session = new Session();
-  const failures: Error[] = [];
-  const check = (name: string, operation: () => void): void => {
-    try {
-      operation();
-    } catch (cause) {
-      failures.push(new Error(name, { cause }));
-    }
-  };
+  const failures = new TestFailureLedger();
+  const check = (name: string, operation: () => void): void =>
+    failures.row(name, operation);
   const at = (name: string): string => path.join(root, name);
   const pattern = (name: string): string => at(name).replaceAll("\\", "/");
   const write = (name: string, value: unknown): void => {
@@ -244,6 +240,5 @@ export async function test_membership_policy_reuses_shared_config_dags(): Promis
       session.disconnect();
     }
   }
-  if (failures.length !== 0)
-    throw new AggregateError(failures, "membership DAG reuse failed");
+  failures.throwIfFailed("membership DAG reuse failed");
 }

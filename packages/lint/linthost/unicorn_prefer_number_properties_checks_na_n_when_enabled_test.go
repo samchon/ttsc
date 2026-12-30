@@ -5,11 +5,14 @@ import (
   "testing"
 )
 
-// TestUnicornPreferNumberPropertiesChecksNaNWhenEnabled proves the opt-in NaN
-// path reports with the substituted `Number.NaN` message.
+// TestUnicornPreferNumberPropertiesChecksNaNWhenEnabled verifies that
+// `checkNaN` reports `NaN` and names `Number.NaN`.
 //
-// 1. Run the authored NaN fixture with checkNaN enabled through the owning Go operation.
-// 2. Assert the concrete diagnostic or authored full-source result described here.
+// The option is off by default, so only a run with it on shows that the path
+// exists.
+//
+//  1. Lint a read of `NaN` with `checkNaN` on.
+//  2. Require one finding with the authored message.
 //
 // @evidence contracts/testing.md#behavioral-verification Actual rule execution enables checkNaN and requires the global constant to report.
 // @evidence contracts/testing.md#independent-expectations The supported option enables the Number.NaN preference independently of the default-off behavior.

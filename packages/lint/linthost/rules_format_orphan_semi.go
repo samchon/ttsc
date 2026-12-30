@@ -43,9 +43,6 @@ func (formatOrphanSemi) Visits() []shimast.Kind {
 }
 
 func (formatOrphanSemi) Check(ctx *Context, node *shimast.Node) {
-  if ctx == nil || ctx.File == nil || node == nil {
-    return
-  }
   opts, _ := formatOrphanSemiOptionsCache.getForContext(ctx)
   // Only the semi:false guard idiom is in scope.
   if opts.Semi == nil || *opts.Semi {
@@ -67,11 +64,8 @@ func (formatOrphanSemi) Check(ctx *Context, node *shimast.Node) {
   }
   // The `;` must be the first token on its line, a true orphan guard,
   // not a trailing empty statement after other code.
-  lineStart := lineStartOffset(ctx.File, semiPos)
-  for i := lineStart; i < semiPos; i++ {
-    if src[i] != ' ' && src[i] != '\t' {
-      return
-    }
+  if !beginsLine(ctx.File, semiPos) {
+    return
   }
 
   // Find the next significant byte. A comment in the gap is left alone

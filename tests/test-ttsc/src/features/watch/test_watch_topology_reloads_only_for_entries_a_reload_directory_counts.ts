@@ -28,7 +28,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 3. Create an uncounted entry together with a counted one and deliver only the
  *    uncounted name: the change is still reported, not under that name.
  * 4. Publish the directory again by a contributor that needs it whole: the log
- *    file counts again.
+ *    file counts again, and the directory is listed.
  *
  * @evidence contracts/testing.md#behavioral-verification The actual WatchTopology decides recorded notifications over real files; the changes it reports and the directories it lists are the observed behavior.
  * @evidence contracts/testing.md#independent-expectations The test authors which names count and which entry each step touches, so every expected report follows from the step.
@@ -181,6 +181,7 @@ export async function test_watch_topology_reloads_only_for_entries_a_reload_dire
     await topology.whenIdle();
     fs.writeFileSync(at("debug.log"), "");
     assert.deepEqual(await event(at("debug.log")), [["config", "debug.log"]]);
+    assert.ok(lists().includes(root), "a whole directory is listed");
   } finally {
     topology.close();
   }

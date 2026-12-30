@@ -48,11 +48,7 @@ export class TtscBenchmarkPerformanceRunner {
           `  ${cell.branch}:${tool}:${cell.op}:${cell.threading}\n`,
         );
         for (const step of cell.steps) {
-          const command = this.options.process.commandForStep(
-            step,
-            root,
-            "list",
-          );
+          const command = this.options.process.commandForStep(step, root);
           process.stdout.write(
             `    ${step.cwd ? `${step.cwd}: ` : ""}${command}\n`,
           );

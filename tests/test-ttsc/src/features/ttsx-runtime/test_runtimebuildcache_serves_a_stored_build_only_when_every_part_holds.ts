@@ -22,12 +22,12 @@ interface Entry {
  *
  * 1. Store one build and serve an intact forgery of it without building.
  * 2. Damage a record or bundle and require a clean rebuild in both modes.
- * 3. Reject damaged parks for adoption and seeding. Preserve unfinished jobs.
+ * 3. Reject damaged parks for adoption and seeding.
  * 4. Reject bad verdicts, diagnostics, missing maps and false map listings.
  *
  * @evidence contracts/testing.md#behavioral-verification RuntimeBuildCache.run reads real records, bundles and parked jobs. The first decision, build callback and output bytes distinguish reuse from a rebuild.
- * @evidence contracts/testing.md#independent-expectations The fixture supplies output names and bytes, creates files exclusively and computes each forged checksum with SHA-256. It shares the archive writer, so it cannot detect matching format errors. A producer awaiting its final rename still owns the original directory and job bytes.
- * @evidence contracts/testing.md#distinguishing-cases A script has provenance, a map has only a listing and a refusal has no body. Missing files, directories, links, invalid verdicts and bad diagnostics each prevent reuse. Intact and forged listings share the same output population. The unfinished parks unit covers completing the delayed rename.
+ * @evidence contracts/testing.md#independent-expectations The fixture supplies output names and bytes, creates files exclusively and computes each forged checksum with SHA-256. It shares the archive writer, so it cannot detect matching format errors.
+ * @evidence contracts/testing.md#distinguishing-cases A script has provenance, a map has only a listing and a refusal has no body. Missing files, directories, links, invalid verdicts and bad diagnostics each prevent reuse. Intact and forged listings share the same output population. The unfinished parks unit covers a job whose outputs are still to come.
  * @evidence contracts/testing.md#execution-ownership The exported test-ttsc unit owns one temporary tree, runs its own cases and starts no process.
  */
 export function test_runtimebuildcache_serves_a_stored_build_only_when_every_part_holds(): void {
@@ -202,6 +202,15 @@ export function test_runtimebuildcache_serves_a_stored_build_only_when_every_par
       document,
     ],
     ["a relative output folder", () => forge(relative), document],
+    [
+      "an output folder with a detour",
+      () =>
+        forge((entry) => ({
+          ...entry,
+          emitDir: `${entry.emitDir as string}${path.sep}.`,
+        })),
+      document,
+    ],
     ["a failed build", () => forge(withResult({ status: 1 })), document],
     [
       "a failed check with outputs",
@@ -373,34 +382,14 @@ export function test_runtimebuildcache_serves_a_stored_build_only_when_every_par
       name,
     );
   }
-  // The producer writes the job before moving its outputs into place (#3520).
-  const unfinished = onePark(pending, "no outputs");
-  fs.rmSync(path.join(unfinished, "outputs"), { recursive: true });
-  const identity = (file: string) => {
-    const { dev, ino } = fs.lstatSync(file, { bigint: true });
-    return { dev, ino };
-  };
-  const unfinishedJob = () => {
-    assert.ok(
-      fs.existsSync(unfinished),
-      "replacement discarded the unfinished job",
-    );
-    assert.deepEqual(fs.readdirSync(unfinished), ["job.json"]);
-    const file = path.join(unfinished, "job.json");
-    return {
-      directory: identity(unfinished),
-      file: identity(file),
-      bytes: fs.readFileSync(file),
-    };
-  };
-  const original = unfinishedJob();
+  const bare = onePark(pending, "no outputs");
+  fs.rmSync(path.join(bare, "outputs"), { recursive: true });
   assert.deepEqual(
     request(directory, "park"),
     { built: true, decision: "miss document-missing" },
     "no outputs",
   );
-  assert.deepEqual(unfinishedJob(), original);
-  const replacement = onePark(pending, "publication", unfinished);
+  const replacement = onePark(pending, "publication", bare);
   checkOutputs(path.join(replacement, "outputs"));
   assert.equal(
     fs.readFileSync(path.join(root, "outside", "main.js"), "utf8"),
@@ -428,8 +417,7 @@ export function test_runtimebuildcache_serves_a_stored_build_only_when_every_par
   };
   removeMap(replacement);
   rebuild(directory);
-  assert.deepEqual(fs.readdirSync(pending), [path.basename(unfinished)]);
-  assert.deepEqual(unfinishedJob(), original);
+  assert.equal(fs.existsSync(replacement), false);
 
   // Publishing omits the producer's listing, so check it before archiving.
   const valid = path.join(root, "valid-listing");

@@ -23,10 +23,13 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    which is the pair the rule turns on.
  * 4. Keep a missing glob root admissible and contrast previous members beneath a
  *    missing child with previous members beneath its sibling.
+ * 5. Declare one directory whose entries are read. It is admitted, and so is a
+ *    file directly in it, also by the name of a link to it. A deeper one is
+ *    admitted only while the directory was absent before.
  *
  * @evidence contracts/testing.md#behavioral-verification projectInputTopologyMayAffect preserves the seven original admission decisions and admits a missing non-anchoring glob child only when the previous population contains a member beneath that child.
  * @evidence contracts/testing.md#independent-expectations An atomic replacement can move a declared ancestor while unrelated dependency descendants cannot move any declaration. Removing api/removed can affect the authored previous api/removed/x.json member, but cannot affect the sibling api/other/x.json member; these true/false expectations do not come from the predicate's result.
- * @evidence contracts/testing.md#distinguishing-cases Replaced siblings, declared ancestors and the top dependency root are admitted; deeper dependency trees and ordinary files are rejected; missing glob roots remain admitted. The same absent child below the declared glob root is non-anchoring and not a directory: previous removed/x.json admits it, while previous other/x.json does not.
+ * @evidence contracts/testing.md#distinguishing-cases Replaced siblings, declared ancestors and the top dependency root are admitted; deeper dependency trees and ordinary files are rejected; missing glob roots remain admitted. The same absent child below the declared glob root is non-anchoring and not a directory: previous removed/x.json admits it, while previous other/x.json does not. A direct entry of a read directory stands against a deeper one, and a known directory against one that was absent.
  * @evidence contracts/testing.md#execution-ownership Unit test discovered once under src/features/watch; it calls the actual admission predicate with default native identity, the original empty previous populations and two supplied previous-member populations over TestProject-owned directories/files. Native stat/identity and any read-only case query classify the supplied paths; no watcher, compiler or product host starts. The case observes admission only, not a corpus rehash or actual atomic replacement.
  */
 export function test_project_input_topology_admits_only_anchoring_directories(): void {
@@ -102,4 +105,35 @@ export function test_project_input_topology_admits_only_anchoring_directories():
     false,
     "a previous sibling member cannot admit the missing child",
   );
+
+  // 5. The entries of a read directory, without the entries below them.
+  const read = path.join(root, "plugins");
+  fs.mkdirSync(path.join(read, "inner"), { recursive: true });
+  for (const file of [
+    path.join(read, "direct.js"),
+    path.join(read, "inner", "deep.js"),
+  ])
+    fs.writeFileSync(file, "", "utf8");
+  const link = path.join(root, "linked");
+  fs.symlinkSync(read, link, "junction");
+  const known = new Map([
+    [createProjectInputPathIdentityContext().resolve(read).key, read],
+  ]);
+  for (const [location, previous, expected] of [
+    [read, known, true],
+    [path.join(read, "direct.js"), known, true],
+    [path.join(link, "direct.js"), known, true],
+    [path.join(read, "inner", "deep.js"), known, false],
+    [path.join(read, "inner", "deep.js"), new Map<string, string>(), true],
+    [path.join(root, "README.md"), known, false],
+  ] as const)
+    assert.equal(
+      projectInputTopologyMayAffect(
+        { files: [], globs: [], reloadDirectories: [read], root },
+        location,
+        previous,
+      ),
+      expected,
+      `${location} with ${previous.size} known`,
+    );
 }

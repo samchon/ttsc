@@ -8,6 +8,8 @@ import (
 
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
   shimvfs "github.com/microsoft/typescript-go/shim/vfs"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/inputledger"
 )
 
 // TestResolutionCandidatesPreserveCanonicalSelectionAndEntries verifies
@@ -20,14 +22,14 @@ import (
 // preserve DirectoryEntries when directory listing was observed.
 //
 //  1. Create a temporary directory with a selected target file and an unselected sibling file.
-//  2. Observe both files and their parent directory through inputObservationFS.
+//  2. Observe both files and their parent directory through a ledger.
 //  3. Call appendResolutionPaths with the selected file and assert the selected file is omitted while the unselected sibling and directory-entry proof are recorded.
 //  4. Observe a link and its target in memory, select each in turn, and require the link to count by its identity alone.
 //
 // @evidence contracts/testing.md#behavioral-verification appendResolutionPaths omits the directly selected target, keeps the unselected observed file, and records DirectoryEntries=true for the observed parent directory.
 // @evidence contracts/testing.md#independent-expectations Expected retained and omitted paths and DirectoryEntries flags come from the concrete temporary directory layout created by the test.
 // @evidence contracts/testing.md#distinguishing-cases Passing one selected file alongside an unselected sibling and an enumerated directory distinguishes selected-target suppression, ordinary candidate retention, and directory-entry proof propagation.
-// @evidence contracts/testing.md#execution-ownership TestResolutionCandidatesPreserveCanonicalSelectionAndEntries is a selectable native Go unit entry. It creates temporary files in t.TempDir() and invokes inputObservationFS and appendResolutionPaths in-process without starting a compiler Program or external process.
+// @evidence contracts/testing.md#execution-ownership TestResolutionCandidatesPreserveCanonicalSelectionAndEntries is a selectable native Go unit entry. It creates temporary files in t.TempDir() and invokes a ledger and appendResolutionPaths in-process without starting a compiler Program or external process.
 func TestResolutionCandidatesPreserveCanonicalSelectionAndEntries(t *testing.T) {
   root, err := filepath.EvalSymlinks(t.TempDir())
   if err != nil {
@@ -47,7 +49,7 @@ func TestResolutionCandidatesPreserveCanonicalSelectionAndEntries(t *testing.T) 
   }
 
   fs := DefaultFS()
-  observer := newInputObservationFS(fs)
+  observer := inputledger.New(fs)
   _, _ = observer.ReadFile(shimtspath.RootedFilePathFromAbsolute(selected))
   _, _ = observer.ReadFile(shimtspath.RootedFilePathFromAbsolute(unselected))
   _ = observer.GetAccessibleEntries(shimtspath.RootedDirectoryPathFromAbsolute(dir))
@@ -97,7 +99,7 @@ func TestResolutionCandidatesPreserveCanonicalSelectionAndEntries(t *testing.T) 
     {"link.ts", map[string]bool{"link.ts": true, "a.ts": false, "b.ts": false}},
     {"b.ts", map[string]bool{"link.ts": false, "a.ts": false}},
   } {
-    links := newInputObservationFS(newLinkedDisk(base))
+    links := inputledger.New(newLinkedDisk(base))
     for _, name := range []string{"link.ts", "a.ts", "b.ts"} {
       links.FileExists(shimtspath.RootedFilePath(base + "/" + name))
     }

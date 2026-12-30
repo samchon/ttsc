@@ -9,9 +9,12 @@
 package linthost
 
 import (
+  "cmp"
+  "errors"
   "fmt"
   "math"
   "regexp"
+  "slices"
   "sort"
   "strconv"
   "strings"
@@ -33,11 +36,7 @@ func polyfillChangeCaseSplit(value string) []string {
   result = polyfillSplitLowerUpperPattern.ReplaceAllString(result, "${1}\x00${2}")
   result = polyfillSplitUpperUpperPattern.ReplaceAllString(result, "${1}\x00${2}")
   result = polyfillSplitStripPattern.ReplaceAllString(result, "\x00")
-  result = strings.Trim(result, "\x00")
-  if result == "" {
-    return nil
-  }
-  return strings.Split(result, "\x00")
+  return strings.Split(strings.Trim(result, "\x00"), "\x00")
 }
 
 // polyfillCamelCase ports change-case's camelCase(), including the
@@ -76,37 +75,19 @@ func polyfillParseSemver(input string) ([3]int, error) {
   }
   var parsed [3]int
   for i := 0; i < 3; i++ {
-    if match[i+1] == "" {
-      continue
-    }
-    value, err := strconv.Atoi(match[i+1])
-    if err != nil {
-      return [3]int{}, fmt.Errorf("invalid version: %s", input)
-    }
-    parsed[i] = value
+    // The only errors are a part that is absent, which is 0, and a number
+    // beyond the range, which stays greater than every version.
+    parsed[i], _ = strconv.Atoi(match[i+1])
   }
   return parsed, nil
 }
 
-// polyfillCompareSemver mirrors compare($a, operator, $b).
-func polyfillCompareSemver(a, operator, b string) (bool, error) {
-  parsedA, err := polyfillParseSemver(a)
-  if err != nil {
-    return false, err
-  }
-  parsedB, err := polyfillParseSemver(b)
-  if err != nil {
-    return false, err
-  }
-  for i := 0; i < 3; i++ {
-    if parsedA[i] < parsedB[i] {
-      return operator == "<" || operator == "<=" || operator == "!=", nil
-    }
-    if parsedA[i] > parsedB[i] {
-      return operator == ">" || operator == ">=" || operator == "!=", nil
-    }
-  }
-  return operator == "==" || operator == "<=" || operator == ">=", nil
+// polyfillCompareSemver returns the order of two versions, below zero when a is
+// the lower one. Upstream's compare(a, operator, b) fails where this does.
+func polyfillCompareSemver(a, b string) (int, error) {
+  parsedA, errA := polyfillParseSemver(a)
+  parsedB, errB := polyfillParseSemver(b)
+  return slices.Compare(parsedA[:], parsedB[:]), cmp.Or(errA, errB)
 }
 
 // --- targets parsing -----------------------------------------------------------
@@ -123,7 +104,7 @@ func polyfillJSString(value interface{}) string {
   case string:
     return typed
   case float64:
-    return polyfillJSNumberString(typed)
+    return javaScriptNumberString(typed)
   case bool:
     if typed {
       return "true"
@@ -134,25 +115,13 @@ func polyfillJSString(value interface{}) string {
   case []interface{}:
     parts := make([]string, len(typed))
     for i, element := range typed {
-      if element == nil {
-        parts[i] = ""
-        continue
+      if element != nil {
+        parts[i] = polyfillJSString(element)
       }
-      parts[i] = polyfillJSString(element)
     }
     return strings.Join(parts, ",")
-  case *browserslistOrderedObject:
-    return "[object Object]"
-  default:
-    return fmt.Sprintf("%v", typed)
   }
-}
-
-func polyfillJSNumberString(value float64) string {
-  if value == math.Trunc(value) && math.Abs(value) < 1e21 {
-    return strconv.FormatFloat(value, 'f', -1, 64)
-  }
-  return strconv.FormatFloat(value, 'g', -1, 64)
+  return "[object Object]"
 }
 
 // polyfillParseTargets ports core-js-compat's targets-parser: normalize the
@@ -165,20 +134,16 @@ func polyfillParseTargets(targets interface{}, opts browserslistOpts) ([]polyfil
   var browsers interface{}
   var esmodules interface{}
   var node interface{}
-  var rest [][2]interface{}
+  // list holds the targets in upstream's order, which is that of the keys.
+  type pair struct {
+    engine  string
+    version interface{}
+  }
+  var list []pair
 
   object, isObject := targets.(*browserslistOrderedObject)
   if !isObject {
-    if _, isArray := targets.([]interface{}); !isArray {
-      if _, isString := targets.(string); !isString {
-        if targets == nil {
-          return nil, fmt.Errorf("targets must not be null")
-        }
-        // JS spreads non-object targets into {browsers: targets}; a
-        // non-string/array browsers value fails browserslist's query check.
-        return nil, fmt.Errorf("browser queries must be an array or string")
-      }
-    }
+    // Upstream wraps any other value into {browsers: targets}.
     browsers = targets
   } else {
     lowered := &browserslistOrderedObject{values: map[string]interface{}{}}
@@ -198,13 +163,10 @@ func polyfillParseTargets(targets interface{}, opts browserslistOpts) ([]polyfil
       case "node":
         node = lowered.values[key]
       default:
-        rest = append(rest, [2]interface{}{key, lowered.values[key]})
+        list = append(list, pair{key, lowered.values[key]})
       }
     }
   }
-
-  var list [][2]interface{}
-  list = append(list, rest...)
 
   esmodulesIntersect := false
   esmodulesTrue := false
@@ -215,24 +177,14 @@ func polyfillParseTargets(targets interface{}, opts browserslistOpts) ([]polyfil
   }
 
   if polyfillJSTruthy(browsers) && !esmodulesTrue {
-    switch typed := browsers.(type) {
-    case string:
-      resolved, err := browserslistResolve([]string{typed}, true, opts)
-      if err != nil {
-        return nil, err
+    if engines, isObject := browsers.(*browserslistOrderedObject); isObject {
+      for _, key := range engines.keys {
+        list = append(list, pair{key, engines.values[key]})
       }
-      for _, item := range resolved {
-        engine, version, _ := strings.Cut(item, " ")
-        list = append(list, [2]interface{}{engine, version})
-      }
-    case []interface{}:
-      queries := make([]string, len(typed))
-      for i, element := range typed {
-        query, isString := element.(string)
-        if !isString {
-          return nil, fmt.Errorf("browser queries must be strings")
-        }
-        queries[i] = query
+    } else {
+      queries, ok := browserslistQueryList(browsers)
+      if !ok {
+        return nil, errors.New("browser queries must be an array of strings or a string")
       }
       resolved, err := browserslistResolve(queries, true, opts)
       if err != nil {
@@ -240,20 +192,14 @@ func polyfillParseTargets(targets interface{}, opts browserslistOpts) ([]polyfil
       }
       for _, item := range resolved {
         engine, version, _ := strings.Cut(item, " ")
-        list = append(list, [2]interface{}{engine, version})
+        list = append(list, pair{engine, version})
       }
-    case *browserslistOrderedObject:
-      for _, key := range typed.keys {
-        list = append(list, [2]interface{}{key, typed.values[key]})
-      }
-    default:
-      return nil, fmt.Errorf("browser queries must be an array or string")
     }
   }
 
   if esmodulesTrue {
     for _, engine := range polyfillSortedKeys(data.EsModulesTargets) {
-      list = append(list, [2]interface{}{engine, data.EsModulesTargets[engine]})
+      list = append(list, pair{engine, data.EsModulesTargets[engine]})
     }
   }
 
@@ -262,33 +208,22 @@ func polyfillParseTargets(targets interface{}, opts browserslistOpts) ([]polyfil
       return nil, fmt.Errorf(
         "`node: \"current\"` is not supported by the ttsc port: the lint host does not run inside Node.js")
     }
-    list = append(list, [2]interface{}{"node", node})
+    list = append(list, pair{"node", node})
   }
 
-  type namedEntry struct {
-    engine  string
-    version string
-  }
-  normalized := make([]namedEntry, 0, len(list))
-  for _, pair := range list {
-    engine := polyfillJSString(pair[0])
+  normalized := make([]polyfillTargetEntry, 0, len(list))
+  for _, target := range list {
+    engine := target.engine
     if alias, ok := data.Browserslist.Aliases[engine]; ok {
       engine = alias
     }
     if alias, ok := data.CoreJs.Aliases[engine]; ok {
       engine = alias
     }
-    valid := false
-    for _, target := range data.CoreJs.ValidTargets {
-      if target == engine {
-        valid = true
-        break
-      }
-    }
-    if !valid {
+    if !slices.Contains(data.CoreJs.ValidTargets, engine) {
       continue
     }
-    normalized = append(normalized, namedEntry{engine: engine, version: polyfillJSString(pair[1])})
+    normalized = append(normalized, polyfillTargetEntry{engine: engine, version: polyfillJSString(target.version)})
   }
   sort.SliceStable(normalized, func(i, j int) bool {
     return normalized[i].engine < normalized[j].engine
@@ -303,11 +238,11 @@ func polyfillParseTargets(targets interface{}, opts browserslistOpts) ([]polyfil
       reduced[entry.engine] = entry.version
       continue
     }
-    lower, err := polyfillCompareSemver(entry.version, "<=", current)
+    compared, err := polyfillCompareSemver(entry.version, current)
     if err != nil {
       return nil, err
     }
-    if lower {
+    if compared <= 0 {
       reduced[entry.engine] = entry.version
     }
   }
@@ -320,11 +255,11 @@ func polyfillParseTargets(targets interface{}, opts browserslistOpts) ([]polyfil
         continue
       }
       version := reduced[engine]
-      higher, err := polyfillCompareSemver(moduleVersion, ">", version)
+      compared, err := polyfillCompareSemver(moduleVersion, version)
       if err != nil {
         return nil, err
       }
-      if higher {
+      if compared > 0 {
         version = moduleVersion
       }
       result = append(result, polyfillTargetEntry{engine: engine, version: version})
@@ -416,11 +351,11 @@ func polyfillCompatList(targets []polyfillTargetEntry) ([]string, error) {
         required = true
         continue
       }
-      below, err := polyfillCompareSemver(target.version, "<", requiredVersion)
+      compared, err := polyfillCompareSemver(target.version, requiredVersion)
       if err != nil {
         return nil, err
       }
-      if below {
+      if compared < 0 {
         required = true
       }
     }
@@ -516,11 +451,8 @@ func polyfillGetFirstSegment(value string) string {
 }
 
 func polyfillAddToken(seen map[string]struct{}, tokens *[]string, value string) {
-  if value == "" {
-    return
-  }
   add := func(token string) {
-    if _, dup := seen[token]; dup {
+    if _, dup := seen[token]; dup || token == "" {
       return
     }
     seen[token] = struct{}{}
@@ -614,9 +546,6 @@ func polyfillPatterns() *polyfillPatternTables {
         tables.esConstructorTokens[strings.ToLower(polyfillCamelCase(rawConstructorName))] = struct{}{}
       }
       for _, token := range tokens {
-        if token == "" {
-          continue
-        }
         tables.byToken[token] = append(tables.byToken[token], entry)
         firstChar := token[0]
         if seenByFirstChar[firstChar] == nil {
@@ -668,9 +597,6 @@ func polyfillIsPotentialEsPrefix(tables *polyfillPatternTables, importedModule s
   } else if index < len(importedModule) &&
     (importedModule[index] == '.' || importedModule[index] == '-' || importedModule[index] == '/') {
     index++
-  }
-  if index > len(importedModule) {
-    return false
   }
   return polyfillHasEsConstructorPrefix(tables, importedModule[index:])
 }

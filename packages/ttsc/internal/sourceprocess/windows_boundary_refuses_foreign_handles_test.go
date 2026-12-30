@@ -24,7 +24,7 @@ import (
 //
 // @evidence contracts/testing.md#behavioral-verification The real adapters call the system on a job and a process that already exist.
 // @evidence contracts/testing.md#independent-expectations Counts follow from a job that nothing entered; command lines are literals of the Windows quoting rules.
-// @evidence contracts/testing.md#distinguishing-cases A null job would count the caller's own job; verbatim arguments keep their text while argv0 is still quoted.
+// @evidence contracts/testing.md#distinguishing-cases A null job would count the caller's own job; verbatim arguments keep their text while argv0 is still quoted. An environment that is complete keeps its hidden entry of a drive, its empty value and its own spelling of SystemRoot.
 // @evidence contracts/testing.md#execution-ownership In-package Windows unit; it starts no process.
 func TestWindowsBoundaryRefusesForeignHandles(t *testing.T) {
   job, err := createWindowsJob(`Local\ttsc-unit-` + filepath.Base(t.TempDir()) + t.Name())
@@ -69,15 +69,16 @@ func TestWindowsBoundaryRefusesForeignHandles(t *testing.T) {
     t.Fatal(err)
   }
   argv0 := "my tool"
-  req := request{Command: tool, Argv0: &argv0, Args: []string{"a b", `c"d`, "", "e"}, Env: map[string]string{"A": "1"}}
+  req := request{Command: tool, Argv0: &argv0, Args: []string{"a b", `c"d`, "", "e"}}
+  complete := []string{"=C:=C:\\work", "A=1", "B=", "SystemRoot=D:\\Windows"}
   for verbatim, want := range map[bool]string{false: `"my tool" "a b" c\"d "" e`, true: `"my tool" a b c"d  e`} {
     req.WindowsVerbatimArguments = verbatim
-    launch, err := newWindowsLaunch(req)
-    if err != nil || launch.application != tool || launch.commandLine != want || !slices.Contains(launch.environment, "A=1") {
+    launch, err := newWindowsLaunch(req, complete)
+    if err != nil || launch.application != tool || launch.commandLine != want || !slices.Equal(launch.environment, complete) {
       t.Errorf("verbatim=%v launches %+v, %v", verbatim, launch, err)
     }
   }
-  if _, err := newWindowsLaunch(request{Command: tool + ".missing"}); err == nil {
+  if _, err := newWindowsLaunch(request{Command: tool + ".missing"}, complete); err == nil {
     t.Error("a missing program was launched")
   }
   for _, row := range []struct {

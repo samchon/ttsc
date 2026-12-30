@@ -41,20 +41,23 @@ func TestPrismaUnitsCarryTheirParsedDigests(t *testing.T) {
     "prisma:Sale.seller": "seller-digest",
   }
   if len(units) != len(want) {
-    t.Fatalf("materialized %d units, want %d", len(units), len(want))
+    t.Errorf("materialized %d units, want %d", len(units), len(want))
   }
   for _, unit := range units {
     if unit.Digest != want[unit.Target] {
-      t.Fatalf("%s reported digest %q, want %q", unit.Target, unit.Digest, want[unit.Target])
+      t.Errorf("%s reported digest %q, want %q", unit.Target, unit.Digest, want[unit.Target])
     }
   }
   bare := prismaModelUnits(prismaModel{
     Name:   "Bare",
     Fields: []prismaField{{Name: "id", Symbol: "column"}},
   })
+  if len(bare) != 2 {
+    t.Errorf("materialized %d units of the bare model, want 2", len(bare))
+  }
   for _, unit := range bare {
     if unit.Digest != "" {
-      t.Fatalf("%s invented digest %q for a parse that carried none", unit.Target, unit.Digest)
+      t.Errorf("%s invented digest %q for a parse that carried none", unit.Target, unit.Digest)
     }
   }
 }

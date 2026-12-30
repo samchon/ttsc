@@ -22,7 +22,7 @@ func TestEngineAcceptsSeverityOnlyOptionlessRule(t *testing.T) {
   if err := engine.ConfigError(); err != nil {
     t.Fatalf("severity-only optionless rule was rejected: %v", err)
   }
-  if engine.EnabledRules()["no-var"] != SeverityError {
-    t.Fatalf("severity-only no-var was not enabled: %v", engine.EnabledRules())
+  if engine.enabled["no-var"] != SeverityError {
+    t.Fatalf("severity-only no-var was not enabled: %v", engine.enabled)
   }
 }

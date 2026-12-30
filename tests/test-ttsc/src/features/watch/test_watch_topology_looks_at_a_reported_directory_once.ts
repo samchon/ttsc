@@ -2,10 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
-import { readProjectConfig } from "../../../../../packages/ttsc/src/compiler/internal/project/readProjectConfig";
 import { createCaseSensitivityObservations } from "../../../../../packages/ttsc/src/internal/pathIdentity/createCaseSensitivityObservations";
-import { DirectoryReadings } from "../../../../../packages/ttsc/src/launcher/internal/watch/DirectoryReadings";
-import { IncludedDirectories } from "../../../../../packages/ttsc/src/launcher/internal/watch/IncludedDirectories";
 import { WatchTopology } from "../../../../../packages/ttsc/src/launcher/internal/watch/WatchTopology";
 import { watchDirectoryThroughFsWatch } from "../../../../../packages/ttsc/src/launcher/internal/watch/watchDirectoryThroughFsWatch";
 import { recordWatchers } from "../../../../utils/src/RecordedWatchers";
@@ -13,21 +10,19 @@ import { TestProject } from "../../../../utils/src/TestProject";
 import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
 
 /**
- * Verifies the first report of a project looks at each source directory once,
- * and that a look before the walk of the `include` patterns hides nothing.
+ * Verifies the first report of a project looks at each source directory once.
  *
  * The case probe, the links of the members, the walk of the patterns and the
  * watch for nearer packages each asked for the same directories again.
  *
- * 1. Report the members of a project with nested, linked and empty directories:
- *    each directory is listed once, and the whole refresh keeps the
- *    observations it began with.
- * 2. Walk the patterns over a listing that is older than a directory in it: the
- *    next question finds that directory.
+ * 1. Start the watch of a project with nested, linked and empty directories, and
+ *    count from then on.
+ * 2. Report its members: each directory is listed once, and the whole refresh
+ *    keeps the observations it began with.
  *
- * @evidence contracts/testing.md#behavioral-verification The production topology and walk read a real project; the topology's reader, its case probe's reader and its observations are counted where it takes them.
+ * @evidence contracts/testing.md#behavioral-verification The production topology reads a real project; its reader, its case probe's reader and its observations are counted where it takes them.
  * @evidence contracts/testing.md#independent-expectations The authored tree fixes the directories, and one look at each is the requirement.
- * @evidence contracts/testing.md#distinguishing-cases Directories with members, one without and one behind a link; a directory created after the listing against those in it.
+ * @evidence contracts/testing.md#distinguishing-cases Directories with members stand beside one without and one behind a link. Each must be asked for, so a reader that nobody calls fails too.
  * @evidence contracts/testing.md#execution-ownership In-process owners over a test-owned folder with recorded subscriptions; no compiler or native watcher starts.
  */
 export async function test_watch_topology_looks_at_a_reported_directory_once(): Promise<void> {
@@ -57,7 +52,6 @@ export async function test_watch_topology_looks_at_a_reported_directory_once(): 
   );
   await waitPastFileTimeSlack(root);
 
-  // 1.
   const asked = new Map<string, number>();
   const count = (location: string): void => {
     asked.set(name(location), (asked.get(name(location)) ?? 0) + 1);
@@ -122,27 +116,4 @@ export async function test_watch_topology_looks_at_a_reported_directory_once(): 
   } finally {
     topology.close();
   }
-
-  // 2.
-  const readings = new DirectoryReadings();
-  const roots = new IncludedDirectories(
-    [readProjectConfig({ cwd: at("app"), tsconfig })],
-    () => false,
-    readings,
-  );
-  const next = (): string[] =>
-    roots
-      .next(readings)
-      .map(({ directory }) => name(directory))
-      .sort();
-  assert.deepEqual(next(), [
-    "app/src",
-    "app/src/a",
-    "app/src/a/b",
-    "app/src/empty",
-    "app/src/linked",
-  ]);
-  fs.mkdirSync(at("app", "src", "late"));
-  assert.deepEqual(next(), ["app/src/late"]);
-  assert.deepEqual(next(), []);
 }

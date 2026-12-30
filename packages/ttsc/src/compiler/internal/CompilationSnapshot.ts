@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
+import { OwnedTempDirectory } from "../../internal/OwnedTempDirectory";
 import { createProjectTempDirectory } from "../../internal/createProjectTempDirectory";
 import { SidecarEnvironment } from "./sharedHost/SidecarEnvironment";
 
@@ -74,7 +75,7 @@ export namespace CompilationSnapshot {
       projectRoot,
       additionalProjectRoots,
     );
-    const ownership = fs.lstatSync(directory);
+    const ownership = fs.lstatSync(directory, { bigint: true });
     let completed: T | undefined;
     let failed = false;
     let failure: unknown;
@@ -103,8 +104,9 @@ export namespace CompilationSnapshot {
       failure = error;
       throw error;
     } finally {
+      OwnedTempDirectory.forget(directory);
       try {
-        const current = fs.lstatSync(directory);
+        const current = fs.lstatSync(directory, { bigint: true });
         if (
           !current.isDirectory() ||
           current.isSymbolicLink() ||

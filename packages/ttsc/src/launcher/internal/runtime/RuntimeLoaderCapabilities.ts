@@ -2,11 +2,16 @@ import fs from "node:fs";
 import { registerHooks } from "node:module";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { Worker, threadId } from "node:worker_threads";
+import {
+  MessageChannel,
+  Worker,
+  type WorkerOptions,
+  threadId,
+} from "node:worker_threads";
 
 import { E2ETrace } from "../../../internal/E2ETrace";
-import { HeldTerminationSignals } from "../../../internal/HeldTerminationSignals";
 import { TrustedPreloadGraph } from "../../../internal/TrustedPreloadGraph";
+import { HeldTerminationSignals } from "../../../system/process/HeldTerminationSignals";
 
 /**
  * What this runtime's module loader does on its own.
@@ -100,7 +105,7 @@ export namespace RuntimeLoaderCapabilities {
    * @evidence contracts/portability.md#os-neutral-implementation Node workers and pathToFileURL handle the native execution boundary without process shell commands or platform-specific loader guesses.
    * @evidence contracts/performance.md#efficient-algorithms Worker construction delegates native thread/startup work; one four-byte shared answer and a bounded Atomics wait coordinate this attempt. Repeated accessor calls read the helper-instance memo, including cached conservative negatives, without another worker.
    * @evidence contracts/performance.md#reuse-equivalent-work The running Node loader's require behavior is shared across imports, and by the kept answers across processes and threads; a conservative negative result after failure consistently selects the facade that supplies ordinary require.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources One worker belongs to initialization and receives terminate in finally; one boolean remains afterwards. The synchronous accessor does not await termination, so completion of teardown is not independently bounded here. Opt-in observations distinguish its actual creation, termination request returning a Promise, and exit event under one probe id. No await, rejection handler or error listener changes the existing termination/unhandled-error behavior. Exit reports this worker lifecycle only and cannot establish an OS executable-lock owner.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources One worker, and a second one for a late answer, belong to initialization and receive terminate in finally; one boolean remains afterwards. The synchronous accessor does not await termination, so completion of teardown is not independently bounded here. Opt-in observations distinguish the actual creation of the first worker, its termination request with the number stored until then, and its exit event under one probe id. An error of the worker is heard and leaves the program running. Exit reports this worker lifecycle only and cannot establish an OS executable-lock owner.
    */
   export function hookedCommonJsImportKeepsRequire(
     answers?: () => IAnswers | undefined,
@@ -108,7 +113,7 @@ export namespace RuntimeLoaderCapabilities {
     hookedCommonJsRequire ??= recall(
       answers,
       () => identity(process),
-      probeHookedCommonJsRequire,
+      () => probeHookedCommonJsRequire(),
     );
     return hookedCommonJsRequire;
   }
@@ -221,7 +226,8 @@ export namespace RuntimeLoaderCapabilities {
       "arch" | "env" | "execArgv" | "execPath" | "platform" | "versions"
     >,
   ): unknown {
-    const options = TrustedPreloadGraph.parse(node.env.NODE_OPTIONS ?? "");
+    const nodeOptions = readNodeOptions(node.env, node.platform);
+    const options = TrustedPreloadGraph.parse(nodeOptions);
     if (options === null || [node.execArgv, options].some(preloadsForeignCode))
       throw new Error("ttsx: a preload can change how modules load");
     const { mtimeMs, size } = fs.statSync(node.execPath);
@@ -233,8 +239,25 @@ export namespace RuntimeLoaderCapabilities {
       node.platform,
       node.arch,
       node.execArgv,
-      node.env.NODE_OPTIONS ?? "",
+      nodeOptions,
     ];
+  }
+
+  /**
+   * Read `NODE_OPTIONS` with Windows case-insensitive minimum-spelling
+   * semantics without importing `compiler/` on the `ttsx` preload path.
+   */
+  function readNodeOptions(
+    env: NodeJS.ProcessEnv,
+    platform: NodeJS.Platform,
+  ): string {
+    if (platform !== "win32") return env.NODE_OPTIONS ?? "";
+    let selected: string | undefined;
+    for (const key of Object.keys(env)) {
+      if (key.toUpperCase() !== "NODE_OPTIONS") continue;
+      if (selected === undefined || key < selected) selected = key;
+    }
+    return selected !== undefined ? (env[selected] ?? "") : "";
   }
 
   /**
@@ -270,20 +293,57 @@ export namespace RuntimeLoaderCapabilities {
    * behavior this probe asks about. The import runs in a worker thread with
    * hooks of its own that answer only the probe's two virtual modules, while
    * this thread waits for its answer.
+   *
+   * The worker runs the preloads of the program, because a loader hook of one
+   * can change the answer (samchon/ttsc#2724). One that throws in a worker ends
+   * the probe without an answer and leaves the program alone.
+   *
+   * This thread hears of that end only after its wait. The worker therefore
+   * holds one end of a channel, which closes with it. When the answer is late,
+   * a second worker without preloads listens to the other end and ends the
+   * wait.
+   *
+   * @param start Starts a worker thread.
+   * @param wait Blocks this thread until the answer changes.
+   * @returns Whether `require` is kept, or undefined without an answer.
+   * @evidence contracts/common.md#principled-implementation The worker loads modules under the flags and preloads of this process, so it answers for this process. A channel closes however the thread that holds its end has ended.
+   * @evidence contracts/common.md#clear-and-simple-design The answer is one shared number, and each way to have none is undefined.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts An error of the worker is no answer. It is not told as `false`, so nobody keeps it. The close never replaces an answer that was given.
+   * @evidence contracts/common.md#meaningful-documentation The prose states what runs in the worker, why the preloads do, what an error of one means and how the wait learns of it.
+   * @evidence contracts/portability.md#os-neutral-implementation Threads, channels and shared memory of Node behave the same on every system.
+   * @evidence contracts/performance.md#efficient-algorithms One thread start and one wait of at most ten seconds. A second thread starts only for an answer that is late, and a worker that has ended then costs about a quarter of a second.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work `recall` owns the reuse.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Both workers are ended and the channel is closed after the answer or the wait.
    */
-  function probeHookedCommonJsRequire(): boolean | undefined {
+  export function probeHookedCommonJsRequire(
+    start: (
+      script: string,
+      options: WorkerOptions,
+    ) => Pick<Worker, "on" | "once" | "terminate" | "threadId"> = (
+      script,
+      options,
+    ) => new Worker(script, options),
+    wait: typeof HeldTerminationSignals.wait = HeldTerminationSignals.wait,
+  ): boolean | undefined {
     const answer = new Int32Array(new SharedArrayBuffer(4));
-    let worker: Worker;
+    const { port1: life, port2: witness } = new MessageChannel();
+    let worker: ReturnType<typeof start>;
     try {
-      worker = new Worker(HOOKED_COMMONJS_REQUIRE_PROBE, {
+      worker = start(HOOKED_COMMONJS_REQUIRE_PROBE, {
         eval: true,
         stderr: true,
         stdout: true,
-        workerData: answer,
+        transferList: [life],
+        workerData: { answer, life },
       });
     } catch {
+      life.close();
+      witness.close();
       return undefined;
     }
+    // Node ends the program for an error that nobody hears.
+    worker.on("error", () => undefined);
+    let watcher: ReturnType<typeof start> | undefined;
     const workerThreadId = worker.threadId;
     const probeId = process.env.TTSC_E2E_TRACE
       ? String(++probeTraceOrdinal)
@@ -302,15 +362,36 @@ export namespace RuntimeLoaderCapabilities {
         // Observer registration must not change the probe or worker errors.
       }
     }
+    let stored = 0;
     try {
-      HeldTerminationSignals.wait(
-        answer,
-        0,
-        0,
-        HOOKED_COMMONJS_REQUIRE_PROBE_TIMEOUT_MS,
-      );
+      if (wait(answer, 0, 0, LATE_ANSWER_MS) === "timed-out") {
+        try {
+          watcher = start(ENDED_PROBE_WATCHER, {
+            env: {},
+            eval: true,
+            execArgv: [],
+            transferList: [witness],
+            workerData: { answer, witness },
+          });
+          watcher.on("error", () => undefined);
+        } catch {
+          // Without a second thread the wait only takes its whole time.
+        }
+        wait(
+          answer,
+          0,
+          0,
+          HOOKED_COMMONJS_REQUIRE_PROBE_TIMEOUT_MS - LATE_ANSWER_MS,
+        );
+      }
     } finally {
-      void worker.terminate();
+      // Ending the first worker closes the channel too, so read before it.
+      stored = Atomics.load(answer, 0);
+      void Promise.resolve(worker.terminate()).catch(() => undefined);
+      if (watcher !== undefined)
+        void Promise.resolve(watcher.terminate()).catch(() => undefined);
+      // The port left this thread with the second worker.
+      if (watcher === undefined) witness.close();
       if (probeId !== undefined)
         E2ETrace.capabilityResolution(
           "runtime-loader-worker-terminate-requested",
@@ -319,13 +400,14 @@ export namespace RuntimeLoaderCapabilities {
             pid: process.pid,
             threadId,
             workerThreadId,
+            answer: stored,
           },
         );
     }
     // Anything but a "kept" answer counts as narrowed: the facade the runtime
     // then uses supplies the supported public createRequire adaptation,
     // while worker startup and requested termination remain separate costs.
-    return answer[0] === 1 ? true : answer[0] === 2 ? false : undefined;
+    return stored === 1 ? true : stored === 2 ? false : undefined;
   }
 
   function probeRequireResolve(): boolean {
@@ -365,6 +447,26 @@ const OWN_PRELOADS: readonly string[] = [
 const HOOKED_COMMONJS_REQUIRE_PROBE_TIMEOUT_MS = 10_000;
 
 /**
+ * How long the probe waits before it asks whether its worker still runs. Most
+ * answers come sooner, so most probes start one thread.
+ */
+const LATE_ANSWER_MS = 250;
+
+/**
+ * The second worker of `probeHookedCommonJsRequire`. The channel closes when
+ * the first worker has ended. If no answer was stored until then, it stores 3.
+ */
+const ENDED_PROBE_WATCHER = `
+const { workerData } = require("node:worker_threads");
+const { answer, witness } = workerData;
+witness.on("close", () => {
+  Atomics.compareExchange(answer, 0, 0, 3);
+  Atomics.notify(answer, 0);
+});
+witness.ref();
+`;
+
+/**
  * The worker body of `probeHookedCommonJsRequire`: an ES module importing a
  * CommonJS module that reports whether cache/extensions are objects, both
  * served from source by the worker's own hooks. It stores 1 when kept, 2 when
@@ -394,8 +496,8 @@ registerHooks({
   },
 });
 const answer = (value) => {
-  Atomics.store(workerData, 0, value);
-  Atomics.notify(workerData, 0);
+  Atomics.store(workerData.answer, 0, value);
+  Atomics.notify(workerData.answer, 0);
 };
 import(importer).then((namespace) => answer(namespace.default === true ? 1 : 2), () => answer(3));
 `;

@@ -81,13 +81,13 @@ func parseASTSelector(source string) (*astSelector, error) {
   if parser.eof() {
     return nil, fmt.Errorf("selector must not be empty")
   }
-  selector, err := parser.parseSelectorList(0)
+  selectors, err := parser.parseSelectorList(0, false, parser.parseSelector)
   if err != nil {
     return nil, err
   }
-  parser.skipSpace()
-  if !parser.eof() {
-    return nil, parser.errorf("unexpected %q", parser.peek())
+  selector := selectors[0]
+  if len(selectors) > 1 {
+    selector = &astSelector{kind: astSelectorMatches, selectors: selectors}
   }
   if candidates := astSelectorCandidates(selector); candidates != nil {
     selector.kinds = make([]shimast.Kind, 0, 1)
@@ -105,38 +105,38 @@ type astSelectorParser struct {
   offset int
 }
 
-func (p *astSelectorParser) parseSelectorList(stop byte) (*astSelector, error) {
-  selectors := make([]*astSelector, 0, 1)
-  for {
+// parseSelectorList reads selectors between commas, each with parse, up to stop or
+// to the end of the source when stop is zero. trailingComma accepts a comma behind
+// the last one.
+func (p *astSelectorParser) parseSelectorList(stop byte, trailingComma bool, parse func() (*astSelector, error)) ([]*astSelector, error) {
+  ended := func() bool {
     p.skipSpace()
-    if p.eof() || stop != 0 && p.peek() == stop {
-      if len(selectors) == 0 {
-        return nil, p.errorf("expected selector")
-      }
-      break
-    }
-    selector, err := p.parseSelector()
+    return p.eof() || stop != 0 && p.peek() == stop
+  }
+  selectors := make([]*astSelector, 0, 1)
+  if ended() {
+    return nil, p.errorf("expected selector")
+  }
+  for {
+    selector, err := parse()
     if err != nil {
       return nil, err
     }
     selectors = append(selectors, selector)
-    p.skipSpace()
-    if p.eof() || stop != 0 && p.peek() == stop {
-      break
+    if ended() {
+      return selectors, nil
     }
     if p.peek() != ',' {
       return nil, p.errorf("expected ','")
     }
     p.offset++
-    p.skipSpace()
-    if p.eof() || stop != 0 && p.peek() == stop {
+    if ended() {
+      if trailingComma {
+        return selectors, nil
+      }
       return nil, p.errorf("expected selector after ','")
     }
   }
-  if len(selectors) == 1 {
-    return selectors[0], nil
-  }
-  return &astSelector{kind: astSelectorMatches, selectors: selectors}, nil
 }
 
 func (p *astSelectorParser) parseSelector() (*astSelector, error) {
@@ -145,7 +145,7 @@ func (p *astSelectorParser) parseSelector() (*astSelector, error) {
     return nil, err
   }
   for {
-    spaced := p.skipSpace()
+    p.skipSpace()
     if p.eof() || p.peek() == ',' || p.peek() == ')' {
       return left, nil
     }
@@ -163,10 +163,6 @@ func (p *astSelectorParser) parseSelector() (*astSelector, error) {
       kind = astSelectorAdjacent
       p.offset++
       p.skipSpace()
-    default:
-      if !spaced {
-        return left, nil
-      }
     }
     right, err := p.parseSequence()
     if err != nil {
@@ -183,19 +179,13 @@ func (p *astSelectorParser) parseSequence() (*astSelector, error) {
     p.offset++
   }
   atoms := make([]*astSelector, 0, 2)
-  for !p.eof() {
-    switch p.peek() {
-    case ' ', '\t', '\r', '\n', ',', ')', '>', '~', '+':
-      goto done
-    }
+  for !p.eof() && !isASTSelectorSpace(p.peek()) && !strings.ContainsRune(",)>~+", rune(p.peek())) {
     atom, err := p.parseAtom()
     if err != nil {
       return nil, err
     }
     atoms = append(atoms, atom)
   }
-
-done:
   if len(atoms) == 0 {
     return nil, p.errorf("expected selector atom")
   }
@@ -210,9 +200,6 @@ done:
 }
 
 func (p *astSelectorParser) parseAtom() (*astSelector, error) {
-  if p.eof() {
-    return nil, p.errorf("expected selector atom")
-  }
   switch p.peek() {
   case '*':
     p.offset++
@@ -508,33 +495,22 @@ func (p *astSelectorParser) parsePseudo() (*astSelector, error) {
       return nil, p.errorf("expected '('")
     }
     p.offset++
-    p.skipSpace()
-    var nested *astSelector
-    var err error
-    if name == "has" {
-      nested, err = p.parseHasSelectorList()
-    } else {
-      nested, err = p.parseSelectorList(')')
-    }
-    if err != nil {
-      return nil, err
-    }
-    p.skipSpace()
-    if p.eof() || p.peek() != ')' {
-      return nil, p.errorf("expected ')'")
-    }
-    p.offset++
-    kind := astSelectorMatches
+    kind, parse := astSelectorMatches, p.parseSelector
     switch name {
     case "not":
       kind = astSelectorNot
     case "has":
-      kind = astSelectorHas
+      kind, parse = astSelectorHas, p.parseRelativeSelector
     }
-    selectors := nested.selectors
-    if nested.kind != astSelectorMatches {
-      selectors = []*astSelector{nested}
+    // Unlike esquery, :has takes a comma behind its last selector.
+    selectors, err := p.parseSelectorList(')', name == "has", parse)
+    if err != nil {
+      return nil, err
     }
+    if p.eof() {
+      return nil, p.errorf("expected ')'")
+    }
+    p.offset++
     return &astSelector{kind: kind, selectors: selectors}, nil
   default:
     switch strings.ToLower(name) {
@@ -546,54 +522,31 @@ func (p *astSelectorParser) parsePseudo() (*astSelector, error) {
   }
 }
 
-func (p *astSelectorParser) parseHasSelectorList() (*astSelector, error) {
-  selectors := make([]*astSelector, 0, 1)
-  for {
-    p.skipSpace()
-    if p.eof() || p.peek() == ')' {
-      if len(selectors) == 0 {
-        return nil, p.errorf("expected selector")
-      }
-      break
-    }
-    var leading astSelectorKind
-    switch p.peek() {
-    case '>':
-      leading = astSelectorChild
-    case '~':
-      leading = astSelectorSibling
-    case '+':
-      leading = astSelectorAdjacent
-    }
-    if leading != 0 {
-      p.offset++
-      p.skipSpace()
-    }
-    selector, err := p.parseSelector()
-    if err != nil {
-      return nil, err
-    }
-    if leading != 0 {
-      selector = &astSelector{
-        kind:  leading,
-        left:  &astSelector{kind: astSelectorExactNode},
-        right: selector,
-      }
-    }
-    selectors = append(selectors, selector)
-    p.skipSpace()
-    if p.eof() || p.peek() == ')' {
-      break
-    }
-    if p.peek() != ',' {
-      return nil, p.errorf("expected ','")
-    }
-    p.offset++
+// parseRelativeSelector reads a selector of :has, which may begin with the
+// combinator that ties it to the node of the :has.
+func (p *astSelectorParser) parseRelativeSelector() (*astSelector, error) {
+  var leading astSelectorKind
+  switch p.peek() {
+  case '>':
+    leading = astSelectorChild
+  case '~':
+    leading = astSelectorSibling
+  case '+':
+    leading = astSelectorAdjacent
+  default:
+    return p.parseSelector()
   }
-  if len(selectors) == 1 {
-    return selectors[0], nil
+  p.offset++
+  p.skipSpace()
+  selector, err := p.parseSelector()
+  if err != nil {
+    return nil, err
   }
-  return &astSelector{kind: astSelectorMatches, selectors: selectors}, nil
+  return &astSelector{
+    kind:  leading,
+    left:  &astSelector{kind: astSelectorExactNode},
+    right: selector,
+  }, nil
 }
 
 func (p *astSelectorParser) parsePath() string {

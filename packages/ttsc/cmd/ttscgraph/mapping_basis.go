@@ -40,6 +40,8 @@ type mappingInput struct {
 func (s *graphSession) beginMapping(baseline map[string]diskState) {
   if s.disk == nil {
     s.disk = newDiskWitness(s.cwd)
+  }
+  if s.disk.references == nil {
     s.disk.begin()
   }
   s.mapping = mappingBasis{

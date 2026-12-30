@@ -10,6 +10,7 @@ import {
   deliverWatchEvent,
   recordWatchers,
 } from "../../../../utils/src/RecordedWatchers";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -38,24 +39,15 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * @evidence contracts/testing.md#execution-ownership Unit test discovered once under src/features/watch; it drives the real WatchTopology over TestProject-owned directories with recorded subscriptions through the source adapter, with no compiler refresh, native build, product host or OS watcher.
  */
 export async function test_watch_topology_observes_inputs_whose_directory_holds_the_project(): Promise<void> {
-  const failures: Error[] = [];
+  const ledger = new TestFailureLedger();
   for (const run of [
     verifyWorkspaceManifests,
     verifyMissingBranchPromotion,
     verifyContainingReloadDirectory,
     verifyContainingGlobStaysUnavailable,
-  ]) {
-    try {
-      await run();
-    } catch (cause) {
-      failures.push(new Error(run.name, { cause }));
-    }
-  }
-  if (failures.length !== 0)
-    throw new AggregateError(
-      failures,
-      "inputs beside a nested project were not observed",
-    );
+  ])
+    await ledger.rowAsync(run.name, run);
+  ledger.throwIfFailed("inputs beside a nested project were not observed");
 }
 
 async function verifyWorkspaceManifests(): Promise<void> {

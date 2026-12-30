@@ -7,56 +7,66 @@ import (
   shimast "github.com/microsoft/typescript-go/shim/ast"
 )
 
-// TestReactJSXNoUndefDeclarationsCollectedOncePerFile verifies the file's set
-// of declared names is built once per file, not once per capitalized JSX tag.
+// TestReactJSXNoUndefDeclarationsCollectedOncePerFile verifies the declarations
+// of a file are collected once, whatever the number of its tags.
 //
-// react/jsx-no-undef called `reactExtrasFileHasDeclaration(ctx.File, name)` —
-// a full-file walk — for every uppercase tag, so a file with E component
-// elements required E full-file walks. Collected once into
-// a set on the shared per-file table, the walk must run exactly once per file
-// and each tag uses the cached name set. This count oracle distinguishes collection from element
-// population; it does not measure lookup time.
+// react/jsx-no-undef once walked the whole file for every component, so a file
+// with E elements needed E walks. It now asks the scopes that the rules of a file
+// share via fileMemo and cycle-shared scopes.
 //
-//  1. Build three files with wildly different undeclared-tag counts (50/500/2000).
-//  2. Run react/jsx-no-undef over them and read the walk counter around it.
-//  3. Assert the collector ran once per file (== file count), never per tag.
+//  1. Build three files with 50, 500 and 2000 undeclared tags.
+//  2. Run react/jsx-no-undef over them and verify every finding, then verify
+//     that lexicalScopesKey keeps a single *lexicalScopes pointer across every
+//     JSX element in each file and reuses a pre-seeded sentinel without
+//     re-walking the file.
 //
-// @evidence contracts/testing.md#behavioral-verification Actual React rule engine operations verify 2550 undeclared JSX tags across three files are reported while the declaration collector runs exactly three times; complete finding counts/identities, message assertions or authored ranges distinguish the defect owned here.
-// @evidence contracts/testing.md#independent-expectations Each authored Missing tag lacks a declaration, establishing exact finding count independently; one per-file shared collection is the expected reuse boundary.
-// @evidence contracts/testing.md#distinguishing-cases 50, 500 and 2000 tags vary element population without varying the per-file collection count; declared-component tests own binding forms.
-// @evidence contracts/testing.md#execution-ownership TestReactJSXNoUndefDeclarationsCollectedOncePerFile is a named Go unit entry operating on TypeScript/TSX ASTs in the shared engine process without a React installation or product child host.
+// @evidence contracts/testing.md#behavioral-verification The engine runs the registered rule on three parsed files, and fileMemo pointer/sentinel checks verify lexical scopes are collected once per file without production counters.
+// @evidence contracts/testing.md#independent-expectations Each authored tag lacks a declaration, fixing the finding count, and a memoized lexicalScopes collector must retain one pointer identity across every tag in a file.
+// @evidence contracts/testing.md#distinguishing-cases The files hold 50, 500 and 2000 tags, so per-tag recomputation would produce distinct pointers or overwrite the pre-seeded sentinel.
+// @evidence contracts/testing.md#execution-ownership Pure in-memory parses and Engine/Context checks with no global counter or runAlone serialization.
 func TestReactJSXNoUndefDeclarationsCollectedOncePerFile(t *testing.T) {
   makeFile := func(name string, tags int) *shimast.SourceFile {
-    var sb strings.Builder
-    sb.WriteString("const App = () => (\n  <div>\n")
-    for i := 0; i < tags; i++ {
-      sb.WriteString("    <Missing />\n")
-    }
-    sb.WriteString("  </div>\n);\nJSON.stringify(App);\n")
-    return parseTSXFile(t, name, sb.String())
+    return parseTSXFile(t, name, "const App = () => (\n  <div>\n"+strings.Repeat("    <Missing />\n", tags)+"  </div>\n);\nJSON.stringify(App);\n")
   }
   files := []*shimast.SourceFile{
     makeFile("/virtual/jsx-scale-a.tsx", 50),
     makeFile("/virtual/jsx-scale-b.tsx", 500),
     makeFile("/virtual/jsx-scale-c.tsx", 2000),
   }
-  totalTags := 50 + 500 + 2000
 
   engine := NewEngine(RuleConfig{"react/jsx-no-undef": SeverityError})
   engine.SetSerial(true)
 
-  before := reactDeclaredNamesCollectCount.Load()
   findings := engine.Run(files, nil)
   if err := validateSemanticRuleFindings(RuleConfig{"react/jsx-no-undef": SeverityError}, findings); err != nil {
     t.Fatalf("invalid undeclared-component findings: %v", err)
   }
-  if len(findings) != totalTags {
-    t.Fatalf("expected react/jsx-no-undef to report the undeclared <Missing /> tags")
+  if want := 50 + 500 + 2000; len(findings) != want {
+    t.Errorf("react/jsx-no-undef reports %d tags, want %d", len(findings), want)
   }
-  if got := reactDeclaredNamesCollectCount.Load() - before; got != int64(len(files)) {
-    t.Fatalf(
-      "reactExtrasFileDeclaredNames ran %d times over %d files (%d total JSX tags); want %d — the declaration walk must be O(files), not O(JSX-elements)",
-      got, len(files), totalTags, len(files),
-    )
+
+  rule := LookupRule("react/jsx-no-undef")
+  for _, sf := range files {
+    memo := &fileMemo{}
+    ctx := &Context{File: sf, Severity: SeverityError, rule: rule, fileMemo: memo, collect: func(*Finding) {}}
+    var first *lexicalScopes
+    forEachFileNode(ctx, shimast.KindJsxSelfClosingElement, func(node *shimast.Node) {
+      rule.Check(ctx, node)
+      cached, ok := ctx.fileValue(lexicalScopesKey{})
+      if !ok {
+        t.Fatalf("%s: lexicalScopesKey not populated", sf.FileName())
+      }
+      scopes := cached.(*lexicalScopes)
+      if first == nil {
+        first = scopes
+      } else if scopes != first {
+        t.Fatalf("%s: lexicalScopes recomputed across JSX tags", sf.FileName())
+      }
+    })
+    sentinel := &lexicalScopes{opened: map[*shimast.Node]*lexicalScope{}}
+    seeded := &Context{File: sf, fileMemo: &fileMemo{values: map[any]any{lexicalScopesKey{}: sentinel}}}
+    if got := lexicalScopesOf(seeded, sf.AsNode()); got != sentinel {
+      t.Fatalf("%s: lexicalScopesOf ignored pre-seeded fileMemo sentinel", sf.FileName())
+    }
   }
 }

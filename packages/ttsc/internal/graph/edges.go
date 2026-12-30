@@ -3,39 +3,28 @@ package graph
 import (
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimchecker "github.com/microsoft/typescript-go/shim/checker"
-
-  "github.com/samchon/ttsc/packages/ttsc/driver"
 )
 
-// addEdges is the checker pass over the declaration nodes Build recorded. It
-// walks each source file again and, for every class or interface, resolves its
-// heritage bases through the checker (unwrapping barrel re-exports to the real
-// declaration) and links the declaration to that base, materializing an external
-// boundary-leaf node when the base lives in node_modules or a `.d.ts`.
+// addEdges is the checker pass over the declaration nodes Build recorded, after
+// those of every file are. It resolves what each source of the walks names (a
+// base, a callee, a type) through the checker, unwrapping barrel re-exports to
+// the real declaration, and links the owner to it, materializing an external
+// boundary-leaf node when the target lives in node_modules or a `.d.ts`.
 //
 // Not everything it resolves is an edge. A fact that belongs to one declaration
 // rather than to a pair of them rides on its own node: a decorator on the target
 // it annotates, a literal value set on the type that admits it. Both need the
 // same checker and the same walk, so they are resolved here and written to the
 // node the build pass keyed.
-func (g *Graph) addEdges(prog *driver.Program, selected map[string]bool, partial bool) {
-  checker := prog.Checker
-  for _, file := range prog.SourceFiles() {
-    if !IsWorkspaceSourceFile(file) {
-      continue
-    }
-    if partial && !selected[string(file.FileName())] {
-      continue
-    }
-    g.markExports(checker, file)
-    g.collectHeritage(checker, file)
-    g.collectCalls(checker, file)
-    g.collectTypeRefs(checker, file)
-    g.collectDocRefs(checker, file)
-    g.collectLiterals(checker, file)
-    if file.Statements != nil {
-      g.collectDecorators(string(file.FileName()), file.Statements.Nodes)
-    }
+func (g *Graph) addEdges(checker *shimchecker.Checker, walks []*sourceWalk) {
+  for _, walk := range walks {
+    g.markExports(checker, walk.file)
+    g.collectHeritage(checker, walk)
+    g.collectCalls(checker, walk)
+    g.collectTypeRefs(checker, walk)
+    g.collectDocRefs(checker, walk.file)
+    g.collectLiterals(checker, walk)
+    g.collectDecorators(walk)
   }
 }
 
@@ -66,67 +55,23 @@ func (g *Graph) addEdgeAt(from, to string, kind EdgeKind, origin string, pos, en
 }
 
 // collectHeritage adds a heritage edge for every base of every class and
-// interface in file, descending into namespace bodies so a namespaced class's
-// bases are resolved too.
-func (g *Graph) collectHeritage(checker *shimchecker.Checker, file *shimast.SourceFile) {
-  if file.Statements == nil {
-    return
-  }
-  g.collectHeritageIn(checker, string(file.FileName()), file.Statements.Nodes)
-}
-
-// collectHeritageIn adds heritage edges for the class/interface statements in a
-// list — the file's top level, or a namespace body it recurses into.
-func (g *Graph) collectHeritageIn(checker *shimchecker.Checker, path string, statements []*shimast.Node) {
-  for _, statement := range statements {
-    switch statement.Kind {
-    case shimast.KindClassDeclaration:
-      decl := statement.AsClassDeclaration()
-      if decl != nil && decl.HeritageClauses != nil {
-        g.heritageEdges(checker, path, statement, NodeClass, decl.HeritageClauses.Nodes)
-      }
-    case shimast.KindInterfaceDeclaration:
-      decl := statement.AsInterfaceDeclaration()
-      if decl != nil && decl.HeritageClauses != nil {
-        g.heritageEdges(checker, path, statement, NodeInterface, decl.HeritageClauses.Nodes)
-      }
-    case shimast.KindVariableStatement:
-      variables := statement.AsVariableStatement().DeclarationList
-      if variables != nil && variables.AsVariableDeclarationList().Declarations != nil {
-        for _, binding := range variables.AsVariableDeclarationList().Declarations.Nodes {
-          if expression := boundClassExpression(binding); expression != nil {
-            if clauses := expression.AsClassExpression().HeritageClauses; clauses != nil {
-              g.heritageEdges(checker, path, expression, NodeClass, clauses.Nodes)
-            }
-          }
-        }
-      }
-    case shimast.KindModuleDeclaration:
-      g.collectHeritageIn(checker, path, moduleStatements(statement))
+// interface of a source.
+func (g *Graph) collectHeritage(checker *shimchecker.Checker, walk *sourceWalk) {
+  for _, declaration := range walk.declarations {
+    if class := classOf(declaration.node); class != nil {
+      g.heritageEdges(checker, declaration.id, class, NodeClass)
+    } else if declaration.kind == NodeInterface {
+      g.heritageEdges(checker, declaration.id, declaration.node, NodeInterface)
     }
   }
 }
 
-// heritageEdges resolves each base expression of node's heritage clauses and
-// records a heritage edge from node to the resolved base node.
-func (g *Graph) heritageEdges(checker *shimchecker.Checker, path string, node *shimast.Node, kind NodeKind, clauses []*shimast.Node) {
-  symbol := node.Symbol()
-  if symbol == nil || shimast.SymbolNameOf(symbol) == "" {
-    return
-  }
-  from := nodeID(path, qualifiedName(symbol), kind)
-  if node.Kind == shimast.KindClassExpression {
-    owner := classExpressionOwner(node)
-    if owner == "" {
-      return
-    }
-    from = nodeID(path, owner, NodeVariable)
-  }
-  for _, clauseNode := range clauses {
+// heritageEdges resolves each base expression of the heritage clauses of node, a
+// class or an interface, and records a heritage edge from the graph node `from`
+// to the resolved base node.
+func (g *Graph) heritageEdges(checker *shimchecker.Checker, from string, node *shimast.Node, kind NodeKind) {
+  for _, clauseNode := range heritageClauses(node) {
     clause := clauseNode.AsHeritageClause()
-    if clause == nil || clause.Types == nil {
-      continue
-    }
     // The clause keyword splits one internal heritage kind into the schema's
     // `extends` vs `implements`: an interface's bases and a class's superclass
     // are `extends`; a class's interface list is `implements`.
@@ -136,11 +81,8 @@ func (g *Graph) heritageEdges(checker *shimchecker.Checker, path string, node *s
     }
     for _, typeNode := range clause.Types.Nodes {
       name := heritageElementName(typeNode)
-      if name == nil {
-        continue
-      }
       target := g.resolve(checker, name)
-      if target == nil || target.Symbol == nil {
+      if target == nil {
         continue
       }
       // The members of a base are those of its type, also where a class
@@ -187,18 +129,12 @@ func (g *Graph) memberRelationEdges(
   baseTarget *Target,
   heritageOrigin string,
 ) {
-  if checker == nil || derivedDeclaration == nil || baseTypeNode == nil || baseTarget == nil || baseTarget.External {
+  if baseTarget.External {
     return
   }
   derivedSymbol := derivedDeclaration.Symbol()
-  if derivedSymbol == nil || baseTarget.Symbol == nil {
-    return
-  }
   derivedType := checker.GetDeclaredTypeOfSymbol(derivedSymbol)
   baseType := checker.GetTypeFromTypeNode(baseTypeNode)
-  if derivedType == nil || baseType == nil {
-    return
-  }
 
   derivedMembers := declaredTypeMembers(derivedSymbol)
   baseMembers := declaredTypeMembers(baseTarget.Symbol)
@@ -248,9 +184,6 @@ func (g *Graph) memberRelationEdges(
       continue
     }
     evidence := derivedMember.Name()
-    if evidence == nil {
-      evidence = derivedMember
-    }
     g.addEdgeAt(from, to, EdgeMemberRelation, relation, evidence.Pos(), evidence.End())
   }
 }
@@ -261,9 +194,6 @@ func (g *Graph) memberRelationEdges(
 // contributed by another declaration even though both graph nodes already
 // exist.
 func declaredTypeMembers(symbol *shimast.Symbol) []*shimast.Node {
-  if symbol == nil {
-    return nil
-  }
   var members []*shimast.Node
   for _, declaration := range shimast.SymbolDeclarationsOf(symbol) {
     members = append(members, classMembers(declaration)...)
@@ -278,26 +208,15 @@ func declaredTypeMembers(symbol *shimast.Symbol) []*shimast.Node {
 // heritage clause names one type and the member may be declared further up:
 // `interface Child extends Root {}` with `class W implements Child` roots
 // `W.execute` at `Root.execute`, which `Child`'s own member list does not hold.
-// Static members and constructors are skipped for the same reason the direct
-// scan skips them — neither participates in a member relation.
+// The property comes from an instance type, so its declaration is no static
+// member. A property without one, as of a mapped type, has none to answer.
 func inheritedMemberForProperty(
   checker *shimchecker.Checker,
   property *shimast.Symbol,
 ) *shimast.Node {
-  if checker == nil || property == nil {
-    return nil
-  }
   for _, root := range checker.GetRootSymbols(property) {
-    if root == nil {
-      continue
-    }
-    for _, declaration := range shimast.SymbolDeclarationsOf(root) {
-      if declaration == nil ||
-        shimast.GetCombinedModifierFlags(declaration)&shimast.ModifierFlagsStatic != 0 ||
-        declaration.Kind == shimast.KindConstructor {
-        continue
-      }
-      return declaration
+    if declarations := shimast.SymbolDeclarationsOf(root); len(declarations) != 0 {
+      return declarations[0]
     }
   }
   return nil
@@ -327,9 +246,6 @@ func directMemberForProperty(
 }
 
 func propertyRootsAt(checker *shimchecker.Checker, property, declaration *shimast.Symbol) bool {
-  if checker == nil || property == nil || declaration == nil {
-    return false
-  }
   for _, root := range checker.GetRootSymbols(property) {
     if root == declaration {
       return true
@@ -342,165 +258,22 @@ func propertyRootsAt(checker *shimchecker.Checker, property, declaration *shimas
 // member. It never materializes a new endpoint: member relations stay within
 // the same workspace-owned member surface Build already records.
 func graphMemberNodeID(g *Graph, member *shimast.Node) string {
-  if g == nil || member == nil || member.Symbol() == nil {
+  kind := memberKind(member)
+  if kind == "" {
     return ""
   }
-  kind := NodeKind("")
-  switch {
-  case isMethodMember(member.Kind):
-    kind = NodeMethod
-  case isPropertyMember(member.Kind):
-    kind = NodeVariable
-  default:
-    return ""
-  }
-  file := shimast.GetSourceFileOfNode(member)
-  name := methodName(member.Symbol())
-  if file == nil || name == "" {
-    return ""
-  }
-  id := nodeID(string(file.FileName()), name, kind)
-  stored, ok := g.lookupNode(id)
-  if !ok {
-    return ""
-  }
-  if nodeDeclaresSymbol(stored, member.Symbol()) {
+  id := nodeID(string(shimast.GetSourceFileOfNode(member).FileName()), methodName(member.Symbol()), kind)
+  if stored, ok := g.lookupNode(id); ok && nodeDeclaresSymbol(stored, member.Symbol()) {
     return id
   }
   return ""
 }
 
-// collectCalls records a value-call edge from each declaration to every function,
-// method, or constructor it invokes. The reference walk is attributed to the
-// nearest enclosing graph node: a top-level function, a class/interface method, a
-// top-level variable binding, or the class itself for a member that is not a
-// method (a property initializer).
-func (g *Graph) collectCalls(checker *shimchecker.Checker, file *shimast.SourceFile) {
-  forEachContainer(string(file.FileName()), file, func(from string, node *shimast.Node) {
-    g.callsWithin(checker, from, node)
-  })
-}
-
-// forEachContainer calls fn(nodeID, subtree) for every graph node that can hold
-// call or type references, paired with the subtree to walk for it. A class or
-// interface is split: each method member is attributed to its own method node, and
-// every other member (a property initializer) to the type node, so a call made
-// inside one method is not confused with another's.
-func forEachContainer(path string, file *shimast.SourceFile, fn func(string, *shimast.Node)) {
-  if file.Statements == nil {
-    return
-  }
-  forEachContainerIn(path, file.Statements.Nodes, fn)
-}
-
-// forEachContainerIn pairs each graph node with its subtree for a statement list
-// — the file's top level, or a namespace body it recurses into, so a call or
-// type reference made inside a namespace member is attributed to that member.
-func forEachContainerIn(path string, statements []*shimast.Node, fn func(string, *shimast.Node)) {
-  for _, statement := range statements {
-    switch statement.Kind {
-    case shimast.KindFunctionDeclaration:
-      if id := topLevelID(path, statement, NodeFunction); id != "" {
-        fn(id, statement)
-      }
-      // Named closures have their own indexed nodes. Their direct relationships
-      // coexist with the enclosing callable's aggregate body relationships.
-      forEachClosureIn(path, statement, fn)
-    case shimast.KindTypeAliasDeclaration:
-      if id := topLevelID(path, statement, NodeTypeAlias); id != "" {
-        fn(id, statement)
-      }
-      forEachMember(path, statement, NodeTypeAlias, fn)
-    case shimast.KindEnumDeclaration:
-      // An enum is a recorded node (build.go), and a member initializer can call a
-      // function (`enum E { A = base() }`) or reference a type, so walk its body
-      // too or those edges are silently dropped.
-      if id := topLevelID(path, statement, NodeEnum); id != "" {
-        fn(id, statement)
-      }
-    case shimast.KindClassDeclaration:
-      forEachMember(path, statement, NodeClass, fn)
-    case shimast.KindInterfaceDeclaration:
-      forEachMember(path, statement, NodeInterface, fn)
-    case shimast.KindVariableStatement:
-      forEachVariable(path, statement, fn)
-    case shimast.KindModuleDeclaration:
-      forEachContainerIn(path, moduleStatements(statement), fn)
-    default:
-      // A statement that declares nothing still runs: a test suite's
-      // `describe(() => it(() => schema.parse(x)))`, an entry file's
-      // `bootstrap()`, a registration side effect. No declaration owns those
-      // calls, so attributing edges to owners alone would drop every one of
-      // them, and with them every test the graph could point at. The module
-      // runs them, so the module owns them.
-      fn(moduleID(path), statement)
-    }
-  }
-}
-
-// moduleID is the node id of the file's module — the owner of what its top-level
-// statements do.
-func moduleID(path string) string {
-  return nodeID(path, path, NodeModule)
-}
-
-// topLevelID returns the node id for a named declaration, or "". The name is
-// namespace-qualified, so a namespaced declaration lands on the node the build
-// pass recorded.
-func topLevelID(path string, statement *shimast.Node, kind NodeKind) string {
-  symbol := statement.Symbol()
-  if symbol == nil || shimast.SymbolNameOf(symbol) == "" {
-    return ""
-  }
-  return nodeID(path, qualifiedName(symbol), kind)
-}
-
-// forEachMember attributes a class/interface's callable members to their method
-// node. Property members are additive: their initializer/type subtree is walked
-// once for the property node, and once for the owner type node, so precise member
-// queries can land on `Class.prop` without making coarse class/interface queries
-// lose dependency edges the owner node carries.
-func forEachMember(path string, statement *shimast.Node, kind NodeKind, fn func(string, *shimast.Node)) {
-  containerID := topLevelID(path, statement, kind)
-  if statement.Kind == shimast.KindClassExpression {
-    containerID = ""
-    if owner := classExpressionOwner(statement); owner != "" {
-      containerID = nodeID(path, owner, NodeVariable)
-    }
-  }
-  for _, member := range classMembers(statement) {
-    forEachClosureIn(path, member, fn)
-    if isMethodMember(member.Kind) {
-      if name := methodName(member.Symbol()); name != "" {
-        fn(nodeID(path, name, NodeMethod), member)
-        continue
-      }
-    }
-    if isPropertyMember(member.Kind) {
-      if name := methodName(member.Symbol()); name != "" {
-        fn(nodeID(path, name, NodeVariable), member)
-      }
-    }
-    if containerID != "" {
-      fn(containerID, member)
-    }
-  }
-  if containerID == "" {
-    return
-  }
-  // The references that live on the declaration itself rather than in a member
-  // belong to the type node: a decorator factory call (`@Injectable()`), a type
-  // parameter constraint (`<T extends Base>`), and a heritage type argument
-  // (`extends Base<Payload>`). The per-member walk above never sees these, so
-  // attribute each class-level subtree here or the edge is silently dropped.
-  for _, decorator := range statement.Decorators() {
-    fn(containerID, decorator)
-  }
-  for _, typeParam := range statement.TypeParameters() {
-    fn(containerID, typeParam)
-  }
-  for _, clause := range heritageClauses(statement) {
-    fn(containerID, clause)
+// collectCalls records a value-call edge from the owner of each use to every
+// function, method, or constructor that it invokes.
+func (g *Graph) collectCalls(checker *shimchecker.Checker, walk *sourceWalk) {
+  for _, use := range walk.uses {
+    g.callsWithin(checker, use.owner, use.node)
   }
 }
 
@@ -509,74 +282,19 @@ func forEachMember(path string, statement *shimast.Node, kind NodeKind, fn func(
 // arguments are type references attributed to the declaration; the base
 // expressions themselves become heritage edges in collectHeritage.
 func heritageClauses(statement *shimast.Node) []*shimast.Node {
+  var clauses *shimast.NodeList
   switch statement.Kind {
   case shimast.KindClassDeclaration:
-    if decl := statement.AsClassDeclaration(); decl != nil && decl.HeritageClauses != nil {
-      return decl.HeritageClauses.Nodes
-    }
+    clauses = statement.AsClassDeclaration().HeritageClauses
   case shimast.KindClassExpression:
-    if decl := statement.AsClassExpression(); decl != nil && decl.HeritageClauses != nil {
-      return decl.HeritageClauses.Nodes
-    }
+    clauses = statement.AsClassExpression().HeritageClauses
   case shimast.KindInterfaceDeclaration:
-    if decl := statement.AsInterfaceDeclaration(); decl != nil && decl.HeritageClauses != nil {
-      return decl.HeritageClauses.Nodes
-    }
+    clauses = statement.AsInterfaceDeclaration().HeritageClauses
   }
-  return nil
-}
-
-// forEachVariable attributes each binding of a top-level variable statement to
-// its variable node, so a call or type reference inside `const fn = () => …` is
-// an edge from fn.
-func forEachVariable(path string, statement *shimast.Node, fn func(string, *shimast.Node)) {
-  variables := statement.AsVariableStatement()
-  if variables == nil || variables.DeclarationList == nil {
-    return
+  if clauses == nil {
+    return nil
   }
-  list := variables.DeclarationList.AsVariableDeclarationList()
-  if list == nil || list.Declarations == nil {
-    return
-  }
-  for _, binding := range list.Declarations.Nodes {
-    symbol := binding.Symbol()
-    if symbol == nil || shimast.SymbolNameOf(symbol) == "" {
-      continue
-    }
-    fn(nodeID(path, qualifiedName(symbol), NodeVariable), binding)
-    if expression := boundClassExpression(binding); expression != nil {
-      forEachMember(path, expression, NodeVariable, fn)
-    }
-    if variable := binding.AsVariableDeclaration(); variable != nil {
-      forEachObjectDeclaration(path, variable.Initializer, fn)
-    }
-    forEachClosureIn(path, binding, fn)
-  }
-}
-
-// forEachClosureIn pairs each function a declaration's body declares with its
-// own node, and recurses. The closure records its direct body relationships;
-// enclosing callable nodes retain aggregate relationships through callsWithin.
-func forEachClosureIn(path string, declaration *shimast.Node, fn func(string, *shimast.Node)) {
-  for _, closure := range ClosuresIn(declaration) {
-    if id := closureID(path, closure); id != "" {
-      fn(id, closure)
-    }
-    forEachClosureIn(path, closure, fn)
-  }
-}
-
-// closureID is the node id build.go recorded for a closure.
-func closureID(path string, closure *shimast.Node) string {
-  name, ok := ClosureName(closure)
-  if !ok {
-    return ""
-  }
-  kind := NodeFunction
-  if closure.Kind == shimast.KindVariableDeclaration {
-    kind = NodeVariable
-  }
-  return nodeID(path, name, kind)
+  return clauses.Nodes
 }
 
 // callsWithin walks node's subtree and records runtime value-use edges from
@@ -590,7 +308,7 @@ func (g *Graph) callsWithin(checker *shimchecker.Checker, from string, node *shi
       return false
     }
     // The owning callable keeps aggregate body relationships across closures.
-    // forEachClosureIn also records each named closure's own relationships.
+    // sourceWalk.closures gives each named closure its own as well.
     switch child.Kind {
     case shimast.KindCallExpression:
       // A decorator's own factory call (`@Column()`, `@Entity()`) is metadata,
@@ -599,21 +317,14 @@ func (g *Graph) callsWithin(checker *shimchecker.Checker, from string, node *shi
       // makes ubiquitous decorators (every entity field is `@Column`) the
       // busiest nodes in the graph and buries the real architecture, so skip
       // the factory call itself while still walking its arguments below.
-      if child.Parent != nil && child.Parent.Kind == shimast.KindDecorator {
-        break
-      }
-      if call := child.AsCallExpression(); call != nil && call.Expression != nil {
-        g.callEdge(checker, from, call.Expression, "call")
+      if child.Parent.Kind != shimast.KindDecorator {
+        g.callEdge(checker, from, child.AsCallExpression().Expression, "call")
       }
     case shimast.KindNewExpression:
-      if newExpr := child.AsNewExpression(); newExpr != nil && newExpr.Expression != nil {
-        g.callEdge(checker, from, newExpr.Expression, "new")
-      }
+      g.callEdge(checker, from, child.AsNewExpression().Expression, "new")
     case shimast.KindTaggedTemplateExpression:
       // A tagged template (styled`…`, gql`…`) is a call to its tag function.
-      if tagged := child.AsTaggedTemplateExpression(); tagged != nil && tagged.Tag != nil {
-        g.callEdge(checker, from, tagged.Tag, "tagged")
-      }
+      g.callEdge(checker, from, child.AsTaggedTemplateExpression().Tag, "tagged")
     case shimast.KindPropertyAccessExpression:
       // Accessor/property reads are runtime uses too. Without this edge the
       // graph shows the constructor or method call but not the state or lazy
@@ -644,13 +355,9 @@ func (g *Graph) callsWithin(checker *shimchecker.Checker, from string, node *shi
     case shimast.KindJsxSelfClosingElement:
       // `<Component />` is a use of the component; an intrinsic tag (`<div />`)
       // resolves to nothing and is dropped by callEdge.
-      if jsx := child.AsJsxSelfClosingElement(); jsx != nil && jsx.TagName != nil {
-        g.callEdge(checker, from, jsx.TagName, "jsx")
-      }
+      g.callEdge(checker, from, child.AsJsxSelfClosingElement().TagName, "jsx")
     case shimast.KindJsxOpeningElement:
-      if jsx := child.AsJsxOpeningElement(); jsx != nil && jsx.TagName != nil {
-        g.callEdge(checker, from, jsx.TagName, "jsx")
-      }
+      g.callEdge(checker, from, child.AsJsxOpeningElement().TagName, "jsx")
     }
     g.callsWithin(checker, from, child)
     return false
@@ -672,15 +379,12 @@ func (g *Graph) callsWithin(checker *shimchecker.Checker, from string, node *shi
 // itself could not be assembled into a shard.
 func (g *Graph) assignedFunctionTarget(checker *shimchecker.Checker, from string, node *shimast.Node) string {
   binary := node.AsBinaryExpression()
-  if binary == nil ||
-    binary.OperatorToken == nil ||
-    binary.Right == nil ||
-    binary.OperatorToken.Kind != shimast.KindEqualsToken ||
+  if binary.OperatorToken.Kind != shimast.KindEqualsToken ||
     !shimast.IsFunctionLike(binary.Right) {
     return ""
   }
   target := g.resolve(checker, binary.Left)
-  if target == nil || target.Symbol == nil || target.External {
+  if target == nil || target.External {
     return ""
   }
   to := g.ensureTargetNode(target, valueMeaning)
@@ -691,34 +395,23 @@ func (g *Graph) assignedFunctionTarget(checker *shimchecker.Checker, from string
 }
 
 func (g *Graph) recordImplementation(id string, assignment *shimast.Node) string {
-  node, ok := g.lookupNode(id)
-  if !ok || node.External {
-    return ""
-  }
-  file := shimast.GetSourceFileOfNode(assignment)
-  if file == nil {
-    return ""
-  }
+  file := string(shimast.GetSourceFileOfNode(assignment).FileName())
   sources := g.ImplementationSources[id]
   if sources == nil {
     sources = map[string]bool{}
     g.ImplementationSources[id] = sources
   }
-  sources[string(file.FileName())] = true
+  sources[file] = true
   current := g.Nodes[id]
   if current != nil && current.ImplementationFile == "" {
-    current.ImplementationFile = string(file.FileName())
+    current.ImplementationFile = file
     current.ImplementationPos = assignment.Pos()
     current.ImplementationEnd = assignment.End()
   }
-  return string(file.FileName())
+  return file
 }
 
 func (g *Graph) withEdgeEvidenceFile(from, file string, visit func()) {
-  if file == "" {
-    visit()
-    return
-  }
   previous, existed := g.edgeEvidenceFiles[from]
   g.edgeEvidenceFiles[from] = file
   defer func() {
@@ -733,19 +426,13 @@ func (g *Graph) withEdgeEvidenceFile(from, file string, visit func()) {
 
 func isInvokedAccess(access *shimast.Node) bool {
   parent := access.Parent
-  if parent == nil {
-    return false
-  }
   switch parent.Kind {
   case shimast.KindCallExpression:
-    call := parent.AsCallExpression()
-    return call != nil && call.Expression == access
+    return parent.AsCallExpression().Expression == access
   case shimast.KindNewExpression:
-    newExpr := parent.AsNewExpression()
-    return newExpr != nil && newExpr.Expression == access
+    return parent.AsNewExpression().Expression == access
   case shimast.KindTaggedTemplateExpression:
-    tagged := parent.AsTaggedTemplateExpression()
-    return tagged != nil && tagged.Tag == access
+    return parent.AsTaggedTemplateExpression().Tag == access
   default:
     return false
   }
@@ -764,7 +451,7 @@ func (g *Graph) callEdge(checker *shimchecker.Checker, from string, callee *shim
 // Type queries are expressions to the language service but remain type edges here.
 func isValueIdentifier(node *shimast.Node) bool {
   parent := node.Parent
-  if parent == nil || !shimast.IsExpressionNode(node) || shimast.IsDeclarationNameOrImportPropertyName(node) || isInvokedAccess(node) {
+  if !shimast.IsExpressionNode(node) || shimast.IsDeclarationNameOrImportPropertyName(node) || isInvokedAccess(node) {
     return false
   }
   switch parent.Kind {
@@ -784,11 +471,8 @@ func (g *Graph) accessEdge(checker *shimchecker.Checker, from string, access *sh
 }
 
 func (g *Graph) valueUseEdge(checker *shimchecker.Checker, from string, targetExpr *shimast.Node, kind EdgeKind, origin string) {
-  if targetExpr == nil {
-    return
-  }
   target := g.resolve(checker, targetExpr)
-  if target == nil || target.Symbol == nil {
+  if target == nil {
     return
   }
   // Enum members remain outline facts on their enum rather than separate nodes.
@@ -805,16 +489,15 @@ func (g *Graph) valueUseEdge(checker *shimchecker.Checker, from string, targetEx
   g.addEdgeAt(from, to, kind, origin, targetExpr.Pos(), targetExpr.End())
 }
 
-// collectTypeRefs records a type-ref edge from each top-level function, class,
-// interface, or type alias to every named type it references in a type position
-// (parameter, return, property, and alias right-hand-side types). Type
-// references are first-class edges, which fits the ttsc thesis that types are
-// the unit of truth: an `import type` or annotation-only dependency relates two
-// symbols without any runtime call.
-func (g *Graph) collectTypeRefs(checker *shimchecker.Checker, file *shimast.SourceFile) {
-  forEachContainer(string(file.FileName()), file, func(from string, node *shimast.Node) {
-    g.typeRefsWithin(checker, from, node)
-  })
+// collectTypeRefs records a type-ref edge from the owner of each use to every
+// named type it references in a type position (parameter, return, property, and
+// alias right-hand-side types). Type references are first-class edges, which
+// fits the ttsc thesis that types are the unit of truth: an `import type` or
+// annotation-only dependency relates two symbols without any runtime call.
+func (g *Graph) collectTypeRefs(checker *shimchecker.Checker, walk *sourceWalk) {
+  for _, use := range walk.uses {
+    g.typeRefsWithin(checker, use.owner, use.node)
+  }
 }
 
 // typeRefsWithin walks node's subtree and records a type-ref edge from `from` to
@@ -828,18 +511,14 @@ func (g *Graph) typeRefsWithin(checker *shimchecker.Checker, from string, node *
   node.ForEachChild(func(child *shimast.Node) bool {
     switch child.Kind {
     case shimast.KindTypeReference:
-      if ref := child.AsTypeReferenceNode(); ref != nil && ref.TypeName != nil {
-        g.typeRefEdge(checker, from, ref.TypeName, typeMeaning)
-      }
+      g.typeRefEdge(checker, from, child.AsTypeReferenceNode().TypeName, typeMeaning)
     case shimast.KindTypeQuery:
       // `typeof value` in a type position depends on that value's type.
-      if query := child.AsTypeQueryNode(); query != nil && query.ExprName != nil {
-        g.typeRefEdge(checker, from, query.ExprName, valueMeaning)
-      }
+      g.typeRefEdge(checker, from, child.AsTypeQueryNode().ExprName, valueMeaning)
     case shimast.KindImportType:
       // `import("./m").Foo` references Foo through a dynamic import type; the
       // module argument is a string literal and resolves to nothing.
-      if imp := child.AsImportTypeNode(); imp != nil && imp.Qualifier != nil {
+      if imp := child.AsImportTypeNode(); imp.Qualifier != nil {
         wanted := typeMeaning
         if imp.IsTypeOf {
           wanted = valueMeaning
@@ -848,10 +527,7 @@ func (g *Graph) typeRefsWithin(checker *shimchecker.Checker, from string, node *
       }
     case shimast.KindBinaryExpression:
       if target := g.assignedFunctionTarget(checker, from, child); target != "" {
-        file := ""
-        if source := shimast.GetSourceFileOfNode(child); source != nil {
-          file = string(source.FileName())
-        }
+        file := string(shimast.GetSourceFileOfNode(child).FileName())
         g.withEdgeEvidenceFile(target, file, func() {
           g.typeRefsWithin(checker, target, child.AsBinaryExpression().Right)
         })
@@ -866,11 +542,8 @@ func (g *Graph) typeRefsWithin(checker *shimchecker.Checker, from string, node *
 // edge, skipping an unresolved name and a self-reference. A `typeof` name wants
 // the value of that name, every other one its type.
 func (g *Graph) typeRefEdge(checker *shimchecker.Checker, from string, typeName *shimast.Node, wanted meaning) {
-  if typeName == nil {
-    return
-  }
   target := g.resolve(checker, typeName)
-  if target == nil || target.Symbol == nil {
+  if target == nil {
     return
   }
   to := g.ensureTargetNode(target, wanted)
@@ -916,11 +589,7 @@ func (g *Graph) ensureTargetNode(target *Target, wanted meaning) string {
     // workspace (Build recorded it). A call into a dependency's method stops at
     // the boundary rather than spawning an external method leaf for every
     // `.map` / `.push` into a library type.
-    name := methodName(target.Symbol)
-    if name == "" {
-      return ""
-    }
-    id := nodeID(target.File, name, NodeMethod)
+    id := nodeID(target.File, methodName(target.Symbol), NodeMethod)
     if stored, exists := g.lookupNode(id); exists && nodeDeclaresSymbol(stored, target.Symbol) {
       return id
     }
@@ -937,10 +606,8 @@ func (g *Graph) ensureTargetNode(target *Target, wanted meaning) string {
     }
   }
   id := nodeID(target.File, name, kind)
-  if stored, exists := g.lookupNode(id); exists {
-    if nodeDeclaresSymbol(stored, target.Symbol) {
-      return id
-    }
+  if stored, exists := g.lookupNode(id); exists && nodeDeclaresSymbol(stored, target.Symbol) {
+    return id
   }
   if !target.External {
     // Any other workspace target Build did not record is body-scoped and
@@ -951,15 +618,14 @@ func (g *Graph) ensureTargetNode(target *Target, wanted meaning) string {
     return ""
   }
   g.Nodes[id] = &Node{
-    ID:        id,
-    Name:      name,
-    Simple:    simpleName(target.Symbol),
-    HasSimple: target.Symbol != nil,
-    Kind:      kind,
-    File:      target.File,
-    External:  true,
-    Pos:       target.Pos,
-    End:       target.End,
+    ID:       id,
+    Name:     name,
+    Simple:   simpleName(target.Symbol),
+    Kind:     kind,
+    File:     target.File,
+    External: true,
+    Pos:      target.Pos,
+    End:      target.End,
   }
   return id
 }
@@ -984,13 +650,9 @@ func (g *Graph) closureTargetID(target *Target) string {
     if !IsClosure(declaration) {
       continue
     }
-    name, ok := ClosureName(declaration)
+    name, kind, ok := closureIdentity(declaration)
     if !ok {
       continue
-    }
-    kind := NodeFunction
-    if declaration.Kind == shimast.KindVariableDeclaration {
-      kind = NodeVariable
     }
     id := nodeID(target.File, name, kind)
     if _, exists := g.lookupNode(id); exists {
@@ -1038,16 +700,10 @@ func symbolNodeKind(symbol *shimast.Symbol) NodeKind {
   switch {
   case shimast.SymbolFlagsOf(symbol)&shimast.SymbolFlagsClass != 0:
     return NodeClass
-  case shimast.SymbolFlagsOf(symbol)&shimast.SymbolFlagsInterface != 0:
-    return NodeInterface
   case shimast.SymbolFlagsOf(symbol)&shimast.SymbolFlagsTypeAlias != 0:
     return NodeTypeAlias
-  case shimast.SymbolFlagsOf(symbol)&shimast.SymbolFlagsEnum != 0:
-    return NodeEnum
   case shimast.SymbolFlagsOf(symbol)&shimast.SymbolFlagsFunction != 0:
     return NodeFunction
-  case shimast.SymbolFlagsOf(symbol)&(shimast.SymbolFlagsMethod|shimast.SymbolFlagsConstructor|shimast.SymbolFlagsGetAccessor|shimast.SymbolFlagsSetAccessor) != 0:
-    return NodeMethod
   case shimast.SymbolFlagsOf(symbol)&shimast.SymbolFlagsProperty != 0:
     return NodeVariable
   case shimast.SymbolFlagsOf(symbol)&shimast.SymbolFlagsVariable != 0:

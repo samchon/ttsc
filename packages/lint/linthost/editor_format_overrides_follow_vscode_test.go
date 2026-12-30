@@ -2,7 +2,9 @@ package linthost
 
 import (
   "maps"
+  "os"
   "path/filepath"
+  "strings"
   "testing"
 )
 
@@ -15,12 +17,15 @@ import (
 //
 //  1. Store one settings text after another and read it for a TypeScript file.
 //  2. Require the exact options, and none from a file or value that is unusable.
-//  3. Require the nearest settings file to decide, even when it is broken.
+//     Require the `format` block to take each result, since the default options
+//     of an editor are expanded without a place to report a refusal.
+//  3. Require the nearest settings file to decide, even when it is broken. Put a
+//     folder in its place, and require an error from the command and the editor.
 //  4. Require the language of every source extension.
 //
 // @evidence contracts/testing.md#behavioral-verification Each settings text is read from its real place by the function both the command and the editor call.
 // @evidence contracts/testing.md#independent-expectations Options and languages are authored from the documented mapping and from VS Code's rules for language sections.
-// @evidence contracts/testing.md#distinguishing-cases Each scope of a section row sets another value, so the result names the scope that decided. Every tolerated deviation from JSON stands beside a malformed text. The tab sizes the `format` block rejects stand beside the smallest it takes.
+// @evidence contracts/testing.md#distinguishing-cases Each scope of a section row sets another value, so the result names the scope that decided. Every tolerated deviation from JSON stands beside a malformed text. The tab sizes the `format` block rejects stand beside the smallest and a very large one it takes. A setting the block refuses fails its row.
 // @evidence contracts/testing.md#execution-ownership Finding and reading a file is the subject, so one settings file stands in a folder the test removes. TestFormatPolicySelectsRulesAndFiles and TestLSPEditorFormatActionFollowsItsDocument carry the options into a text.
 func TestEditorFormatOverridesFollowVSCode(t *testing.T) {
   const bom = "\xEF\xBB\xBF"
@@ -45,6 +50,8 @@ func TestEditorFormatOverridesFollowVSCode(t *testing.T) {
   }{
     // The file format.
     {name: "comments and trailing commas", settings: jsonc, want: every},
+    {name: "comments that end at a carriage return", settings: strings.ReplaceAll(jsonc, "\n", "\r"), want: every},
+    {name: "comments that end at both", settings: strings.ReplaceAll(jsonc, "\n", "\r\n"), want: every},
     {name: "byte order mark", settings: bom + jsonc, want: every},
     {name: "byte order mark in a name", settings: `{"` + bom + `editor.tabSize":4}`},
     {name: "empty object", settings: `{}`},
@@ -60,6 +67,7 @@ func TestEditorFormatOverridesFollowVSCode(t *testing.T) {
       settings: `{"editor.tabSize":1,"editor.insertSpaces":true,"files.eol":"\n"}`,
       want:     options{"tabWidth": 1.0, "useTabs": false, "endOfLine": "lf"},
     },
+    {name: "very large tab size", settings: `{"editor.tabSize":100000}`, want: options{"tabWidth": 100000.0}},
     {name: "values of other types", settings: `{"editor.tabSize":"4","editor.insertSpaces":"no","files.eol":1}`},
     {name: "line end that follows the system", settings: `{"files.eol":"auto"}`},
     {name: "no tab size", settings: `{"editor.tabSize":0}`},
@@ -148,20 +156,37 @@ func TestEditorFormatOverridesFollowVSCode(t *testing.T) {
     if c.plain {
       language = ""
     }
-    if got := editorFormatOverrides(source, language); !maps.Equal(got, c.want) {
-      t.Errorf("%s: %v, want %v", c.name, got, c.want)
+    got, err := editorFormatOverrides(source, language)
+    if err != nil || !maps.Equal(got, c.want) {
+      t.Errorf("%s: %v (%v), want %v", c.name, got, err, c.want)
+    }
+    if _, err := expandFormatBlock(got); err != nil {
+      t.Errorf("%s: the format block refuses %v: %v", c.name, got, err)
     }
   }
 
   writeFile(t, filepath.Join(root, ".vscode", "settings.json"), `{"editor.tabSize":8}`)
   for settings, want := range map[string]options{`{"files.eol":"\n"}`: {"endOfLine": "lf"}, `{`: nil} {
     writeFile(t, filepath.Join(root, "packages", ".vscode", "settings.json"), settings)
-    if got := editorFormatOverrides(source, "typescript"); !maps.Equal(got, want) {
-      t.Errorf("nearest settings %s: %v, want %v", settings, got, want)
+    if got, err := editorFormatOverrides(source, "typescript"); err != nil || !maps.Equal(got, want) {
+      t.Errorf("nearest settings %s: %v (%v), want %v", settings, got, err, want)
     }
   }
-  if got := editorFormatOverrides("src", "typescript"); len(got) != 0 {
-    t.Errorf("a relative folder names no place to search, got %v", got)
+  unreadable := filepath.Join(source, ".vscode", "settings.json")
+  if err := os.MkdirAll(unreadable, 0o755); err != nil {
+    t.Fatal(err)
+  }
+  if got, err := editorFormatOverrides(source, "typescript"); err == nil || !strings.Contains(err.Error(), "@ttsc/lint: read "+unreadable) {
+    t.Errorf("settings that cannot be read: %v (%v), want an error that names them", got, err)
+  }
+  if _, err := newFormatEngine(RuleConfig{}, source); err == nil {
+    t.Error("the format command starts without the settings beside it")
+  }
+  if _, err := (*editorLintState)(nil).formatEngineFor(RuleConfig{}, 0, filepath.Join(source, "main.ts"), root); err == nil {
+    t.Error("the editor formats without the settings beside its document")
+  }
+  if got, err := editorFormatOverrides("src", "typescript"); err != nil || len(got) != 0 {
+    t.Errorf("a relative folder names no place to search, got %v (%v)", got, err)
   }
 
   for _, c := range []struct {

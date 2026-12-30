@@ -13,12 +13,21 @@ import { type WatchInputChange } from "./watch/WatchInputChange";
  * nothing the root project reads changed.
  *
  * A watcher that failed may never report again, so {@link lose} withdraws both
- * certifications for good. Every later batch then asks for a whole Program
- * load, because a host updates only the files a batch names. A missed change to
- * a config, response file or plugin input can also invalidate the selected
- * execution itself (#3218).
+ * certifications. Every later batch then asks for a whole Program load, because
+ * a host updates only the files a batch names. A missed change to a config,
+ * response file or plugin input can also invalidate the selected execution
+ * itself (#3218).
  *
- * @evidence contracts/common.md#principled-implementation Two path sets preserve changed versus declared external inputs, while reload dominates and clears narrower state; program invalidation remains a separate supported signal.
+ * Once every watch stands again, {@link regain} lets the loss end with the next
+ * batch. That one still reads everything, since what changed in between was
+ * announced to nobody (samchon/ttsc#3642).
+ *
+ * While a watch is missing, its owner can compare every input with what it last
+ * read instead. {@link compare} tells that nothing unnamed changed, and the next
+ * batch is an ordinary one. A drive that ends every watch would otherwise load
+ * everything for each save (samchon/ttsc#3905).
+ *
+ * @evidence contracts/common.md#principled-implementation Two path sets preserve changed versus declared external inputs, while reload dominates and clears narrower state; program invalidation remains a separate supported signal. A loss is kept apart from the events, so an answer about it changes no event.
  * @evidence contracts/common.md#clear-and-simple-design push folds event precedence and take transfers one deterministic batch then resets; callers own the scheduling and native path identity supplied here.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts The reload/compiler/config distinctions come from watcher protocol semantics rather than an event-count threshold or fixture-specific path.
  * @evidence contracts/common.md#meaningful-documentation Native class and method paragraphs explain signal dominance, external membership and reset ownership; members receive no checklist tags.
@@ -29,10 +38,14 @@ import { type WatchInputChange } from "./watch/WatchInputChange";
  */
 export class PendingResidentCheckWatchChanges {
   private readonly changed = new Set<string>();
+  /** Whether a comparison answers for the loss until the next batch. */
+  private compared = false;
   private readonly external = new Set<string>();
   private delegated = false;
   private invalidate = false;
   private loss: "program" | "execution" | undefined;
+  /** Whether the next batch is the last one the loss decides. */
+  private regained = false;
   private reload = false;
   private unnamed = false;
   /** Whether anything but a delegated project's change arrived. */
@@ -101,41 +114,84 @@ export class PendingResidentCheckWatchChanges {
 
   /**
    * Record that a watcher failed or a path cannot be watched, so later batches
-   * may miss a change. The strongest loss persists for all later batches.
+   * may miss a change. The strongest loss decides every batch until
+   * {@link regain}. A new loss withdraws the effect of both {@link regain} and
+   * {@link compare}.
    *
    * @param reload True when the watcher covered inputs that select execution,
    *   including configs, response files and declared reload paths. A new
    *   Program alone could still run an old plugin.
-   * @evidence contracts/common.md#principled-implementation Nothing proves that coverage returned, so the withdrawal lasts as long as the watch.
-   * @evidence contracts/common.md#clear-and-simple-design The loss sets the minimum action after each drain. Loss of execution inputs also escalates any pending batch through push.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts No time limit or retry count restores the certification.
-   * @evidence contracts/common.md#meaningful-documentation The comment states both causes and the lasting effect.
+   * @evidence contracts/common.md#principled-implementation Only the owner of the watches can prove that coverage returned, so the withdrawal lasts until it says so.
+   * @evidence contracts/common.md#clear-and-simple-design The loss sets the minimum action of each batch and touches no event, so take joins the two.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts No time limit or retry count restores the certification; a reopened watch or a comparison does.
+   * @evidence contracts/common.md#meaningful-documentation The comment states both causes and what ends the effect.
    * @evidenceExclude contracts/portability.md#os-neutral-implementation No path is interpreted.
-   * @evidence contracts/performance.md#efficient-algorithms Escalation clears both pending path sets once. Further losses require only a comparison.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms A loss costs three assignments.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work The host decides what an uncertified batch makes it read again.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources One loss level survives drains. Execution loss releases all pending paths.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources One loss level survives drains until coverage returns.
    */
   public lose(reload?: true): void {
-    if (this.loss === "execution") return;
-    if (reload) {
-      this.loss = "execution";
-      this.push(undefined, true);
-    } else this.loss = "program";
+    this.compared = false;
+    this.regained = false;
+    if (this.loss !== "execution") this.loss = reload ? "execution" : "program";
   }
 
   /**
-   * Whether {@link lose} was called, so that no result stands because nothing
-   * was reported.
+   * Record that every watch stands again. The batch taken next still loads
+   * everything, and the ones after it are ordinary.
+   *
+   * @evidence contracts/common.md#principled-implementation A change made while a watch was missing reached nobody. Only a load that begins after the watches stand can cover it.
+   * @evidence contracts/common.md#clear-and-simple-design One flag marks the last batch the loss decides; take alone ends the loss.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts The loss never ends here, or the batch that has to read the missed changes would look complete.
+   * @evidence contracts/common.md#meaningful-documentation The summary states which batch is the first ordinary one.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation No path is interpreted.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms One assignment.
+   * @evidence contracts/performance.md#reuse-equivalent-work After one whole load the hosts keep their Programs again.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources One boolean, reset by take or a new loss.
    */
-  public get mayMissChanges(): boolean {
+  public regain(): void {
+    this.regained = this.loss !== undefined;
+  }
+
+  /**
+   * Record the answer of a comparison of every input with what the watch last
+   * read. What it found was pushed before this call.
+   *
+   * @param answered Whether the comparison reached every input. The next batch
+   *   is then an ordinary one, and the loss decides the batches after it
+   *   again.
+   * @evidence contracts/common.md#principled-implementation A completed comparison names every change that a missing watch did not, so the batch that follows it is complete. The watch is still missing, so the answer covers no later batch.
+   * @evidence contracts/common.md#clear-and-simple-design One flag stands beside the loss, and take reads both.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts An incomplete comparison withdraws an earlier answer instead of keeping it.
+   * @evidence contracts/common.md#meaningful-documentation The parameter states which batch the answer covers.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation No path is interpreted.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms One assignment.
+   * @evidence contracts/performance.md#reuse-equivalent-work The hosts keep their Programs and the selected execution for the batch.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources One boolean, reset by take or a new loss.
+   */
+  public compare(answered: boolean): void {
+    this.compared = answered;
+  }
+
+  /** Whether {@link lose} was called and no batch has ended that loss since. */
+  public get lost(): boolean {
     return this.loss !== undefined;
   }
 
   /**
+   * Whether a change may have reached nobody, so that no result stands because
+   * nothing was reported.
+   */
+  public get mayMissChanges(): boolean {
+    return this.lost && !this.compared;
+  }
+
+  /**
    * Return everything accumulated since the last call, with paths sorted, and
-   * reset to empty. Only a recorded loss outlasts the call.
+   * reset to empty. Only a loss that {@link regain} did not mark outlasts the
+   * call.
    *
-   * @evidence contracts/common.md#principled-implementation Sorted arrays carry named changes. Source loss invalidates the Program because a host can miss an edit. Loss of execution inputs forces a reload even after draining, since silence cannot prove the selected execution current.
+   * @evidence contracts/common.md#principled-implementation Sorted arrays carry named changes. Source loss invalidates the Program because a host can miss an edit. Loss of execution inputs forces a reload even after draining, since silence cannot prove the selected execution current. A comparison replaces both for the one batch it answers. The first drain after the watches stand again covers what they missed.
    * @evidence contracts/common.md#clear-and-simple-design Batch construction and complete state reset stay in the same synchronous operation, without exposing mutable sets to consumers.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Absent fields remain omitted in this watch batch instead of using consumer-specific sentinels; the wire adapter separately selects protocol fields and handles coordinator-only reload.
    * @evidence contracts/common.md#meaningful-documentation The method documents deterministic path order and destructive drain semantics needed by callers.
@@ -145,24 +201,32 @@ export class PendingResidentCheckWatchChanges {
    * @evidenceExclude contracts/portability.md#os-neutral-implementation Draining reads and clears this instance's flags and opaque path sets without resolving filesystem identity or calling a native process API.
    */
   public take(): ResidentCheckWatchChange {
-    const change: ResidentCheckWatchChange = {
-      ...(this.delegated && !this.root && !this.loss
-        ? { delegated: true as const }
-        : {}),
-      ...(this.reload ? { reload: true } : {}),
-      ...(this.invalidate || (this.loss && !this.reload)
-        ? { invalidate: true }
-        : {}),
-      ...(this.changed.size === 0 ? {} : { changed: [...this.changed].sort() }),
-      ...(this.external.size === 0
-        ? {}
-        : { external: [...this.external].sort() }),
-      ...(this.loss || this.unnamed || this.reload || this.changed.size === 0
-        ? {}
-        : { complete: true as const }),
-    };
+    const loss = this.mayMissChanges ? this.loss : undefined;
+    const change: ResidentCheckWatchChange =
+      this.reload || loss === "execution"
+        ? { reload: true }
+        : {
+            ...(this.delegated && !this.root && loss === undefined
+              ? { delegated: true as const }
+              : {}),
+            ...(this.invalidate || loss !== undefined
+              ? { invalidate: true }
+              : {}),
+            ...(this.changed.size === 0
+              ? {}
+              : { changed: [...this.changed].sort() }),
+            ...(this.external.size === 0
+              ? {}
+              : { external: [...this.external].sort() }),
+            ...(loss !== undefined || this.unnamed || this.changed.size === 0
+              ? {}
+              : { complete: true as const }),
+          };
+    if (this.regained) this.loss = undefined;
+    this.compared = false;
+    this.regained = false;
     this.delegated = false;
-    this.reload = this.loss === "execution";
+    this.reload = false;
     this.root = false;
     this.unnamed = false;
     this.invalidate = false;

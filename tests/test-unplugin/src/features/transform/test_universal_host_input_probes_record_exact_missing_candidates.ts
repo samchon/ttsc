@@ -9,6 +9,7 @@ import { envelopeDerivation } from "../../../../../packages/unplugin/src/core/tr
 import { MISSING_INPUT_STATE } from "../../../../../packages/unplugin/src/core/transform/validation/MISSING_INPUT_STATE";
 import { captureUniversalHostInputValidation } from "../../../../../packages/unplugin/src/core/transform/validation/captureUniversalHostInputValidation";
 import { matchesUniversalHostInputProbes } from "../../../../../packages/unplugin/src/core/transform/validation/matchesUniversalHostInputProbes";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { createCachedDeliveryUnitFixture } from "../../internal/transform-project-cache/createCachedDeliveryUnitFixture";
 
 /**
@@ -112,20 +113,24 @@ export function test_universal_host_input_probes_record_exact_missing_candidates
     );
     fs.rmSync(directory);
     fs.mkdirSync(directory);
+    const ledger = new TestFailureLedger();
     for (const code of ["EACCES", "EIO"] as const) {
-      failure = code;
-      assert.equal(
-        matchesUniversalHostInputProbes(cached, validation),
-        false,
-        code,
-      );
-      assert.equal(
-        capture().validation,
-        undefined,
-        code + " cannot admit exact absence",
-      );
+      ledger.row(`stat refusal ${code}`, () => {
+        failure = code;
+        assert.equal(
+          matchesUniversalHostInputProbes(cached, validation),
+          false,
+          code,
+        );
+        assert.equal(
+          capture().validation,
+          undefined,
+          code + " cannot admit exact absence",
+        );
+      });
     }
     failure = undefined;
+    ledger.throwIfFailed("universal host input refusal rows failed");
     assert.ok(capture().validation, "native recovery re-establishes absence");
   } finally {
     fixture.dispose();

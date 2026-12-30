@@ -173,21 +173,28 @@ export function createExtension<C extends EditorClient>(props: {
    * "Cannot find module" inside vscode-languageclient. An empty result lets
    * `activate` surface a clean, actionable message.
    */
-  function resolveServerLaunchSpecs(): ServerLaunchSpec[] {
+  function resolveServerLaunchSpecs(
+    identities: ReturnType<
+      typeof createServerRootPathIdentityContext
+    > = createServerRootPathIdentityContext(),
+  ): ServerLaunchSpec[] {
     const candidates = filterNonOverlappingCandidates(
-      collectResolutionCandidates(),
+      collectResolutionCandidates(identities),
     );
-    return createServerLaunchSpecs(candidates);
+    return createServerLaunchSpecs(candidates, identities);
   }
 
   function createServerLaunchSpecs(
     candidates: readonly ResolutionCandidate[],
+    identities: ReturnType<
+      typeof createServerRootPathIdentityContext
+    > = createServerRootPathIdentityContext(),
   ): ServerLaunchSpec[] {
     const specs: ServerLaunchSpec[] = [];
     const seen = new Set<string>();
 
     for (const candidate of candidates) {
-      const key = rootKey(candidate.cwd);
+      const key = rootKey(candidate.cwd, process.platform, identities);
       if (seen.has(key)) {
         continue;
       }
@@ -196,7 +203,11 @@ export function createExtension<C extends EditorClient>(props: {
         Uri.file(candidate.cwd),
       );
       const explicit = config.get<string>("serverPath", "").trim();
-      const configured = resolveConfiguredServerPath(explicit, candidate.cwd);
+      const configured = resolveConfiguredServerPath(
+        explicit,
+        candidate.cwd,
+        identities,
+      );
       const server =
         configured === undefined
           ? resolveTtscServerLauncher(candidate.resolveFrom)
@@ -211,7 +222,11 @@ export function createExtension<C extends EditorClient>(props: {
         id: key,
         ...server,
         name: `ttsc (${path.basename(candidate.cwd)})`,
-        workspaceFolder: workspaceFolderFor(candidate.cwd, specs.length),
+        workspaceFolder: workspaceFolderFor(
+          candidate.cwd,
+          specs.length,
+          identities,
+        ),
       });
     }
     return specs;
@@ -220,6 +235,7 @@ export function createExtension<C extends EditorClient>(props: {
   function resolveConfiguredServerPath(
     configuredPath: string,
     cwd: string,
+    identities: ReturnType<typeof createServerRootPathIdentityContext>,
   ): string | undefined {
     if (!configuredPath) {
       return undefined;
@@ -227,7 +243,7 @@ export function createExtension<C extends EditorClient>(props: {
     if (path.isAbsolute(configuredPath)) {
       return configuredPath;
     }
-    const key = `${rootKey(cwd)}\0${configuredPath}`;
+    const key = `${rootKey(cwd, process.platform, identities)}\0${configuredPath}`;
     if (!warnedRelativeServerPaths.has(key)) {
       warnedRelativeServerPaths.add(key);
       window.showWarningMessage(
@@ -248,6 +264,9 @@ export function createExtension<C extends EditorClient>(props: {
     uri: Uri,
     memo: Map<string, ServerLaunchSpec | undefined> = new Map(),
     known: ReadonlyMap<string, ServerLaunchSpec | undefined> = new Map(),
+    identities: ReturnType<
+      typeof createServerRootPathIdentityContext
+    > = createServerRootPathIdentityContext(),
   ): ServerLaunchSpec | undefined {
     if (uri.scheme !== "file") return undefined;
     const folder = workspace.getWorkspaceFolder(uri);
@@ -258,10 +277,14 @@ export function createExtension<C extends EditorClient>(props: {
       known.has(memoKey)
         ? known.get(memoKey)
         : createServerLaunchSpecs(
-            createResolutionCandidates({
-              activeFile: uri.fsPath,
-              activeWorkspaceRoot,
-            }),
+            createResolutionCandidates(
+              {
+                activeFile: uri.fsPath,
+                activeWorkspaceRoot,
+              },
+              identities,
+            ),
+            identities,
           )[0],
     );
   }
@@ -276,11 +299,17 @@ export function createExtension<C extends EditorClient>(props: {
     return createServerExecutable(launcher, candidate);
   }
 
-  function workspaceFolderFor(root: string, index: number): WorkspaceFolder {
+  function workspaceFolderFor(
+    root: string,
+    index: number,
+    identities: ReturnType<typeof createServerRootPathIdentityContext>,
+  ): WorkspaceFolder {
+    const targetKey = rootKey(root, process.platform, identities);
     const folder = workspace.workspaceFolders?.find(
       (candidate) =>
         candidate.uri.scheme === "file" &&
-        path.resolve(candidate.uri.fsPath) === path.resolve(root),
+        rootKey(candidate.uri.fsPath, process.platform, identities) ===
+          targetKey,
     );
     if (folder) {
       return folder;
@@ -299,7 +328,9 @@ export function createExtension<C extends EditorClient>(props: {
    * server cwd is the nearest tsconfig/jsconfig root rather than the document's
    * `src/` directory.
    */
-  function collectResolutionCandidates() {
+  function collectResolutionCandidates(
+    identities?: ReturnType<typeof createServerRootPathIdentityContext>,
+  ) {
     const active = window.activeTextEditor?.document.uri;
     const activeFolder =
       active?.scheme === "file"
@@ -310,11 +341,14 @@ export function createExtension<C extends EditorClient>(props: {
     const workspaceRoots = (workspace.workspaceFolders ?? [])
       .filter((folder) => folder.uri.scheme === "file")
       .map((folder) => folder.uri.fsPath);
-    return createResolutionCandidates({
-      activeFile: active?.scheme === "file" ? active.fsPath : undefined,
-      activeWorkspaceRoot,
-      workspaceRoots,
-    });
+    return createResolutionCandidates(
+      {
+        activeFile: active?.scheme === "file" ? active.fsPath : undefined,
+        activeWorkspaceRoot,
+        workspaceRoots,
+      },
+      identities,
+    );
   }
 
   /**
@@ -386,7 +420,8 @@ export function createExtension<C extends EditorClient>(props: {
       showDiskBackedCommandWarning();
       return;
     }
-    if (!clientEntryForUri(target) && sharedTraceChannel) {
+    const existing = clientEntryForUri(target);
+    if ((!existing || registry?.isUnused(existing)) && sharedTraceChannel) {
       await ensureClientForUri(target, sharedTraceChannel);
     }
     const entry = clientEntryForUri(target);
@@ -453,13 +488,10 @@ export function createExtension<C extends EditorClient>(props: {
     if (!changes) {
       return;
     }
+    const dirty = dirtyDocumentURIs();
     if (
-      commandArgumentsContainDirtyDocument(args) ||
-      workspaceEditChangesTouchDirtyURI(
-        changes,
-        dirtyDocumentURIs(),
-        canonicalDocumentURI,
-      )
+      commandArgumentsContainDirtyURI(args, dirty, canonicalDocumentURI) ||
+      workspaceEditChangesTouchDirtyURI(changes, dirty, canonicalDocumentURI)
     ) {
       showDiskBackedCommandWarning();
       return;
@@ -550,9 +582,26 @@ export function createExtension<C extends EditorClient>(props: {
     traceChannel: LogOutputChannel,
   ): Promise<void> {
     await registry?.enqueue(async () => {
-      const spec = resolveServerLaunchSpecForUri(uri);
-      if (!spec || registry?.find(spec.cwd)) return;
-      await stopClientRoots(rootsToStopForTarget(clientRoots(), spec.cwd));
+      const identities = createServerRootPathIdentityContext();
+      const spec = resolveServerLaunchSpecForUri(
+        uri,
+        undefined,
+        undefined,
+        identities,
+      );
+      if (!spec) return;
+      const existing = registry?.find(spec.cwd);
+      if (existing && !registry?.isUnused(existing)) return;
+      if (!existing) {
+        await stopClientRoots(
+          rootsToStopForTarget(
+            clientRoots(),
+            spec.cwd,
+            process.platform,
+            identities,
+          ),
+        );
+      }
       await startClient(spec, traceChannel, true);
     });
   }
@@ -568,11 +617,26 @@ export function createExtension<C extends EditorClient>(props: {
     fallbackSpecs: readonly ServerLaunchSpec[] = [],
     preferredUri?: Uri,
     retry: boolean = false,
+    excludedRoots: readonly string[] = [],
   ): Promise<void> {
-    const active =
+    const identities = createServerRootPathIdentityContext();
+    const activeCandidate =
       preferredUri && preferredUri.scheme === "file"
         ? { languageId: "", uri: preferredUri }
         : window.activeTextEditor?.document;
+    const active =
+      activeCandidate &&
+      (activeCandidate.uri.scheme !== "file" ||
+        !excludedRoots.some((root) =>
+          isPathInsideRoot(
+            activeCandidate.uri.fsPath,
+            root,
+            process.platform,
+            identities,
+          ),
+        ))
+        ? activeCandidate
+        : undefined;
     const activeUri =
       active && (active.languageId === "" || isSupportedDocument(active))
         ? active.uri
@@ -580,16 +644,24 @@ export function createExtension<C extends EditorClient>(props: {
     const orderedDocuments = documents
       .filter(isSupportedDocument)
       .filter((document) => document.uri.toString() !== activeUri?.toString())
-      .sort((left, right) => left.uri.fsPath.localeCompare(right.uri.fsPath));
+      .sort((left, right) =>
+        left.uri.fsPath < right.uri.fsPath
+          ? -1
+          : left.uri.fsPath > right.uri.fsPath
+            ? 1
+            : 0,
+      );
     const specs = new Map<string, ServerLaunchSpec>();
     const pushSpec = (spec: ServerLaunchSpec | undefined) => {
-      if (spec && !specs.has(spec.id)) {
-        specs.set(spec.id, spec);
+      if (!spec) return;
+      const key = rootKey(spec.cwd, process.platform, identities);
+      if (!specs.has(key)) {
+        specs.set(key, spec.id === key ? spec : { ...spec, id: key });
       }
     };
     const memo = new Map<string, ServerLaunchSpec | undefined>();
     const activeSpec = activeUri
-      ? resolveServerLaunchSpecForUri(activeUri, memo)
+      ? resolveServerLaunchSpecForUri(activeUri, memo, undefined, identities)
       : undefined;
     pushSpec(activeSpec);
     const stands =
@@ -600,13 +672,14 @@ export function createExtension<C extends EditorClient>(props: {
       );
     const known = stands ? discovered : undefined;
     for (const document of orderedDocuments) {
-      pushSpec(resolveServerLaunchSpecForUri(document.uri, memo, known));
+      pushSpec(
+        resolveServerLaunchSpecForUri(document.uri, memo, known, identities),
+      );
     }
     discovered = memo;
     for (const spec of fallbackSpecs) {
       pushSpec(spec);
     }
-    const identities = createServerRootPathIdentityContext();
     const plannedRoots = planNonOverlappingClientRoots(
       [...specs.values()].map((spec) => spec.cwd),
       activeSpec?.cwd,
@@ -714,7 +787,13 @@ export function createExtension<C extends EditorClient>(props: {
   ): Promise<void> {
     await registry?.open({
       id: spec.id,
-      launcher: `${spec.launcher}\0${spec.version}\0${spec.candidate.tsconfig ?? ""}`,
+      // The config is an argument of the server. Its directory is the root, so
+      // the name tells one from another under every spelling of the path.
+      launcher: [
+        spec.launcher,
+        spec.version,
+        path.basename(spec.candidate.tsconfig ?? ""),
+      ].join("\0"),
       root: spec.cwd,
       retry,
       create: () => {
@@ -829,12 +908,16 @@ export function createExtension<C extends EditorClient>(props: {
           const removedFolders = event.removed
             .filter((folder) => folder.uri.scheme === "file")
             .map((folder) => folder.uri.fsPath);
+          const identities = createServerRootPathIdentityContext();
+          const currentRoots = clientRoots();
           const removedRoots: string[] = [];
           for (const folder of event.removed) {
             if (folder.uri.scheme !== "file") continue;
             for (const root of rootsInsideRemovedWorkspace(
-              clientRoots(),
+              currentRoots,
               folder.uri.fsPath,
+              process.platform,
+              identities,
             )) {
               removedRoots.push(root);
             }
@@ -844,7 +927,11 @@ export function createExtension<C extends EditorClient>(props: {
             .filter((folder) => folder.uri.scheme === "file")
             .map((folder) => folder.uri.fsPath);
           const addedSpecs = createServerLaunchSpecs(
-            createResolutionCandidates({ workspaceRoots: addedRoots }),
+            createResolutionCandidates(
+              { workspaceRoots: addedRoots },
+              identities,
+            ),
+            identities,
           );
           await reconcileClientsForDocuments(
             documentsOutsideRoots(workspace.textDocuments, removedFolders),
@@ -852,6 +939,7 @@ export function createExtension<C extends EditorClient>(props: {
             addedSpecs,
             undefined,
             true,
+            removedFolders,
           );
         });
       }),

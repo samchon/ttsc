@@ -16,11 +16,12 @@ import { nextFilesystemTick } from "../../../../utils/src/internal/nextFilesyste
  * 2. Repeat actual tool permission repair without changing its established mode.
  * 3. Require the key of a copied SDK to equal the first, and two missing SDKs to
  *    have keys of their own.
- * 4. Edit, add, rename and delete selected files, checking reads and key changes.
+ * 4. Edit, add, rename and delete selected files. Each change gives another key,
+ *    which a new copy of the changed SDK shares. All but the deletion read.
  *
- * @evidence contracts/testing.md#behavioral-verification computeCacheKey executes the SDK identity owner with a real store and readFile counter. Settled unchanged SDK files read zero bytes again. Each manifest change rereads content and changes the key. Repeated permission repair preserves reuse, and a copy of the SDK shares its key until the original changes.
- * @evidence contracts/testing.md#independent-expectations Literal alpha/bravo contents and authored added/renamed/removed paths distinguish unchanged and changed inputs. Equal bytes build equal binaries wherever the SDK lies, while a root nobody could read proves no content. The adapter counts actual filesystem reads, independently of key construction; no expected digest is computed by production code.
- * @evidence contracts/testing.md#distinguishing-cases Cold and warm identity, repeated tool permission repair, an equal SDK in another place, one missing root asked twice, two different missing roots, content edit, file addition, path rename and deletion. Every change also parts the SDK from its untouched copy. This unit does not claim a POSIX permission transition on Windows or certify compiler execution.
+ * @evidence contracts/testing.md#behavioral-verification computeCacheKey executes the SDK identity owner with a real store and readFile counter. Settled unchanged SDK files read zero bytes again. Each manifest change changes the key, and an edited, added or renamed file is read. Repeated permission repair preserves reuse, and a copy of the SDK shares its key until the original changes.
+ * @evidence contracts/testing.md#independent-expectations Literal alpha/bravo contents and authored added/renamed/removed paths distinguish unchanged and changed inputs. Equal bytes build equal binaries wherever the SDK lies, while a root nobody could read proves no content. The adapter counts actual filesystem reads, independently of key construction. The key of a changed SDK must equal the one of a new copy, for which no digest is recorded, so a kept digest proves nothing by itself.
+ * @evidence contracts/testing.md#distinguishing-cases Cold and warm identity, repeated tool permission repair, an equal SDK in another place, one missing root asked twice, two different missing roots, content edit, file addition, path rename and deletion. The deletion leaves only files that were read before and may read nothing, unlike the other three. Every change also parts the SDK from its untouched copy. This unit does not claim a POSIX permission transition on Windows or certify compiler execution.
  * @evidence contracts/testing.md#execution-ownership The source operations use explicit env.GOROOT and no goBinary; the plugin has no replace directives, so no Go metadata, compiler, native observer or build starts. The read adapter performs actual fs.readFileSync and finally removes only this invocation's allocated tree. Canonical publication owns builder call order and actual compiler connection separately.
  */
 export function test_computecachekey_reuses_goroot_reads_across_owned_manifest_changes(): void {
@@ -203,7 +204,17 @@ export function test_computecachekey_reuses_goroot_reads_across_owned_manifest_c
         const current = key();
         assert.ok(previous, "previous successful key prerequisite");
         assert.notEqual(current, previous, `${name} must change the key`);
-        assert.ok(reads > 0, `${name} must reread selected SDK bytes`);
+        // Every file that a deletion leaves was read before, and its digest can
+        // be recorded (samchon/ttsc#4053).
+        if (name !== "file deletion")
+          assert.ok(reads > 0, `${name} must read selected SDK bytes`);
+        const fresh = path.join(root, "fresh", name, "go-root");
+        fs.cpSync(sdk, fresh, { recursive: true });
+        assert.equal(
+          current,
+          key(fresh),
+          `${name} must give the key of an SDK without recorded digests`,
+        );
         assert.notEqual(
           current,
           key(copy),

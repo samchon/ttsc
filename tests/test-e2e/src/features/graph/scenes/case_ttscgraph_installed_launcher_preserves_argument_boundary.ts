@@ -17,9 +17,9 @@ import {
  * 2. Execute the original two valid project/pretty forms through the real
  *    producer.
  * 3. Contrast missing-install help and ordinary failure, then require real native
- *    help usage/status.
+ *    help to succeed with its usage on stderr.
  *
- * @evidence contracts/testing.md#behavioral-verification Installed view/MCP/dump invalid vectors return status two and owned prefixes while an unavailable executable would instead cause native failure. Two real dump forms return status zero/current declarations and distinct pretty output; dump help retains native status two and stderr usage; missing-install help returns zero/qualified summary and ordinary missing-install dump remains failure one.
+ * @evidence contracts/testing.md#behavioral-verification Installed view/MCP/dump invalid vectors return status two and owned prefixes while an unavailable executable would instead cause native failure. Two real dump forms return status zero/current declarations and distinct pretty output; dump help returns native status zero with its usage on stderr and an empty stdout; missing-install help returns zero/qualified summary and ordinary missing-install dump remains failure one.
  * @evidence contracts/testing.md#independent-expectations Literal status two/zero, NativeTargetControl, project.json and native usage define independent installed outcomes. The source-unit matrix retains all twenty-eight invalid vectors, three exact forwarded argv arrays and native-status23 mapping.
  * @evidence contracts/testing.md#distinguishing-cases Three invalid lanes contrast real accepted separate/equals option forms and true/false pretty behavior; help contrasts project compilation. No Windows-only weakening or POSIX sentinel is used.
  * @evidence contracts/testing.md#execution-ownership Called by test_e2e_graph_native_lifetimes under graph.native-lifetimes (via runCandidateBoundaries), this scene launches an installed copy of the built lib/bin.js beside its platform package holding an actual native copy, and the copy without that package for the missing-install controls; it does not install a packed graph SDK. The authored source namespace unit owns complete portable token/vector/status semantics; these commands own the built launcher/native process connection.
@@ -81,7 +81,8 @@ export async function case_ttscgraph_installed_launcher_preserves_argument_bound
         graphBinary: target.binary,
       });
       if (index === 2) {
-        assert.equal(result.status, 2, result.stderr);
+        assert.equal(result.status, 0, result.stderr);
+        assert.equal(result.stdout, "", "help must not look like a dump");
         assert.match(result.stderr ?? "", /Usage of ttscgraph dump:/u);
         continue;
       }

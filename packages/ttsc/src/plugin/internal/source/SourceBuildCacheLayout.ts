@@ -4,6 +4,7 @@ import path from "node:path";
 
 import { SidecarEnvironment } from "../../../compiler/internal/sharedHost/SidecarEnvironment";
 import { RuntimeFilesystem } from "../../../launcher/internal/runtime/RuntimeFilesystem";
+import { isMissingPathError } from "../../../system/path/isMissingPathError";
 import type { ITtscSourceBuildCachePaths } from "./ITtscSourceBuildCachePaths";
 
 /**
@@ -266,8 +267,7 @@ export namespace SourceBuildCacheLayout {
       try {
         modules = stringCachePath(modules);
       } catch (error) {
-        const code = (error as NodeJS.ErrnoException).code;
-        if (code !== "ENOENT" && code !== "ENOTDIR") throw error;
+        if (!isMissingPathError(error)) throw error;
         throw unsafeWorkspaceCache(
           `ttsc: unsafe node_modules cache owner: ${installation}`,
         );

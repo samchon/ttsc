@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { AUTOMATIC_RULE_GLOBS } from "../internal/adapter-next/AUTOMATIC_RULE_GLOBS";
 import type { INextLikeConfig } from "../internal/adapter-next/INextLikeConfig";
 import { LOADER } from "../internal/adapter-next/LOADER";
@@ -132,21 +133,26 @@ export async function test_next_adapter_does_not_double_register_across_globs():
   // A partial hand wiring is still completed: three extensions are unrouted.
   // Both spellings of it, since samchon/ttsc#1314 asks for the recursive one by
   // name and a guard could recognise `*.ts` while missing `**` + `/*.ts`.
+  const ledger = new TestFailureLedger();
   for (const partial of ["*.ts", "**/*.ts"]) {
-    assert.deepEqual(
-      globs({ turbopack: { rules: { [partial]: { loaders: [LOADER] } } } }),
-      [partial, "*.tsx", "*.mts", "*.cts"],
-      `${partial} must still gain every glob it is missing`,
-    );
+    ledger.row(`partial ${partial}`, () => {
+      assert.deepEqual(
+        globs({ turbopack: { rules: { [partial]: { loaders: [LOADER] } } } }),
+        [partial, "*.tsx", "*.mts", "*.cts"],
+        `${partial} must still gain every glob it is missing`,
+      );
+    });
   }
 
   // Somebody else's loader on the same file set is not this loader running
   // twice, so ttsc still has to be wired.
-  assert.deepEqual(
-    globs({ turbopack: { rules: { "*.{ts,tsx}": { loaders: ["other"] } } } }),
-    ["*.{ts,tsx}", ...AUTOMATIC_RULE_GLOBS],
-    "another loader's glob must not suppress ttsc's own rules",
-  );
+  ledger.row("foreign loader", () => {
+    assert.deepEqual(
+      globs({ turbopack: { rules: { "*.{ts,tsx}": { loaders: ["other"] } } } }),
+      ["*.{ts,tsx}", ...AUTOMATIC_RULE_GLOBS],
+      "another loader's glob must not suppress ttsc's own rules",
+    );
+  });
 
   // The direction that matters most, because getting it wrong is
   // samchon/ttsc#1310 again rather than a double transform: a rule scoped to a
@@ -159,11 +165,13 @@ export async function test_next_adapter_does_not_double_register_across_globs():
     "generated.ts",
     "*.d.ts",
   ]) {
-    assert.deepEqual(
-      globs({ turbopack: { rules: { [scoped]: { loaders: [LOADER] } } } }),
-      [scoped, ...AUTOMATIC_RULE_GLOBS],
-      `a rule scoped by ${scoped} must not suppress the project-wide rules`,
-    );
+    ledger.row(`scoped ${scoped}`, () => {
+      assert.deepEqual(
+        globs({ turbopack: { rules: { [scoped]: { loaders: [LOADER] } } } }),
+        [scoped, ...AUTOMATIC_RULE_GLOBS],
+        `a rule scoped by ${scoped} must not suppress the project-wide rules`,
+      );
+    });
   }
 
   // And the supported shapes. Each names every file with the
@@ -180,24 +188,28 @@ export async function test_next_adapter_does_not_double_register_across_globs():
       (glob) => !covered.includes(glob.slice(2)),
     );
     const loader = LOADER_FORMS[index % LOADER_FORMS.length];
-    assert.deepEqual(
-      globs({ turbopack: { rules: { [wide]: { loaders: [loader] } } } }),
-      [wide, ...missing],
-      `${wide} with ${JSON.stringify(loader)} must suppress exactly ${covered.join(", ")}`,
-    );
+    ledger.row(`wide ${wide}`, () => {
+      assert.deepEqual(
+        globs({ turbopack: { rules: { [wide]: { loaders: [loader] } } } }),
+        [wide, ...missing],
+        `${wide} with ${JSON.stringify(loader)} must suppress exactly ${covered.join(", ")}`,
+      );
+    });
   }
 
-  assert.deepEqual(
-    globs({
-      turbopack: {
-        rules: {
-          "*.{ts,tsx}": { condition: "browser", loaders: [LOADER] },
+  ledger.row("conditional rule", () => {
+    assert.deepEqual(
+      globs({
+        turbopack: {
+          rules: {
+            "*.{ts,tsx}": { condition: "browser", loaders: [LOADER] },
+          },
         },
-      },
-    }),
-    ["*.{ts,tsx}", ...AUTOMATIC_RULE_GLOBS],
-    "conditional coverage under an alternate glob must suppress nothing",
-  );
+      }),
+      ["*.{ts,tsx}", ...AUTOMATIC_RULE_GLOBS],
+      "conditional coverage under an alternate glob must suppress nothing",
+    );
+  });
 
   // Everything the guard does not recognise keeps all wrapper rules.
   // `{src/,}*.ts` is why recognition is an exact set and not a predicate: set
@@ -207,10 +219,13 @@ export async function test_next_adapter_does_not_double_register_across_globs():
   // unmeasured brace shapes beside it would have been accepted by that same
   // predicate on the same kind of reasoning (samchon/ttsc#1319).
   for (const refused of REFUSED_GLOBS) {
-    assert.deepEqual(
-      globs({ turbopack: { rules: { [refused]: { loaders: [LOADER] } } } }),
-      [refused, ...AUTOMATIC_RULE_GLOBS],
-      `${refused} is not a measured project-wide spelling, so it must suppress nothing`,
-    );
+    ledger.row(`refused ${refused}`, () => {
+      assert.deepEqual(
+        globs({ turbopack: { rules: { [refused]: { loaders: [LOADER] } } } }),
+        [refused, ...AUTOMATIC_RULE_GLOBS],
+        `${refused} is not a measured project-wide spelling, so it must suppress nothing`,
+      );
+    });
   }
+  ledger.throwIfFailed("next adapter glob deduplication rows failed");
 }

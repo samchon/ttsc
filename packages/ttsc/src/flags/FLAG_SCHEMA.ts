@@ -495,15 +495,7 @@ export const FLAG_SCHEMA: readonly FlagSpec[] = [
   {
     name: "--tsgo-args",
     kind: "value",
-    subcommands: [
-      "ttsc",
-      "build",
-      "check",
-      "fix",
-      "format",
-      "prepare",
-      "clean",
-    ],
+    subcommands: ["build", "check", "fix", "format"],
     consumedBy: ["host", "lint"],
     description:
       "JSON-encoded tsgo passthrough argv (internal: accepted by ttsc's own hosts; the launcher forwards it in TTSC_TSGO_ARGS).",

@@ -9,5 +9,6 @@ export * from "./bootTtsc";
 export * from "./BootTtscWorkerTerminationError";
 export * from "./createMemFS";
 export * from "./MemFSError";
+export * from "./normalizeVirtualPath";
 export * from "./parseResult";
 export * from "./structures/index";

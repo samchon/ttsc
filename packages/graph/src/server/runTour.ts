@@ -2,20 +2,23 @@ import { TtscGraphMemory } from "../model/TtscGraphMemory";
 import { TtscGraphReadonly } from "../model/TtscGraphReadonly";
 import { ITtscGraphDetails } from "../structures/ITtscGraphDetails";
 import { ITtscGraphEdge } from "../structures/ITtscGraphEdge";
-import { ITtscGraphEntrypoints } from "../structures/ITtscGraphEntrypoints";
 import { ITtscGraphEvidence } from "../structures/ITtscGraphEvidence";
 import { ITtscGraphNext } from "../structures/ITtscGraphNext";
 import { ITtscGraphNode as NodeShape } from "../structures/ITtscGraphNode";
 import { ITtscGraphTour } from "../structures/ITtscGraphTour";
 import { ITtscGraphTrace } from "../structures/ITtscGraphTrace";
+import { EntryHandles } from "./EntryHandles";
+import { SymbolNotation } from "./SymbolNotation";
+import { edgeRoles } from "./edgeRoles";
 import { exportFanIn } from "./exportSurface";
 import { identifierWords } from "./identifierWords";
 import { isSupportPath, isTestPath } from "./pathPolicy";
 import { resolveGraphHandle } from "./resolveHandle";
 import { IRunnerOutput, resultNext } from "./resultNext";
 import { decoratorsOf, docOf, runDetails, signatureOf } from "./runDetails";
-import { runEntrypoints } from "./runEntrypoints";
 import { hasDeclarationBody, runTrace } from "./runTrace";
+import { searchTerms } from "./searchTerms";
+import { boundLimit } from "./serverMetrics";
 
 type ITtscGraphNode = TtscGraphReadonly<NodeShape>;
 
@@ -53,13 +56,6 @@ const MAX_READ_NEXT = 14;
 const FLOW_OVERLAP = 0.6;
 const TOUR_TRACE_MAX_DEPTH = 6;
 const TOUR_TRACE_MAX_NODES = 18;
-const STRUCTURAL_KINDS = new Set<string>(["contains", "exports"]);
-const EXECUTION_KINDS = new Set<string>([
-  "calls",
-  "instantiates",
-  "accesses",
-  "renders",
-]);
 const TOUR_SEED_KINDS = new Set<ITtscGraphNode["kind"]>([
   "class",
   "function",
@@ -75,13 +71,13 @@ const TOUR_SEED_KINDS = new Set<ITtscGraphNode["kind"]>([
  * and answer anchors without reading or embedding source bodies.
  *
  * @evidence contracts/common.md#principled-implementation The tour combines bounded execution traces and graph-derived ranking; named seeds and graph-selected seeds retain separate shares rather than treating identifier matches as question coverage.
- * @evidence contracts/common.md#clear-and-simple-design Existing entrypoint, trace and detail operations own their projections; this composer owns seed selection, flow overlap and orientation anchors.
+ * @evidence contracts/common.md#clear-and-simple-design EntryHandles, trace and detail operations own their projections; this composer owns seed selection, flow overlap and orientation anchors.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Ranking is an explicit heuristic over graph facts, not a fabricated completeness claim or a lexical patch for the user's question.
  * @evidence contracts/common.md#meaningful-documentation Native prose names the composition and body-free output; centrality documentation states the implemented heuristic rather than claiming PageRank.
  * @evidence contracts/performance.md#efficient-algorithms Centrality scans graph candidates once, with per-candidate reach limited to four levels and not deepened once 400 nodes have been seen, so a single dense level can exceed 400 and the reach work is bounded by depth rather than by that budget; sorting costs O(V log V), while returned flows have fixed seed and trace budgets.
  * @evidence contracts/performance.md#reuse-equivalent-work Centrality is shared through a WeakMap keyed by the owned frozen graph generation; a new graph computes its own ranks, while request-specific query alignment remains separate.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Cached rank maps remain reachable only while their graph key is reachable; request-local candidate sets and bounded flows are returned or released at completion.
- * @evidenceExclude contracts/portability.md#os-neutral-implementation composes in-memory runners; its only source reads go through graph.source.
+ * @evidenceExclude contracts/portability.md#os-neutral-implementation composes in-memory runners; no file, path or process.
  */
 export function runTour(
   graph: TtscGraphMemory,
@@ -95,13 +91,9 @@ export function runTour(
   // to make -- it read the question -- and the server used to make it instead,
   // with a list of sixty-eight words it happened to think were filler.
   const terms = queryTermsOf(graph, props.reinterpretations);
-  const limit = bound(props.limit, DEFAULT_LIMIT, 1, MAX_LIMIT);
-  const entry = runEntrypoints(graph, {
-    type: "entrypoints",
-    query,
-    limit,
-    neighbors: 1,
-  }).result;
+  const limit = boundLimit(props.limit, DEFAULT_LIMIT, 1, MAX_LIMIT);
+  const entry = EntryHandles.of(graph, query, limit);
+  const explicitHandle = hasExplicitSymbolHandle(graph, query);
   const rankedSeeds = rankTourSeedItems(graph, terms);
   const rankedNamedSeeds =
     named.size === 0
@@ -110,7 +102,7 @@ export function runTour(
   const seeds = tourSeedsOf(
     graph,
     entry,
-    query,
+    explicitHandle,
     limit,
     rankedSeeds,
     rankedNamedSeeds,
@@ -157,7 +149,7 @@ export function runTour(
     tourSeedsOf(
       graph,
       entry,
-      query,
+      explicitHandle,
       limit * FLOW_SEED_CANDIDATES,
       rankedSeeds,
       rankedNamedSeeds,
@@ -173,8 +165,7 @@ export function runTour(
       maxDepth: TOUR_TRACE_MAX_DEPTH,
       maxNodes: TOUR_TRACE_MAX_NODES,
     }).result;
-    const start = trace.start;
-    if (start === undefined) continue;
+    const start = trace.start!;
     const { kept: hops, demotable } = tourHops(graph, trace.hops);
     if (hops.length === 0) {
       // Held back under the same rule the published path uses: a candidate that
@@ -242,7 +233,9 @@ export function runTour(
       nearby: nearby.slice(0, MAX_NEARBY),
       tests: tests.slice(0, MAX_TESTS),
       answerAnchors,
-      ...(entry.truncated ||
+      // The mark speaks of the tour's own lists. What the question matched is
+      // not one of them.
+      ...(rankedSeeds.some((item) => !seedIds.includes(item.node.id)) ||
       primaryFlow.some((flow) => flow.truncated === true) ||
       nearby.length > MAX_NEARBY ||
       tests.length > MAX_TESTS
@@ -335,8 +328,8 @@ function namedNodesOf(
 
 function tourSeedsOf(
   graph: TtscGraphMemory,
-  entry: ITtscGraphEntrypoints,
-  query: string,
+  entry: EntryHandles.IHandles,
+  explicitHandle: boolean,
   limit: number,
   rankedSeeds: readonly IRankedTourSeed[],
   rankedNamedSeeds: readonly IRankedTourSeed[] | undefined,
@@ -362,7 +355,7 @@ function tourSeedsOf(
     const mentioned = mention.node ?? mention.candidates?.[0];
     add(mentioned === undefined ? undefined : graph.node(mentioned.id));
   }
-  if (hasExplicitSymbolHandle(query)) {
+  if (explicitHandle) {
     for (const hit of entry.hits) add(graph.node(hit.id));
   }
   // The symbols the caller named get seats, and the graph's own centre keeps the
@@ -513,6 +506,9 @@ function flowStartOf(node: ITtscGraphTrace.INode): ITtscGraphTour.INode {
  * part of the project is being asked about, while matching a hundred
  * identifiers. Whole-word equality is not enough to drop them, so a term the
  * project name contains goes too.
+ *
+ * One or two letters of an alphabet say too little to rank by. In a script
+ * without case, such as Korean or Japanese, they are a whole word.
  */
 function queryTermsOf(
   graph: TtscGraphMemory,
@@ -521,13 +517,15 @@ function queryTermsOf(
   const project = graph.project.toLowerCase();
   const out: string[] = [];
   for (const name of names) {
-    for (const term of identifierWords(name)) {
-      if (term.length <= 2 || project.includes(term)) continue;
+    for (const term of searchTerms(graph, name)) {
+      if (SHORT_TERM.test(term) || project.includes(term)) continue;
       if (!out.includes(term)) out.push(term);
     }
   }
   return out;
 }
+
+const SHORT_TERM = /^\P{Lo}{1,2}$/u;
 
 interface IRankedTourSeed {
   node: ITtscGraphNode;
@@ -564,11 +562,15 @@ function rankTourSeedItems(
       matched = matchedQueryTerms(node, terms, termStems, termHeads);
       let fileMatches = fileTermMatches!.get(node.file);
       if (fileMatches === undefined) {
-        fileMatches = matchedTerms(
-          identifierWords(node.file),
-          terms,
-          termStems,
-        ).size;
+        const fileWords = identifierWords.matching(
+          node.file,
+          node.file.toLowerCase(),
+          termHeads,
+        );
+        fileMatches =
+          fileWords.length === 0
+            ? 0
+            : matchedTerms(fileWords, terms, termStems).size;
         fileTermMatches!.set(node.file, fileMatches);
       }
       matchScore = matched.size * 8 + fileMatches * 2;
@@ -594,9 +596,6 @@ const REACH_DEPTH = 4;
  * check runs between levels, so one level may add more than this budget.
  */
 const REACH_NODE_BUDGET = 400;
-/** Invocation: the edges that mean "this makes that run". */
-const INVOKE_KINDS = new Set<string>(["calls", "instantiates", "renders"]);
-const DISPATCH_KINDS = new Set<string>(["overrides", "implements"]);
 
 const centralityCache = new WeakMap<TtscGraphMemory, Map<string, number>>();
 
@@ -633,10 +632,25 @@ function computeCentrality(graph: TtscGraphMemory): Map<string, number> {
     if (node.external || node.ignored) return false;
     let cached = productionFileCache.get(node.file);
     if (cached === undefined) {
-      cached = !isTestPath(node.file) && !isNoisePath(node.file);
+      cached = !isTestPath(node.file) && !isSupportPath(node.file);
       productionFileCache.set(node.file, cached);
     }
     return cached;
+  };
+
+  const exportFanInCache = new Map<string, number>();
+  const cachedExportFanIn = (id: string): number => {
+    let value = exportFanInCache.get(id);
+    if (value === undefined) {
+      value = exportFanIn(graph, id);
+      exportFanInCache.set(id, value);
+    }
+    return value;
+  };
+  const publicFanIn = (id: string): number => {
+    const own = cachedExportFanIn(id);
+    const owner = ownerOf(graph, id);
+    return owner === undefined ? own : Math.max(own, cachedExportFanIn(owner));
   };
 
   const invokedCache = new Map<string, string[]>();
@@ -645,7 +659,7 @@ function computeCentrality(graph: TtscGraphMemory): Map<string, number> {
     if (cached !== undefined) return cached;
     const out: string[] = [];
     for (const edge of graph.outgoing(id)) {
-      if (INVOKE_KINDS.has(edge.kind)) out.push(edge.to);
+      if (edgeRoles[edge.kind].invocation) out.push(edge.to);
     }
     // Whether the declaration has a body is a declaration fact, not an edge
     // count. A concrete method that returns a literal, does local arithmetic or
@@ -656,7 +670,7 @@ function computeCentrality(graph: TtscGraphMemory): Map<string, number> {
     const node = graph.node(id);
     if (node !== undefined && !hasDeclarationBody(graph, node)) {
       for (const edge of graph.incoming(id)) {
-        if (DISPATCH_KINDS.has(edge.kind)) out.push(edge.from);
+        if (edgeRoles[edge.kind].implementation) out.push(edge.from);
       }
     }
     invokedCache.set(id, out);
@@ -676,8 +690,8 @@ function computeCentrality(graph: TtscGraphMemory): Map<string, number> {
       for (const current of frontier) {
         for (const to of invoked(current)) {
           if (seen.has(to)) continue;
-          const target = graph.node(to);
-          if (target === undefined || !production(target)) continue;
+          const target = graph.node(to)!;
+          if (!production(target)) continue;
           seen.add(to);
           files.add(target.file);
           next.push(to);
@@ -693,11 +707,11 @@ function computeCentrality(graph: TtscGraphMemory): Map<string, number> {
   const candidates: { id: string; surface: number; fanIn: number }[] = [];
   for (const node of graph.nodes) {
     if (!production(node)) continue;
-    const surface = publicFanIn(graph, node.id);
+    const surface = publicFanIn(node.id);
     if (surface <= 0) continue;
     let fanIn = 0;
     for (const edge of graph.incoming(node.id)) {
-      if (!INVOKE_KINDS.has(edge.kind)) continue;
+      if (!edgeRoles[edge.kind].invocation) continue;
       const caller = graph.node(edge.from);
       if (caller !== undefined && production(caller)) fanIn++;
     }
@@ -758,12 +772,20 @@ function isTourSeed(graph: TtscGraphMemory, node: ITtscGraphNode): boolean {
   return (
     node.closure !== true &&
     TOUR_SEED_KINDS.has(node.kind) &&
-    (node.kind !== "property" || executionDegree(graph, node.id).out > 0) &&
+    (node.kind !== "property" || hasOutgoingExecution(graph, node.id)) &&
     !node.external &&
     !node.ignored &&
     node.evidence !== undefined &&
-    !isNoisePath(node.file)
+    !isSupportPath(node.file)
   );
+}
+
+function hasOutgoingExecution(graph: TtscGraphMemory, id: string): boolean {
+  for (const edge of graph.outgoing(id)) {
+    if (edgeRoles[edge.kind].execution && !touchesClosure(graph, edge.to))
+      return true;
+  }
+  return false;
 }
 
 function flowSeedIdsOf(seeds: ITtscGraphNode[]): string[] {
@@ -780,17 +802,11 @@ function flowSeedIdsOf(seeds: ITtscGraphNode[]): string[] {
  * contained in a longer one counts as told, which is what a sibling entry
  * (`parse` beside `safeParse`) actually is.
  *
- * Neither side matches when it is empty, and the two are empty for different
- * reasons. An empty CANDIDATE reached nothing, so it is not a flow at all and
- * the caller settles it before asking here. An empty TOLD would mean the tour
- * had published a flow that reached nothing; it cannot now, and while it could,
- * this function reported every later candidate as a synonym of that emptiness.
- * One directly self-recursive function — a retry loop, a tree walk, a parser's
- * descent — produced exactly that set, and the tour lost every real flow ranked
- * after it.
+ * Neither side may be empty. A candidate that reached nothing, as of one
+ * directly self-recursive function, is no flow, and the caller settles that
+ * before asking here. Told, it would make every later flow its synonym.
  */
 function overlaps(candidate: Set<string>, told: Set<string>): boolean {
-  if (candidate.size === 0 || told.size === 0) return false;
   const smaller = candidate.size <= told.size ? candidate : told;
   const larger = smaller === candidate ? told : candidate;
   let shared = 0;
@@ -802,7 +818,7 @@ function isTourTraceNode(
   graph: TtscGraphMemory,
   node: ITtscGraphTrace.INode,
 ): boolean {
-  return graph.node(node.id)?.closure !== true && !isNoisePath(node.file);
+  return graph.node(node.id)?.closure !== true && !isSupportPath(node.file);
 }
 
 /**
@@ -865,9 +881,8 @@ function isTourHop(graph: TtscGraphMemory, hop: ITtscGraphTrace.IHop): boolean {
     to !== undefined &&
     from.closure !== true &&
     to.closure !== true &&
-    !STRUCTURAL_KINDS.has(hop.kind) &&
-    !isNoisePath(from.file) &&
-    !isNoisePath(to.file)
+    !isSupportPath(from.file) &&
+    !isSupportPath(to.file)
   );
 }
 
@@ -928,35 +943,22 @@ function executionDegree(
   let incoming = 0;
   let outgoing = 0;
   for (const edge of graph.outgoing(id))
-    if (EXECUTION_KINDS.has(edge.kind) && !touchesClosure(graph, edge.to))
+    if (edgeRoles[edge.kind].execution && !touchesClosure(graph, edge.to))
       outgoing++;
   for (const edge of graph.incoming(id))
-    if (EXECUTION_KINDS.has(edge.kind) && !touchesClosure(graph, edge.from))
+    if (edgeRoles[edge.kind].execution && !touchesClosure(graph, edge.from))
       incoming++;
   return { in: incoming, out: outgoing };
 }
 
 /**
- * How many modules put a symbol on the wire — counting the one that owns it.
+ * Find the non-file declaration that contains this member, if any.
  *
- * A method is not exported; its class is. `Observable.subscribe` and
- * `ZodType.parse` carry an export fan-in of zero, because nothing re-exports a
- * member: what a package publishes is `Observable`, and calling `subscribe` on
- * it is what publishing `Observable` was for. Scored on its own fan-in, the
- * public method a whole library exists to be called through ranks below every
- * loose function beside it, and a list of English verbs — `parse`, `subscribe`,
- * `render` — was what used to put it back.
- *
- * A member inherits the surface of what contains it. That is an edge the graph
- * already draws, and it says the same thing in a codebase whose classes are
- * named in Japanese.
+ * A member inherits the export surface of what contains it (e.g., a method
+ * inherits its class's `exportFanIn`). `computeCentrality` caches `exportFanIn`
+ * per owner so scanning M methods on one class visits the class's incoming
+ * export edges once.
  */
-function publicFanIn(graph: TtscGraphMemory, id: string): number {
-  const own = exportFanIn(graph, id);
-  const owner = ownerOf(graph, id);
-  return owner === undefined ? own : Math.max(own, exportFanIn(graph, owner));
-}
-
 function ownerOf(graph: TtscGraphMemory, id: string): string | undefined {
   for (const edge of graph.incoming(id)) {
     if (edge.kind !== "contains") continue;
@@ -1139,10 +1141,12 @@ function isPrivateLike(node: ITtscGraphNode): boolean {
   return name.startsWith("_") || name.includes("._");
 }
 
-function hasExplicitSymbolHandle(query: string): boolean {
+function hasExplicitSymbolHandle(
+  graph: TtscGraphMemory,
+  query: string,
+): boolean {
   return (
-    /`[^`]+`/.test(query) ||
-    /\b[A-Za-z_$][\w$]*\.[A-Za-z_$][\w$]*\b/.test(query)
+    /`[^`]+`/.test(query) || SymbolNotation.dotted(graph, query).length !== 0
   );
 }
 
@@ -1158,10 +1162,6 @@ function sharedPathDepth(a: string, b: string): number {
   )
     shared++;
   return shared;
-}
-
-function isNoisePath(file: string): boolean {
-  return isSupportPath(file);
 }
 
 /**
@@ -1338,9 +1338,8 @@ function uniqueIds(ids: string[]): string[] {
 
 function anchorFromNode(
   reason: string,
-  node: ITtscGraphTour.INode | ITtscGraphTrace.INode | undefined,
+  node: ITtscGraphTour.INode | ITtscGraphTrace.INode,
 ): ITtscGraphTour.IAnchor[] {
-  if (node === undefined) return [];
   const span =
     "sourceSpan" in node && node.sourceSpan !== undefined
       ? node.sourceSpan
@@ -1390,14 +1389,4 @@ function uniqueAnchors(
     out.push(anchor);
   }
   return out;
-}
-
-function bound(
-  value: number | undefined,
-  fallback: number,
-  min: number,
-  max: number,
-): number {
-  const n = value === undefined || !Number.isFinite(value) ? fallback : value;
-  return Math.max(min, Math.min(max, Math.floor(n)));
 }

@@ -3,7 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { Worker } from "node:worker_threads";
 
-import { ProcessIdentity } from "./ProcessIdentity";
+import type { LockFiles } from "../system/lock/LockFiles";
+import { ProcessIdentity } from "../system/process/ProcessIdentity";
 
 /**
  * How the holder of a fenced directory lock shows that it still lives, and how
@@ -26,9 +27,11 @@ import { ProcessIdentity } from "./ProcessIdentity";
  *   machine that slept does not end a live holder.
  *
  * An empty or missing file promises no signs: the holder is an earlier version,
- * or it could not start its thread. Its lock is given up on another process
- * table only once its last trace is {@link UNSIGNED_AGE_MS} old by the clock of
- * the filesystem that holds it.
+ * it could not start its thread, or it ended before it wrote the file. Its lock
+ * is given up on another process table only once its last trace is
+ * {@link UNSIGNED_AGE_MS} old by the clock of the filesystem that holds it. Work
+ * that may run twice does not wait for that: there the silence of the traces
+ * counts like the silence of the signs.
  *
  * A stopped or blocked holder on another process table cannot be told from an
  * ended one. If it continues after its lock was taken, the lock's own fence
@@ -42,7 +45,7 @@ import { ProcessIdentity } from "./ProcessIdentity";
  * its own and publishes them by a rename.
  *
  * @evidence contracts/common.md#principled-implementation Within a process table the kernel answers, by start time or by an exclusively opened file it frees with the process; across tables only the holder's own signs, watched by the waiter itself, end a wait.
- * @evidence contracts/common.md#clear-and-simple-design One file per held generation carries both proofs, and one namespace owns its creation, renewal, observation and removal for the plugin and the dependency lock.
+ * @evidence contracts/common.md#clear-and-simple-design One file per held generation carries both proofs, and one namespace owns its creation, renewal, observation and removal for every directory lock.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Missing files, refused opens and an unproven silence all keep the holder; no clock of another host is compared.
  * @evidence contracts/common.md#meaningful-documentation The prose states each proof, the promise a nonempty file makes, the two limits and what happens to a holder that was only stopped.
  * @evidence contracts/portability.md#os-neutral-implementation Exclusive opening uses libuv's documented flag where the platform has it; elsewhere the record's start time decides, and the renewal works through Node's file times everywhere.
@@ -80,6 +83,10 @@ export namespace LockHolder {
    *
    * @param lockDir The lock's directory.
    * @param generation The generation this process holds.
+   * @param options.beatMs The time between two signs.
+   * @param options.files The operations on the file.
+   * @param options.repeat Starts the renewal and returns what ends it. The
+   *   timer of the default keeps no process alive.
    * @evidence contracts/common.md#principled-implementation The first sign covers all work shorter than the silence that ends a holder, and the event loop covers a holder that lets it run; work that blocks the loop longer is sustained by its caller or accepts to lose the lock.
    * @evidence contracts/common.md#clear-and-simple-design Create the file, promise signs, and arrange their renewal.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A refused file leaves no promise behind instead of an unkept one.
@@ -89,10 +96,23 @@ export namespace LockHolder {
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each generation needs its own signs.
    * @evidence contracts/performance.md#bound-retention-and-release-resources One descriptor and one unreferenced timer stay until {@link drop}, and end with the process otherwise.
    */
-  export function hold(lockDir: string, generation: string): void {
+  export function hold(
+    lockDir: string,
+    generation: string,
+    options: {
+      beatMs?: number;
+      files?: LockFiles;
+      repeat?: (beat: () => void, milliseconds: number) => () => void;
+    } = {},
+  ): void {
+    const {
+      beatMs = RENEWAL_MS,
+      files = fs,
+      repeat = repeatInterval,
+    } = options;
     let descriptor: number;
     try {
-      descriptor = fs.openSync(
+      descriptor = files.openSync(
         holderFile(lockDir, generation),
         fs.constants.O_RDWR |
           fs.constants.O_CREAT |
@@ -102,18 +122,17 @@ export namespace LockHolder {
     } catch {
       return;
     }
-    const timer = setInterval(() => {
+    const stop = repeat(() => {
       try {
         const now = new Date();
-        fs.futimesSync(descriptor, now, now);
+        files.futimesSync(descriptor, now, now);
       } catch {
         // The next interval tries again.
       }
-    }, RENEWAL_MS);
-    timer.unref();
-    held.set(generation, { descriptor, stop: () => clearInterval(timer) });
+    }, beatMs);
+    held.set(generation, { beatMs, descriptor, files, stop });
     try {
-      fs.writeSync(descriptor, "signs\n");
+      files.writeSync(descriptor, "signs\n");
     } catch {
       // An empty file promises nothing.
     }
@@ -141,17 +160,17 @@ export namespace LockHolder {
   export function sustain(
     lockDir: string,
     generation: string,
-    start: (file: string) => (() => void) | undefined = renew,
+    start: (file: string, beatMs: number) => (() => void) | undefined = renew,
   ): void {
     const own = held.get(generation);
     if (own === undefined || own.sustained === true) return;
     own.sustained = true;
     own.stop();
-    const stop = start(holderFile(lockDir, generation));
+    const stop = start(holderFile(lockDir, generation), own.beatMs);
     own.stop = stop ?? (() => undefined);
     if (stop === undefined)
       try {
-        fs.ftruncateSync(own.descriptor);
+        own.files.ftruncateSync(own.descriptor);
       } catch {
         // The file keeps a promise that only the length of the work can break.
       }
@@ -176,7 +195,7 @@ export namespace LockHolder {
     held.delete(generation);
     own.stop();
     try {
-      fs.closeSync(own.descriptor);
+      own.files.closeSync(own.descriptor);
     } catch {
       // Closed already.
     }
@@ -195,11 +214,15 @@ export namespace LockHolder {
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Removal is an effect.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Frees the descriptor, the thread, the file and the waiter's own memory of the lock.
    */
-  export function drop(lockDir: string, generation: string): void {
+  export function drop(
+    lockDir: string,
+    generation: string,
+    files: LockFiles = fs,
+  ): void {
     stop(generation);
     watched.delete(lockDir);
     try {
-      fs.rmSync(holderFile(lockDir, generation), { force: true });
+      files.rmSync(holderFile(lockDir, generation), { force: true });
     } catch {
       // It names a generation nobody can hold again.
     }
@@ -212,33 +235,87 @@ export namespace LockHolder {
    * @param props.lockDir The lock's directory.
    * @param props.generation The generation it holds.
    * @param props.owner Its owner record, with the `held` member the record had.
+   *   Without a usable record nobody can be asked, so the holder is judged like
+   *   one on another process table.
    * @param props.traces Files the holder wrote, the owner record first. Only a
-   *   holder that promised no signs is judged by their age.
+   *   holder that promised no signs is judged by them.
    * @param props.now A steady or wall clock in milliseconds.
-   * @evidence contracts/common.md#principled-implementation Absence decides first, then the freed file for a reused pid; only a holder on another process table is judged by silence, and only by silence this process saw itself.
+   * @param props.silence How long a holder that promised signs may show none.
+   *   `alsoLocal` ends by it a holder this process can ask as well, and one
+   *   that promised no signs and changes none of its traces. Only a lock whose
+   *   wrong takeover costs no more than repeated work may allow that.
+   * @param props.files The operations on the files.
+   * @evidence contracts/common.md#principled-implementation Absence decides first, then the freed file for a reused pid; silence judges a holder nobody here can ask, and another one only where the lock allows it, and only silence this process saw itself counts.
    * @evidence contracts/common.md#clear-and-simple-design The observation of the recorded process selects one of three proofs, and the answer carries its reason for the caller's message.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Every inconclusive answer keeps the holder, and a changed sign starts the watch anew.
    * @evidence contracts/common.md#meaningful-documentation The parameters state what each fact is used for.
    * @evidence contracts/portability.md#os-neutral-implementation Any refusal to open the file keeps the holder, whatever code the platform gives.
-   * @evidence contracts/performance.md#efficient-algorithms A remote poll reads one sign. An unsigned holder adds one stat per trace and one filesystem clock probe, at most once per renewal interval while kept.
+   * @evidence contracts/performance.md#efficient-algorithms A remote poll reads one sign. An unsigned holder adds one stat per trace, and where only its age ends it one filesystem clock probe, at most once per renewal interval while kept.
    * @evidence contracts/performance.md#reuse-equivalent-work Only a decision to wait can carry over, for one renewal interval under the same sign. Reclamation always requires fresh evidence.
    * @evidence contracts/performance.md#bound-retention-and-release-resources One small watch per lock directory held on another process table, until the lock changes hands here or the process ends.
    */
   export function ended(props: {
     lockDir: string;
     generation: string;
-    owner: ProcessIdentity.IOwner & { held?: boolean };
+    owner?: ProcessIdentity.IOwner & { held?: boolean };
     traces: readonly string[];
     now?: number;
+    silence?: { ms: number; alsoLocal?: true };
+    files?: LockFiles;
   }): string | undefined {
-    const { result } = ProcessIdentity.observe(props.owner);
+    const { files = fs, now = performance.now(), owner } = props;
+    const result = owner && ProcessIdentity.observe(owner).result;
     if (result === "absent") return "is no longer running";
     const file = holderFile(props.lockDir, props.generation);
-    if (result === "remote")
-      return silence(props.lockDir, file, props.traces, props.now);
-    return props.owner.held === true && isFree(file)
-      ? "is no longer running"
-      : undefined;
+    const askable = result !== undefined && result !== "remote";
+    if (askable && owner?.held === true && isFree(file, files))
+      return "is no longer running";
+    if (askable && props.silence?.alsoLocal !== true) return undefined;
+    const reason = silence({
+      alsoUnsigned: props.silence?.alsoLocal === true,
+      file,
+      files,
+      limitMs: props.silence?.ms ?? SILENCE_MS,
+      lockDir: props.lockDir,
+      now,
+      traces: props.traces,
+    });
+    return reason !== undefined && result === "remote"
+      ? `belongs to another process table and ${reason}`
+      : reason;
+  }
+
+  /**
+   * Whether the last sign or trace of a holder is older than `ageMs` by the
+   * clock of the filesystem that holds them, which a file written now tells.
+   *
+   * This compares two dates and watches nothing. Only a lock whose wrong
+   * takeover costs no more than repeated work may be taken for it, and only at
+   * an age beyond any work under it.
+   *
+   * @param traces Files the holder wrote, besides its signs.
+   * @evidence contracts/common.md#principled-implementation One filesystem dates both files, so no clocks of two hosts are compared.
+   * @evidence contracts/common.md#clear-and-simple-design The answer needs one look, for a collector that does not wait.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Without any dated trace, or when the clock cannot be asked, the holder is kept.
+   * @evidence contracts/common.md#meaningful-documentation The prose states which locks may use the answer and at what age.
+   * @evidence contracts/portability.md#os-neutral-implementation Modification times are read through Node on every system.
+   * @evidence contracts/performance.md#efficient-algorithms One stat for each trace, and one file that is written and removed.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Age changes with time.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The file that tells the clock is removed before the answer.
+   */
+  export function forgotten(
+    lockDir: string,
+    generation: string,
+    traces: readonly string[],
+    ageMs: number,
+    files: LockFiles = fs,
+  ): boolean {
+    return isOutlived(
+      lockDir,
+      [holderFile(lockDir, generation), ...traces],
+      ageMs,
+      files,
+    );
   }
 }
 
@@ -267,10 +344,19 @@ const SHARED =
 /** The files this process holds, by generation, and what ends their renewal. */
 const held = new Map<
   string,
-  { descriptor: number; stop: () => void; sustained?: boolean }
+  {
+    beatMs: number;
+    descriptor: number;
+    files: LockFiles;
+    stop: () => void;
+    sustained?: boolean;
+  }
 >();
 
-/** What this process saw of a holder on another process table, by lock. */
+/** Maximum abandoned lock directories retained in `watched`. */
+const MAX_WATCHED = 256;
+
+/** What this process saw of a holder it judges by silence, by lock. */
 const watched = new Map<
   string,
   { sign: string; at: number; silentMs: number; keptAt?: number }
@@ -280,42 +366,70 @@ function holderFile(lockDir: string, generation: string): string {
   return path.join(lockDir, `holder-${generation}`);
 }
 
+/** Renew from the event loop, with a timer that keeps no process alive. */
+function repeatInterval(beat: () => void, milliseconds: number): () => void {
+  const timer = setInterval(beat, milliseconds);
+  timer.unref();
+  return () => clearInterval(timer);
+}
+
 /** Whether nobody holds the file. Any refusal, also a missing file, is no. */
-function isFree(file: string): boolean {
+function isFree(file: string, files: LockFiles): boolean {
   let descriptor: number;
   try {
-    descriptor = fs.openSync(file, fs.constants.O_RDONLY | SHARED);
+    descriptor = files.openSync(file, fs.constants.O_RDONLY | SHARED);
   } catch {
     return false;
   }
-  fs.closeSync(descriptor);
+  files.closeSync(descriptor);
   return true;
 }
 
-/** {@link LockHolder.ended} for a holder on another process table. */
-function silence(
-  lockDir: string,
-  file: string,
-  traces: readonly string[],
-  now: number = performance.now(),
-): string | undefined {
-  let stats: fs.Stats | undefined;
+/** {@link LockHolder.ended} for a holder that only its signs can end. */
+function silence(props: {
+  /** The same silence ends a holder that promised no signs. */
+  alsoUnsigned: boolean;
+  file: string;
+  files: LockFiles;
+  limitMs: number;
+  lockDir: string;
+  now: number;
+  traces: readonly string[];
+}): string | undefined {
+  const { alsoUnsigned, file, files, limitMs, lockDir, now, traces } = props;
+  const state = (place: string): string | undefined => {
+    const stats = files.statSync(place, { throwIfNoEntry: false });
+    return stats && `${stats.mtimeMs}:${stats.size}`;
+  };
+  let signed: boolean;
+  let sign: string;
   try {
-    stats = fs.statSync(file, { throwIfNoEntry: false });
+    const own = state(file);
+    signed = own !== undefined && !own.endsWith(":0");
+    sign = [
+      file,
+      own,
+      // What it writes is all that such a holder shows.
+      ...(alsoUnsigned && !signed ? traces.map(state) : []),
+    ].join(":");
   } catch {
     return undefined;
   }
-  const sign = `${file}:${stats?.mtimeMs}:${stats?.size}`;
   const watch = watched.get(lockDir);
   if (watch?.sign !== sign) {
+    watched.delete(lockDir);
+    if (watched.size >= MAX_WATCHED) {
+      const oldest = watched.keys().next().value;
+      if (oldest !== undefined) watched.delete(oldest);
+    }
     watched.set(lockDir, { sign, at: now, silentMs: 0 });
     return undefined;
   }
   watch.silentMs += Math.min(Math.max(0, now - watch.at), MAX_LOOK_GAP_MS);
   watch.at = now;
-  if (stats !== undefined && stats.size !== 0)
-    return watch.silentMs >= LockHolder.SILENCE_MS
-      ? "belongs to another process table and has shown no sign of life for two minutes"
+  if (signed || alsoUnsigned)
+    return watch.silentMs >= limitMs
+      ? `has shown no sign of life for ${limitMs / 1000} seconds`
       : undefined;
   // A build can write diagnostics without changing its empty holder file
   // (#3460). Recheck before every takeover. While waiting, probe the filesystem
@@ -326,35 +440,39 @@ function silence(
     now - watch.keptAt < RENEWAL_MS
   )
     return undefined;
-  if (isOutlived(lockDir, traces))
-    return "belongs to another process table and left no trace for an hour";
+  if (isOutlived(lockDir, traces, LockHolder.UNSIGNED_AGE_MS, files))
+    return "left no trace for an hour";
   watch.keptAt = now;
   return undefined;
 }
 
 /**
- * Whether the last of `traces` is older than the limit by the filesystem's own
+ * Whether the last of `traces` is older than `ageMs` by the filesystem's own
  * clock, which a file written now tells.
  */
-function isOutlived(lockDir: string, traces: readonly string[]): boolean {
+function isOutlived(
+  lockDir: string,
+  traces: readonly string[],
+  ageMs: number,
+  files: LockFiles,
+): boolean {
   const clock = path.join(lockDir, `clock-${crypto.randomUUID()}`);
   try {
     const last = Math.max(
       ...traces.map(
         (file) =>
-          fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? -Infinity,
+          files.statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? -Infinity,
       ),
     );
-    fs.writeFileSync(clock, "", { flag: "wx" });
+    files.writeFileSync(clock, "", { flag: "wx" });
     return (
-      Number.isFinite(last) &&
-      fs.statSync(clock).mtimeMs - last > LockHolder.UNSIGNED_AGE_MS
+      Number.isFinite(last) && files.statSync(clock).mtimeMs - last > ageMs
     );
   } catch {
     return false;
   } finally {
     try {
-      fs.rmSync(clock, { force: true });
+      files.rmSync(clock, { force: true });
     } catch {
       // An empty file nobody reads.
     }
@@ -363,12 +481,12 @@ function isOutlived(lockDir: string, traces: readonly string[]): boolean {
 
 /**
  * Renew the file's modification time from a thread of its own, at once and then
- * at every interval, until the returned function is called. The thread inherits
- * no preload and no environment of the program, never keeps the process alive,
- * and starts while the main thread is already blocked. `undefined` when no
- * thread may start, which Node reports at once.
+ * every `beatMs`, until the returned function is called. The thread inherits no
+ * preload and no environment of the program, never keeps the process alive, and
+ * starts while the main thread is already blocked. `undefined` when no thread
+ * may start, which Node reports at once.
  */
-function renew(file: string): (() => void) | undefined {
+function renew(file: string, beatMs: number): (() => void) | undefined {
   const control = new SharedArrayBuffer(4);
   try {
     const worker = new Worker(
@@ -387,7 +505,7 @@ function renew(file: string): (() => void) | undefined {
         eval: true,
         execArgv: [],
         env: {},
-        workerData: { control, file, interval: RENEWAL_MS },
+        workerData: { control, file, interval: beatMs },
       },
     );
     worker.on("error", () => undefined);

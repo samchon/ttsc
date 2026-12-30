@@ -21,9 +21,9 @@ import (
   "flag"
   "fmt"
   "io"
-  "os"
+  "iter"
+  "maps"
   "path/filepath"
-  "regexp"
   "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
@@ -101,12 +101,11 @@ func newTypiaTransformDiag(diag *nativecontext.ITypiaDiagnostic) typiaTransformD
 }
 
 // buildTypiaTransform assembles the per-file AST transformer the way typia's
-// CLI does: read the plugin options off tsconfig, turn them into transform
-// options, and wire a diagnostic sink. The returned closure is a
-// `driver.PluginTransform` that runs once per source file.
-func buildTypiaTransform(prog *driver.Program, cwd, tsconfigPath string) (driver.PluginTransform, *[]typiaTransformDiag) {
+// CLI does: turn the plugin options into transform options, and wire a
+// diagnostic sink. The returned closure is a `driver.PluginTransform` that runs
+// once per source file.
+func buildTypiaTransform(prog *driver.Program, pluginOptions typiaadapter.PluginOptions) (driver.PluginTransform, *[]typiaTransformDiag) {
   diags := &[]typiaTransformDiag{}
-  pluginOptions := readTypiaPluginOptions(cwd, tsconfigPath)
   transformOptions := pluginOptions.TransformOptions()
   extras := nativecontext.ITypiaContext_Extras{
     AddDiagnostic: func(diag *nativecontext.ITypiaDiagnostic) int {
@@ -135,19 +134,16 @@ func runTypiaTransform(files *host.ParsedFiles, args []string, stdout, stderr io
     fmt.Fprintf(stderr, "typia transform: unknown --output value %q\n", *output)
     return 2
   }
-  cwd := *cwdOverride
-  if cwd == "" {
-    var err error
-    cwd, err = os.Getwd()
-    if err != nil {
-      fmt.Fprintf(stderr, "typia transform: cwd: %v\n", err)
-      return 2
-    }
+  // The result names files relative to the directory, so it must be absolute. An
+  // empty one is the directory of the process.
+  var prog *driver.Program
+  var diags []driver.Diagnostic
+  cwd, err := filepath.Abs(*cwdOverride)
+  if err == nil {
+    prog, diags, err = files.LoadProgram(cwd, *tsconfigPath, driver.LoadProgramOptions{
+      ForceEmit: true,
+    })
   }
-
-  prog, diags, err := files.LoadProgram(cwd, *tsconfigPath, driver.LoadProgramOptions{
-    ForceEmit: true,
-  })
   if err != nil {
     fmt.Fprintf(stderr, "typia transform: %v\n", err)
     return 2
@@ -158,7 +154,12 @@ func runTypiaTransform(files *host.ParsedFiles, args []string, stdout, stderr io
   }
   defer prog.Close()
 
-  typiaTransform, transformDiags := buildTypiaTransform(prog, cwd, *tsconfigPath)
+  pluginOptions, err := readTypiaPluginOptions(prog)
+  if err != nil {
+    fmt.Fprintf(stderr, "typia transform: %v\n", err)
+    return 2
+  }
+  typiaTransform, transformDiags := buildTypiaTransform(prog, pluginOptions)
   return runTypiaTransformProject(prog, cwd, typiaTransform, transformDiags, stdout, stderr)
 }
 
@@ -202,9 +203,6 @@ func runTypiaTransformProject(
     })
   }
   for _, sf := range prog.SourceFiles() {
-    if sf.IsDeclarationFile {
-      continue
-    }
     key := typiaSourceFileKey(cwd, filepath.ToSlash(string(sf.FileName())))
     if filepath.IsAbs(key) || key == ".." || strings.HasPrefix(key, "../") {
       continue
@@ -268,27 +266,39 @@ func typiaSourceFileKey(cwd, file string) string {
   return filepath.ToSlash(rel)
 }
 
-// readTypiaPluginOptions mirrors typia's CLI flag-reading helper: it scans
-// tsconfig.json for the typia plugin entry and toggles per-feature options.
-// Returns the zero value when the project doesn't list typia/lib/transform.
-func readTypiaPluginOptions(cwd, tsconfigPath string) typiaadapter.PluginOptions {
-  path := tsconfigPath
-  if !filepath.IsAbs(path) {
-    path = filepath.Join(cwd, path)
+// configObject is a JSON object of a configuration that the compiler parsed.
+type configObject interface {
+  Entries() iter.Seq2[string, any]
+  GetOrZero(key string) any
+}
+
+// configMember returns a member of a parsed JSON object, or nil without one.
+func configMember(value any, key string) any {
+  if object, ok := value.(configObject); ok {
+    return object.GetOrZero(key)
   }
-  data, err := os.ReadFile(path)
+  return nil
+}
+
+// readTypiaPluginOptions hands the typia entry of the parsed configuration to
+// typia's own reader, in the form in which ttsc passes it to a native plugin.
+//
+// The compiler has read the file already, so neither a comment nor the option
+// of another plugin reaches typia, and typia tells an omitted option from a
+// false one. A project without the entry gets typia's defaults. An entry that
+// comes through `extends` is not seen: the Worker writes its entry into the file
+// that it names.
+func readTypiaPluginOptions(prog *driver.Program) (typiaadapter.PluginOptions, error) {
+  plugins, _ := configMember(configMember(prog.ParsedConfig.Raw, "compilerOptions"), "plugins").([]any)
+  entries := []driver.PluginEntry{}
+  for _, plugin := range plugins {
+    if entry, ok := plugin.(configObject); ok && entry.GetOrZero("transform") == "typia/lib/transform" {
+      entries = append(entries, driver.PluginEntry{Name: typiaadapter.PluginName, Config: maps.Collect(entry.Entries())})
+    }
+  }
+  payload, err := json.Marshal(entries)
   if err != nil {
-    return typiaadapter.PluginOptions{}
+    return typiaadapter.PluginOptions{}, fmt.Errorf("plugin options: %w", err)
   }
-  text := string(data)
-  if !regexp.MustCompile(`(?s)"transform"\s*:\s*"typia/lib/transform"`).MatchString(text) {
-    return typiaadapter.PluginOptions{}
-  }
-  undefined := regexp.MustCompile(`(?s)"undefined"\s*:\s*true`).MatchString(text)
-  return typiaadapter.PluginOptions{
-    Functional: regexp.MustCompile(`(?s)"functional"\s*:\s*true`).MatchString(text),
-    Numeric:    regexp.MustCompile(`(?s)"numeric"\s*:\s*true`).MatchString(text),
-    Finite:     regexp.MustCompile(`(?s)"finite"\s*:\s*true`).MatchString(text),
-    Undefined:  &undefined,
-  }
+  return typiaadapter.ReadPluginOptions(string(payload))
 }

@@ -34,11 +34,10 @@ const {
 interface Example {
   id: string;
   label: string;
-  note?: string;
 }
 
 const EXAMPLES: Example[] = [
-  { id: "vscode", label: "VS Code", note: "6,093 files" },
+  { id: "vscode", label: "VS Code" },
   { id: "excalidraw", label: "Excalidraw" },
   { id: "typeorm", label: "TypeORM" },
   { id: "vue", label: "Vue" },
@@ -73,7 +72,17 @@ export default function TtscWebsiteGraphViewer3D({
 }) {
   const [exampleId, setExampleId] = useState<string>(EXAMPLES[0]!.id);
   const [uploadName, setUploadName] = useState<string | null>(null);
-  const [payload, setPayload] = useState<ViewerPayload | null>(null);
+  // The number tells one graph from the next, also when both have one name.
+  const [loaded, setLoaded] = useState<{
+    payload: ViewerPayload;
+    serial: number;
+  } | null>(null);
+  const payload = loaded?.payload ?? null;
+  const setPayload = (next: ViewerPayload) =>
+    setLoaded((former) => ({
+      payload: next,
+      serial: (former?.serial ?? 0) + 1,
+    }));
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -305,7 +314,6 @@ export default function TtscWebsiteGraphViewer3D({
                     ? "bg-[#3178c6] text-white shadow-[0_5px_14px_rgba(49,120,198,0.22)]"
                     : "text-slate-500 hover:bg-[#eaf4ff] hover:text-[#235a97]"
                 }`}
-                title={ex.note}
               >
                 {ex.label}
               </button>
@@ -345,9 +353,10 @@ export default function TtscWebsiteGraphViewer3D({
         ) : null}
 
         <div className="flex">
-          {sidebarOpen && payload ? (
+          {sidebarOpen && loaded ? (
             <TtscWebsiteGraphViewerSidebar
-              payload={payload}
+              key={loaded.serial}
+              payload={loaded.payload}
               height={HEIGHT}
               tab={tab}
               onTab={setTab}

@@ -25,6 +25,7 @@ package linthost
 import (
   "encoding/json"
   "fmt"
+  "slices"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
 )
@@ -51,19 +52,17 @@ var noMixedOperatorsOptionsCache = newRuleOptionsCache(func(raw json.RawMessage)
     groups:              noMixedOperatorsDefaultGroups,
     allowSamePrecedence: true,
   }
-  if len(raw) == 0 {
+  var opts noMixedOperatorsOptions
+  if decodeRuleOptions(raw, &opts) != nil {
     return resolved, nil
   }
-  var opts noMixedOperatorsOptions
-  if err := json.Unmarshal(raw, &opts); err == nil {
-    // ESLint's normalizeOptions treats a missing OR empty groups array as "use
-    // the defaults"; a non-empty array replaces them wholesale.
-    if len(opts.Groups) > 0 {
-      resolved.groups = opts.Groups
-    }
-    if opts.AllowSamePrecedence != nil {
-      resolved.allowSamePrecedence = *opts.AllowSamePrecedence
-    }
+  // ESLint's normalizeOptions treats a missing OR empty groups array as "use
+  // the defaults"; a non-empty array replaces them wholesale.
+  if len(opts.Groups) > 0 {
+    resolved.groups = opts.Groups
+  }
+  if opts.AllowSamePrecedence != nil {
+    resolved.allowSamePrecedence = *opts.AllowSamePrecedence
   }
   return resolved, nil
 })
@@ -189,16 +188,7 @@ func noMixedOperatorsParentSymbol(parent *shimast.Node) (string, bool) {
 // true when some group contains both operator names.
 func noMixedOperatorsIncludesBothInAGroup(groups [][]string, left, right string) bool {
   for _, group := range groups {
-    if noMixedOperatorsGroupContains(group, left) && noMixedOperatorsGroupContains(group, right) {
-      return true
-    }
-  }
-  return false
-}
-
-func noMixedOperatorsGroupContains(group []string, symbol string) bool {
-  for _, member := range group {
-    if member == symbol {
+    if slices.Contains(group, left) && slices.Contains(group, right) {
       return true
     }
   }

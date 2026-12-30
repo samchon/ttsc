@@ -4,9 +4,15 @@ import (
   "testing"
 )
 
-// TestUnicornPreventAbbreviationsSeparatesGeneratedNamesInOneScope verifies that the fixer compares two same-scope candidates with the literal index/index_ output.
+// TestUnicornPreventAbbreviationsSeparatesGeneratedNamesInOneScope verifies
+// that two bindings of one scope never get the same expanded name.
 //
-// Two lexical declarations cannot share a generated binding name; independent declaration order establishes the supported deterministic candidates.
+// `idx` and `i` both expand to `index`, and a second declaration of it would
+// be a syntax error.
+//
+//  1. Fix both in one scope.
+//  2. Require `index` for the first and `index_` for the second in the
+//     authored output.
 //
 // @evidence contracts/testing.md#behavioral-verification The fixer compares two same-scope candidates with the literal index/index_ output.
 // @evidence contracts/testing.md#independent-expectations Two lexical declarations cannot share a generated binding name; independent declaration order establishes the supported deterministic candidates.

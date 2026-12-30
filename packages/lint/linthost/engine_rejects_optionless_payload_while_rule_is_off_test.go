@@ -31,7 +31,7 @@ func TestEngineRejectsOptionlessPayloadWhileRuleIsOff(t *testing.T) {
   if err == nil || !strings.Contains(err.Error(), `invalid options for rule "no-var": rule does not accept options`) {
     t.Fatalf("off optionless payload was not rejected: %v", err)
   }
-  if _, enabled := engine.EnabledRules()["no-var"]; enabled {
-    t.Fatalf("off no-var unexpectedly entered dispatch: %v", engine.EnabledRules())
+  if _, enabled := engine.enabled["no-var"]; enabled {
+    t.Fatalf("off no-var unexpectedly entered dispatch: %v", engine.enabled)
   }
 }

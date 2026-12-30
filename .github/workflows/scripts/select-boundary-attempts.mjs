@@ -1,5 +1,7 @@
 import fs from "node:fs";
 
+import { isMainModule } from "./is-main-module.mjs";
+
 /**
  * Choose the attempt whose receipts count for each boundary cell.
  *
@@ -24,7 +26,7 @@ export function selectBoundaryAttempts(artifacts, current) {
 
 // Prints them as JSON:
 //   node select-boundary-attempts.mjs <artifact folder> <current attempt>
-if (import.meta.main) {
+if (isMainModule(import.meta.url, process.argv[1], import.meta.main)) {
   const [folder, current] = process.argv.slice(2);
   console.log(
     JSON.stringify(

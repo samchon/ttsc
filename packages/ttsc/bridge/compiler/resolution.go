@@ -225,9 +225,6 @@ func programResolutionTasks(program *Program, sources map[*ast.SourceFile]struct
 // directiveTarget is a type reference's target as a module's. The two fields
 // are all that GetSourceFileForResolvedModule reads.
 func directiveTarget(resolution *module.ResolvedTypeReferenceDirective) *module.ResolvedModule {
-  if resolution == nil {
-    return nil
-  }
   return &module.ResolvedModule{ResolvedFileName: resolution.ResolvedFileName, ResolvedPath: resolution.ResolvedPath}
 }
 
@@ -323,11 +320,7 @@ func ReplayProgramResolutions(tasks []ProgramResolutionTask, filesystem vfs.FS) 
     switch task.Kind {
     case ProgramResolutionKindModule:
       resolution, _, err := resolver.ResolveModuleName(task.Name, task.ContainingFile, task.Mode, task.redirectedReference)
-      if err != nil {
-        matches = false
-        continue
-      }
-      actual = moduleResolutionResult(resolution)
+      actual, matches = moduleResolutionResult(resolution), matches && err == nil
     case ProgramResolutionKindTypeReference:
       resolution, _ := resolver.ResolveTypeReferenceDirective(task.Name, task.ContainingFile, task.Mode, task.redirectedReference)
       actual = typeReferenceResolutionResult(resolution)
@@ -380,9 +373,6 @@ type projectReferenceResolutionContext struct {
 }
 
 func newProjectReferenceResolutionContext(program *Program) *projectReferenceResolutionContext {
-  if program == nil {
-    return nil
-  }
   outputDtsToProjectReference := map[tspath.PathKey]*tsoptions.SourceOutputAndProjectReference{}
   dtsDirectories := collections.Set[tspath.PathKey]{}
   useSourceOfProjectReference := false
@@ -428,7 +418,9 @@ func (context *projectReferenceResolutionContext) filesystem(filesystem vfs.FS) 
 }
 
 // projectReferenceResolutionFS mirrors TypeScript-Go's
-// projectReferenceDtsFakingVfs over the caller's observation filesystem.
+// projectReferenceDtsFakingVfs over the caller's observation filesystem. It
+// states every method, so a compiler that adds one fails the build until the
+// replay decides what the new method answers.
 type projectReferenceResolutionFS struct {
   filesystem                  vfs.FS
   dtsDirectories              collections.Set[tspath.PathKey]

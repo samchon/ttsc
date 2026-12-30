@@ -3,7 +3,6 @@
 package compileserve
 
 import (
-  "bufio"
   "encoding/json"
   "fmt"
   "io"
@@ -19,6 +18,7 @@ import (
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
   shimvfs "github.com/microsoft/typescript-go/shim/vfs"
   "github.com/microsoft/typescript-go/shim/vfs/osvfs"
+  "github.com/samchon/ttsc/packages/ttsc/driver/residenthost"
   "github.com/samchon/ttsc/packages/ttsc/driver/residentmemory"
 )
 
@@ -172,47 +172,50 @@ func libraryDirectory(disk shimvfs.FS, executable shimtspath.RootedPath) string 
 
 // serve runs the request loop for one command.
 func serve(held *state, in io.Reader, out io.Writer, stderr io.Writer) int {
-  // The end of the loop cancels a release that has not started and joins no
-  // running one: exit returns the memory anyway.
-  var spent garbage
-  memory := residentmemory.New(func() {
+  memory := &answerMemory{held: held}
+  memory.Releaser = residentmemory.New(func() {
     held.rest()
-    spent.collect(debug.FreeOSMemory)
+    memory.spent.collect(debug.FreeOSMemory)
   }, residentmemory.IdlePeriod)
-  defer memory.BeforeRequest()
   encoder := json.NewEncoder(out)
-  reader := bufio.NewReader(in)
-  for {
-    raw, readErr := reader.ReadString('\n')
-    if line := strings.TrimSpace(raw); line != "" {
-      memory.BeforeRequest()
-      loads, updates := held.loads, held.updates
-      if err := encoder.Encode(held.handle(line, stderr)); err != nil {
-        fmt.Fprintf(stderr, "ttsc compile-serve: write error: %v\n", err)
-        return 2
-      }
-      // A load leaves the types of its whole check behind, and a heap
-      // goal set while they were made. The edits that follow would fill
-      // it before the host is ever idle, so both go at once. Edits in
-      // place can check as much together (#3445). The next request waits
-      // for the rest but not for the collection (#3442). The first load
-      // leaves both to the first edit or to idleness, since a collection
-      // would slow the launcher's first report (#2895, #3447). So would
-      // the launcher's questions about that load, which check nothing.
-      if loads != 0 && (held.loads != loads || held.updates != updates) {
-        spent.afterEdit(memory, held.loads != loads, held.rest, runtime.GC)
-      } else {
-        memory.AfterAnswer()
-      }
+  if err := residenthost.Serve(in, "read error", memory, func(line string) error {
+    memory.loads, memory.updates = held.loads, held.updates
+    if err := encoder.Encode(held.handle(line, stderr)); err != nil {
+      return fmt.Errorf("write error: %w", err)
     }
-    if readErr == io.EOF {
-      return 0
-    }
-    if readErr != nil {
-      fmt.Fprintf(stderr, "ttsc compile-serve: read error: %v\n", readErr)
-      return 2
-    }
+    return nil
+  }); err != nil {
+    fmt.Fprintf(stderr, "ttsc compile-serve: %v\n", err)
+    return 2
   }
+  return 0
+}
+
+// answerMemory releases as every host does and also collects after an edit.
+type answerMemory struct {
+  *residentmemory.Releaser
+  held  *state
+  spent garbage
+  // loads and updates are what held had counted when the request arrived.
+  loads, updates int
+}
+
+// AfterAnswer collects before the host idles if the answer was an edit's.
+//
+// A load leaves the types of its whole check behind, and a heap goal set while
+// they were made. The edits that follow would fill it before the host is ever
+// idle, so both go at once. Edits in place can check as much together (#3445).
+// The next request waits for the rest but not for the collection (#3442). The
+// first load leaves both to the first edit or to idleness, since a collection
+// would slow the launcher's first report (#2895, #3447). So would the
+// launcher's questions about that load, which check nothing.
+func (m *answerMemory) AfterAnswer() {
+  reloaded := m.held.loads != m.loads
+  if m.loads != 0 && (reloaded || m.held.updates != m.updates) {
+    m.spent.afterEdit(m.Releaser, reloaded, m.held.rest, runtime.GC)
+    return
+  }
+  m.Releaser.AfterAnswer()
 }
 
 // garbage tells when finished checks left enough behind to collect again. The

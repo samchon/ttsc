@@ -12,7 +12,7 @@ const topArrow = (): void => {
 };
 void topArrow;
 
-// Negative: a regular function declaration creates its own `this`.
+// Negative: a parameter named `this` states what the function is called with.
 function regular(this: { value: number }): number {
   return this.value;
 }

@@ -1,4 +1,5 @@
 import path from "node:path";
+import { isMissingPathError } from "ttsc/internal/missing-path";
 
 import type { TtscTransformFilesystemOperations } from "../filesystem/TtscTransformFilesystemOperations";
 import { pathIsWithin } from "../filesystem/pathIsWithin";
@@ -90,12 +91,7 @@ export function pathTraversesSymbolicLink(
         break;
       }
     } catch (error) {
-      let missing = false;
-      try {
-        const code = (error as NodeJS.ErrnoException | undefined)?.code;
-        missing = code === "ENOENT" || code === "ENOTDIR";
-      } catch {}
-      if (!missing) {
+      if (!isMissingPathError(error)) {
         linked = true;
         break;
       }

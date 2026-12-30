@@ -16,9 +16,9 @@ import (
  *  2. Take the published corpus.
  *  3. Assert no hint inserts the selected type's name.
  *
- * @evidence contracts/testing.md#behavioral-verification runGraphHints evaluates a passing graph referencing ISale and verifies no returned hint inserts ISale as its own entry.
- * @evidence contracts/testing.md#independent-expectations Symbol completion belongs to the TypeScript language service; the plugin corpus should not repeat the cited symbol name. This assertion forbids the literal ISale only and does not prove absence of every possible symbol or presence of the opener.
- * @evidence contracts/testing.md#distinguishing-cases The fixture selects one exported type and supplies a valid imported citation. TestHintsRouteIntoTypeScriptCompletion owns opener presence; this case owns that type name absence.
+ * @evidence contracts/testing.md#behavioral-verification runGraphHints evaluates a passing graph that cites ISale. The corpus must hold the `{@link ` route and no hint that inserts ISale.
+ * @evidence contracts/testing.md#independent-expectations Symbol completion belongs to the TypeScript language service, so the corpus routes into it and must not repeat the cited name.
+ * @evidence contracts/testing.md#distinguishing-cases The fixture selects one exported type and supplies a valid imported citation. The route shows that the corpus is not empty; TestHintsRouteIntoTypeScriptCompletion owns its form.
  * @evidence contracts/testing.md#execution-ownership TestHintsOfferNoTypeScriptSymbols is the Go unit entry discovered beside the native package. Its runGraphHints fixture executes Check and the simulated passing gate before Hints in the same process; it does not launch an editor, LSP host or native artifact.
  */
 func TestHintsOfferNoTypeScriptSymbols(t *testing.T) {
@@ -26,7 +26,10 @@ func TestHintsOfferNoTypeScriptSymbols(t *testing.T) {
     "src/ledger.ts": hintsSatisfiedLedger,
     "src/sale.ts":   "export interface ISale {\n  price: number;\n}\n",
   }, hintsTypeScriptConfig)
-  assertSilent(t, messages)
+  assertNoProblems(t, messages)
+  if !contains(targetInserts(hints), "{@link ") {
+    t.Fatal("the corpus must hold the route into TypeScript completion")
+  }
   for _, hint := range hints {
     if hint.Insert == "ISale" {
       t.Fatal("a TypeScript symbol must not be offered as its own entry")

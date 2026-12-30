@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
-import { artifactsMayGrow } from "../../../../packages/graph/src/model/publishedArtifacts";
+import { ArtifactFreshness } from "../../../../packages/graph/src/model/ArtifactFreshness";
 import { TestProject } from "../../../utils/src/TestProject";
 
 /**
@@ -20,7 +20,7 @@ import { TestProject } from "../../../utils/src/TestProject";
  * 3. Offer a complete generation, and require only a file written since the
  *    question to count.
  *
- * @evidence contracts/testing.md#behavioral-verification The real artifactsMayGrow must accept every pattern a lint glob could match src/events/[id]/SaleEvent.ts with, reject patterns whose fixed directory or file ending differs, and answer false without pending sources or without a changed source.
+ * @evidence contracts/testing.md#behavioral-verification The real ArtifactFreshness.mayGrow must accept every pattern a lint glob could match src/events/[id]/SaleEvent.ts with, reject patterns whose fixed directory or file ending differs, and answer false without pending sources or without a changed source.
  * @evidence contracts/testing.md#independent-expectations Each pattern carries an authored verdict that follows from the glob's meaning, not from the matcher.
  * @evidence contracts/testing.md#distinguishing-cases Literal, deep, shallow, braced and bracketed patterns, letter case, a sigma whose lower case depends on its neighbor, a file reached through a directory link, a removed file, an old and a new file of a complete generation, and a virtual library source each decide alone.
  * @evidence contracts/testing.md#execution-ownership Runs the predicate in the test process over a temporary project of three files; no sidecar, compiler or session starts.
@@ -44,7 +44,7 @@ export function test_ttscgraph_artifacts_grow_only_by_sources_that_can_add_to_th
     changed: string[],
     since?: number,
   ): boolean =>
-    artifactsMayGrow(
+    ArtifactFreshness.mayGrow(
       sources === undefined
         ? {}
         : { pending: { sources, since: since ?? Number.POSITIVE_INFINITY } },

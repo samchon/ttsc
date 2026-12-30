@@ -1,17 +1,18 @@
 package linthost
 
 import (
-  "bufio"
   "encoding/json"
   "fmt"
   "io"
   "os"
+  "slices"
   "strings"
   "sync"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
   "github.com/microsoft/typescript-go/shim/vfs/cachedvfs"
   "github.com/microsoft/typescript-go/shim/vfs/osvfs"
+  "github.com/samchon/ttsc/packages/ttsc/driver/residenthost"
   "github.com/samchon/ttsc/packages/ttsc/driver/residentmemory"
 )
 
@@ -194,7 +195,8 @@ type serveLSPRequest struct {
   // serving, instead of rebuilt from scratch. The sidecar owns the URI-to-path
   // conversion so the spelling matches its own source-file names. A file the
   // Program does not already hold as a source (a config edit, a new or removed
-  // file) drops the entry for a full reload instead.
+  // file) drops the entry for a full reload instead, and so does a URI that
+  // cannot be read.
   Changed []string `json:"changed,omitempty"`
   // External marks changed URIs that belong to declared ProjectRule inputs.
   // Unknown external files invalidate fresh rule state but not the TypeScript
@@ -337,21 +339,11 @@ func (p *lintProcess) runLSPServeWithIO(in io.Reader, out, errOut io.Writer, arg
   return p.serveLSPRequests(in, out, errOut, args, residentmemory.New(nil, residentmemory.IdlePeriod))
 }
 
-// serveLSPRequests answers the requests of in until it ends. An editor leaves
-// the daemon idle between edits, and a graph session leaves it with no Program
-// at all, so the loop tells memory when a request arrives and once its answer
-// is written. The end of in cancels a release that has not started and joins no
-// running one, since exit returns all memory.
+// serveLSPRequests answers the requests of in until it ends, as
+// residenthost.Serve reads them. An editor leaves the daemon idle between edits,
+// and a graph session leaves it with no Program at all, so memory hears of each
+// request and of each answer.
 func (p *lintProcess) serveLSPRequests(in io.Reader, out, errOut io.Writer, args []string, memory *residentmemory.Releaser) int {
-  if in == nil {
-    in = strings.NewReader("")
-  }
-  if out == nil {
-    out = io.Discard
-  }
-  if errOut == nil {
-    errOut = io.Discard
-  }
   base, ok := parseLSPCommandOptionsWithIO("lsp-serve", args, errOut)
   if !ok {
     return 2
@@ -359,30 +351,18 @@ func (p *lintProcess) serveLSPRequests(in io.Reader, out, errOut io.Writer, args
   base.process = p
   base.resident = newLSPResidency()
   defer base.resident.programs.invalidate()
-  defer memory.BeforeRequest()
   encoder := json.NewEncoder(out)
-  // ReadString imposes no line-length limit: a request is small, but keeping the
-  // same reader shape as utility/serve.go avoids an arbitrary ceiling if a
-  // future field carries buffer text.
-  reader := bufio.NewReader(in)
-  for {
-    raw, err := reader.ReadString('\n')
-    if line := strings.TrimSpace(raw); line != "" {
-      memory.BeforeRequest()
-      if err := handleServeLSPLine(line, base, encoder); err != nil {
-        fmt.Fprintf(errOut, "@ttsc/lint lsp-serve: write error: %v\n", err)
-        return 2
-      }
-      memory.AfterAnswer()
+  err := residenthost.Serve(in, "read error", memory, func(line string) error {
+    if err := handleServeLSPLine(line, base, encoder); err != nil {
+      return fmt.Errorf("write error: %w", err)
     }
-    if err != nil {
-      if err != io.EOF {
-        fmt.Fprintf(errOut, "@ttsc/lint lsp-serve: read error: %v\n", err)
-        return 2
-      }
-      return 0
-    }
+    return nil
+  })
+  if err != nil {
+    fmt.Fprintf(errOut, "@ttsc/lint lsp-serve: %v\n", err)
+    return 2
   }
+  return 0
 }
 
 // handleServeLSPLine answers one request line. A panic inside a rule cycle is
@@ -396,6 +376,12 @@ func handleServeLSPLine(line string, base *lspCommandOptions, encoder *json.Enco
   defer func() {
     if recovered := recover(); recovered != nil {
       fmt.Fprintf(stderr, "@ttsc/lint lsp-serve: request panicked: %v\n", recovered)
+      // The client reports each change once, and the panic may have come before
+      // the Programs and the kept results took this report.
+      base.resident.programs.invalidate()
+      if editor := base.resident.editor; editor != nil {
+        editor.followChanges(false, nil)
+      }
       writeErr = reply.failed(2)
     }
   }()
@@ -426,19 +412,13 @@ func handleServeLSPLine(line string, base *lspCommandOptions, encoder *json.Enco
     reply.keepsOverlays = kept
   }
   if len(req.Changed) > 0 {
-    paths := make([]string, 0, len(req.Changed))
-    external := make(map[string]struct{}, len(req.External))
-    for _, uri := range req.External {
-      if path, err := filePathFromURI(uri); err == nil {
-        external[canonicalProjectPath("", realProjectPath(path))] = struct{}{}
-      }
+    // A document that is no file, such as an unsaved one, is no source either.
+    files := slices.DeleteFunc(slices.Clone(req.Changed), isVirtualDocument)
+    if paths, ok := changedPaths(files); ok {
+      base.resident.programs.applyChanges(paths, externalPaths(req.External))
+    } else {
+      base.resident.programs.invalidate()
     }
-    for _, uri := range req.Changed {
-      if path, err := filePathFromURI(uri); err == nil {
-        paths = append(paths, path)
-      }
-    }
-    base.resident.programs.applyChanges(paths, external)
   }
   if len(req.HeldOverlays) > 0 && !reply.keepsOverlays {
     // The changes above are applied, because the client reports each one once.
@@ -509,6 +489,29 @@ func handleServeLSPLine(line string, base *lspCommandOptions, encoder *json.Enco
     fmt.Fprintf(stderr, "@ttsc/lint lsp-serve: unknown verb %q\n", req.Verb)
     return reply.failed(2)
   }
+}
+
+// isVirtualDocument reports whether an editor keeps the document at uri outside
+// the file system, as it does with `untitled:` and `git:`. A URI without a
+// valid multi-character RFC 3986 scheme (including single-letter Windows drive
+// prefixes like `C:\...` and POSIX paths containing colons like `/tmp/a:b`) is
+// treated as a filesystem path, not a virtual document.
+func isVirtualDocument(uri string) bool {
+  scheme, _, found := strings.Cut(uri, ":")
+  if !found || len(scheme) < 2 || strings.EqualFold(scheme, "file") {
+    return false
+  }
+  first := scheme[0]
+  if !((first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z')) {
+    return false
+  }
+  for i := 1; i < len(scheme); i++ {
+    c := scheme[i]
+    if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '+' || c == '-' || c == '.') {
+      return false
+    }
+  }
+  return true
 }
 
 // result marshals a verb result and writes it with its code, and a failed

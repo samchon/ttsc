@@ -22,7 +22,7 @@ import (
 // @evidence contracts/testing.md#behavioral-verification The index follows reports over a temporary tree with real file links.
 // @evidence contracts/testing.md#independent-expectations The fixture chooses each link target. The questions follow from which links end at the named file.
 // @evidence contracts/testing.md#distinguishing-cases A plain source, a link in the middle of a chain, the shared file and another link separate what each name can move.
-// @evidence contracts/testing.md#execution-ownership In-process filesystem calls; the case is left out where the system does not permit a file link.
+// @evidence contracts/testing.md#execution-ownership In-process filesystem calls over a temporary tree. A system that refuses a file link fails the case.
 func TestPhysicalPathsAskOnlyLinksThroughTheReportedFile(t *testing.T) {
   runBesideOthers(t)
   root := realProjectPath(t.TempDir())
@@ -33,9 +33,7 @@ func TestPhysicalPathsAskOnlyLinksThroughTheReportedFile(t *testing.T) {
     writeFile(t, path, "export {};\n")
   }
   for _, link := range [][2]string{{direct, shared}, {chained, direct}, {separate, other}} {
-    if err := os.Symlink(link[1], link[0]); err != nil {
-      t.Skipf("file links are not permitted here: %v", err)
-    }
+    linkFile(t, link[1], link[0])
   }
 
   index := newPhysicalPaths()
@@ -62,9 +60,7 @@ func TestPhysicalPathsAskOnlyLinksThroughTheReportedFile(t *testing.T) {
   if err := os.Remove(shared); err != nil {
     t.Fatal(err)
   }
-  if err := os.Symlink(other, shared); err != nil {
-    t.Fatal(err)
-  }
+  linkFile(t, other, shared)
   if !index.follow(true, []string{shared}) {
     t.Fatal("a file that became a link moved no answer")
   }

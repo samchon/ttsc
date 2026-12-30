@@ -53,19 +53,19 @@ func (apiCompileApplyErrorPlugin) ApplyProgram(*driver.Program, driver.PluginCon
 // 3. Link an actual failing hook and assert status three with its literal cause.
 //
 // @evidence contracts/testing.md#behavioral-verification Direct runAPICompile observes setup status two, cwd/config causes and linked emit status three. Actual compile preparation/load and response writers retain TS2322 failure status/diagnostics and publish the failed Program's source, type-only graph edge and completeness; toAPICompileDiagnostic separately returns literal warning category.
-// @evidence contracts/testing.md#independent-expectations Literal statuses, cwd boom, tsconfig not found, warning and api compile apply boom come from independent malformed inputs and authored hook errors. The incomplete-flag check only observes status, and JSON diagnostics presence does not certify every diagnostic.
+// @evidence contracts/testing.md#independent-expectations Literal statuses, cwd boom, tsconfig not found, warning and api compile apply boom come from independent malformed inputs and authored hook errors. The flag package names a missing argument, which the missing default config would not. JSON diagnostics presence does not certify every diagnostic.
 // @evidence contracts/testing.md#distinguishing-cases Incomplete argv, cwd reader error, missing config, invalid assignment, warning category and linked apply failure distinguish separate wrapper branches; valid API emission is owned by the aggregate command-operation family.
 // @evidence contracts/testing.md#execution-ownership Owning-private command adapters and real driver Programs execute synchronously in this Go test, with no child or native artifact build. The invalid-type Program is loaded once, borrowed by two actual JSON writers and closed before the linked-failure state; cleanup also closes it on early failure. This does not certify transform's distinct ForceNoEmit loader policy. Each call has a command of its own, and the failing hook comes with its entry; other wrappers close their acquired Programs; TempDir and Setenv restore fixtures/environment.
 func TestAPICompileBranches(t *testing.T) {
   t.Setenv(driver.LinkedPluginsEnv, "")
-  code, _, _ := captureCommand(t, func(c command) int {
+  code, _, errText := captureCommand(t, func(c command) int {
     return c.runAPICompile([]string{"--cwd"})
   })
-  if code != 2 {
-    t.Fatalf("bad flag status mismatch: %d", code)
+  if code != 2 || !strings.Contains(errText, "flag needs an argument") {
+    t.Fatalf("bad flag mismatch: code=%d stderr=%q", code, errText)
   }
 
-  code, _, errText := captureCommand(t, func(c command) int {
+  code, _, errText = captureCommand(t, func(c command) int {
     c.getwd = failGetwd
     return c.runAPICompile(nil)
   })

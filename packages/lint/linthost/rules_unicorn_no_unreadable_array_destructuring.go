@@ -31,11 +31,9 @@ func (unicornNoUnreadableArrayDestructuring) Check(ctx *Context, node *shimast.N
   var elements []*shimast.Node
   switch node.Kind {
   case shimast.KindArrayBindingPattern:
-    pattern := node.AsBindingPattern()
-    if pattern == nil || pattern.Elements == nil {
-      return
+    if list := node.AsBindingPattern().Elements; list != nil {
+      elements = list.Nodes
     }
-    elements = pattern.Elements.Nodes
   case shimast.KindArrayLiteralExpression:
     // Array literals fire only when they appear in a destructuring-
     // assignment position; otherwise the holes are just sparse-array
@@ -43,13 +41,9 @@ func (unicornNoUnreadableArrayDestructuring) Check(ctx *Context, node *shimast.N
     if !isDestructuringAssignmentTarget(node) {
       return
     }
-    arr := node.AsArrayLiteralExpression()
-    if arr == nil || arr.Elements == nil {
-      return
+    if list := node.AsArrayLiteralExpression().Elements; list != nil {
+      elements = list.Nodes
     }
-    elements = arr.Elements.Nodes
-  default:
-    return
   }
   run := 0
   for _, el := range elements {
@@ -71,17 +65,12 @@ func (unicornNoUnreadableArrayDestructuring) Check(ctx *Context, node *shimast.N
 // hole in an `ArrayBindingPattern` as a `BindingElement` with no name
 // (and no initializer / dotdotdot). Both shapes contribute to a run.
 func isArrayDestructuringHole(el *shimast.Node) bool {
-  if el == nil {
-    return false
-  }
   if el.Kind == shimast.KindOmittedExpression {
     return true
   }
   if el.Kind == shimast.KindBindingElement {
     be := el.AsBindingElement()
-    if be != nil && be.Name() == nil && be.Initializer == nil && be.DotDotDotToken == nil {
-      return true
-    }
+    return be.Name() == nil && be.Initializer == nil && be.DotDotDotToken == nil
   }
   return false
 }

@@ -5,9 +5,17 @@ import (
   "testing"
 )
 
-// TestUnicornPreventAbbreviationsOffersWholeBindingSuggestionsForAmbiguousNames verifies that actual rule execution checks two titled suggestions, no autofix and both exact declaration/reference edits for each candidate.
+// TestUnicornPreventAbbreviationsOffersWholeBindingSuggestionsForAmbiguousNames
+// verifies that a name with several expansions gets a suggestion for each and
+// no automatic fix.
 //
-// The supported ambiguous e dictionary offers error/event, with the occupied event global requiring event_; authored identifier offsets and replacement texts establish each edit independently.
+// `e` may stand for an error or for an event, and only the author knows
+// which. Each suggestion must rename the declaration with every read, or it
+// would break the file.
+//
+//  1. Lint a declaration and a read of `e`.
+//  2. Require one finding with two titled suggestions and no fix.
+//  3. Compare the range and the text of both edits of each suggestion.
 //
 // @evidence contracts/testing.md#behavioral-verification Actual rule execution checks two titled suggestions, no autofix and both exact declaration/reference edits for each candidate.
 // @evidence contracts/testing.md#independent-expectations The supported ambiguous e dictionary offers error/event, with the occupied event global requiring event_; authored identifier offsets and replacement texts establish each edit independently.
@@ -34,7 +42,7 @@ func TestUnicornPreventAbbreviationsOffersWholeBindingSuggestionsForAmbiguousNam
     edits := finding.Suggestions[index].Edits
     if edits[0].Pos != declaration || edits[0].End != declaration+1 || edits[0].Text != replacement ||
       edits[1].Pos != reference || edits[1].End != reference+1 || edits[1].Text != replacement {
-      t.Fatalf("suggestion %d must consistently rename only both e identifiers to %q: %+v", index, replacement, edits)
+      t.Errorf("suggestion %d must consistently rename only both e identifiers to %q: %+v", index, replacement, edits)
     }
   }
 }

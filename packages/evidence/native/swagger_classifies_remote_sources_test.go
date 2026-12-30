@@ -7,7 +7,7 @@ import (
 /**
  * Verifies which sources are classified as remote.
  *
- * The loader's own case above cannot isolate this, so the classifier is pinned
+ * The cases of the loader cannot isolate this, so the classifier is pinned
  * directly. Scheme matching is case-insensitive because a configuration is
  * hand-written, and a path merely containing the text is local — the graph's
  * own configuration decoder already refuses anything ambiguous, so this only
@@ -29,7 +29,7 @@ func TestSwaggerClassifiesRemoteSources(t *testing.T) {
     "HTTPS://EXAMPLE.COM/swagger.json",
   } {
     if !isRemoteSwaggerSource(source) {
-      t.Fatalf("%q must be remote", source)
+      t.Errorf("%q must be remote", source)
     }
   }
   for _, source := range []string{
@@ -38,7 +38,7 @@ func TestSwaggerClassifiesRemoteSources(t *testing.T) {
     "packages/api/openapi.yaml",
   } {
     if isRemoteSwaggerSource(source) {
-      t.Fatalf("%q must be local", source)
+      t.Errorf("%q must be local", source)
     }
   }
 }

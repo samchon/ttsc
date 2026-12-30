@@ -42,8 +42,12 @@ func TestEvidenceSemanticGraphResolvesMergedIdentityFromFirstDeclaration(t *test
   files["src/ISale.ts"] = strings.Replace(files["src/ISale.ts"], "/** @evidence docs/spec.md#sale-price The contract mirrors this pricing rule. */\n", "", 1)
   t.Run("citation_removed", func(t *testing.T) {
     missing := runIndexRule(t, files, config)
-    assertProblemContains(t, missing, "docs/spec.md#sale-price")
+    if len(missing) != 3 {
+      t.Fatalf("removing namespace citation must expose exactly 3 obligations, got %d: %v", len(missing), missing)
+    }
+    assertProblemContains(t, missing, "Missing acknowledgement for 'docs/spec.md#sale-price'")
     assertProblemContains(t, missing, "Missing acknowledgement for 'ISale'")
+    assertProblemContains(t, missing, "Missing acknowledgement for 'ISale.ICreate'")
   })
 
 }

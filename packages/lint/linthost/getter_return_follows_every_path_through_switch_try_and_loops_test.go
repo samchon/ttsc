@@ -10,7 +10,8 @@ import "testing"
 // return does permit that result; these are distinct reporting cases.
 //
 //  1. Run the rule over getters that return on every path through a switch with
-//     default, try and catch, a returning finally, `while (true)` and `for (;;)`.
+//     default, try and catch, a returning finally, `while (true)` and `for (;;)`,
+//     and over a catch that nothing in its block can enter.
 //  2. Assert none reports.
 //  3. Run the rule over getters whose switch lacks a default, whose switch breaks
 //     out, whose catch falls through, whose loop breaks and whose return is bare,
@@ -18,7 +19,7 @@ import "testing"
 //
 // @evidence contracts/testing.md#behavioral-verification The actual getter-return Engine must accept returning or non-completing paths and report exactly once for each authored undefined-producing path, including earlier switch clauses, loop bodies, sequential bare returns and finally overrides.
 // @evidence contracts/testing.md#independent-expectations ECMAScript completion semantics retain a bare return through switch and loop execution, while an abrupt finally replaces the prior outcome. A value-returning finally overrides a prior bare return; unreachable returns and nested function returns do not produce the outer getter result. These authored literal outcomes are independent of the analyzer.
-// @evidence contracts/testing.md#distinguishing-cases Existing missing-default/break/catch controls remain. Added while/do/for/for-of and earlier-clause bare returns contrast with endless loops, value-returning finally, unreachable bare returns, nested closures and literal-false branches; conditional finally and sequential fallthrough distinguish abrupt outcome preservation from ordinary continuation.
+// @evidence contracts/testing.md#distinguishing-cases Existing missing-default/break/catch controls remain. Added while/do/for/for-of and earlier-clause bare returns contrast with endless loops, value-returning finally, unreachable bare returns, nested closures and literal-false loops, while an `if` keeps both of its branches; conditional finally and sequential fallthrough distinguish abrupt outcome preservation from ordinary continuation.
 // @evidence contracts/testing.md#execution-ownership TestGetterReturnFollowsEveryPathThroughSwitchTryAndLoops parses virtual sources and calls the actual engine in the shared Go unit process; no consumer install or native build runs.
 func TestGetterReturnFollowsEveryPathThroughSwitchTryAndLoops(t *testing.T) {
   clean := []string{
@@ -30,7 +31,8 @@ func TestGetterReturnFollowsEveryPathThroughSwitchTryAndLoops(t *testing.T) {
     "class A { get v() { try { return; } finally { return 3; } } }\n",
     "class A { get v() { return 1; return; } }\n",
     "class A { get v() { function inner() { return; } return 1; } }\n",
-    "class A { get v() { while (false) { return; } for (; false;) { return; } if (false) { return; } return 1; } }\n",
+    "class A { get v() { while (false) { return; } for (; false;) { return; } return 1; } }\n",
+    "class A { get v(): number { try { return 1; } catch { work(); } } }\nfunction work(): void {}\n",
     "class A { get v() { for (;;) { continue; } } }\n",
     "class A { get v() { while (true) { throw new Error(); } } }\n",
     "class A { k = 0; get v() { switch (this.k) { case 1: break; return; default: return 2; } return 3; } }\n",
@@ -41,7 +43,8 @@ func TestGetterReturnFollowsEveryPathThroughSwitchTryAndLoops(t *testing.T) {
   reported := []string{
     "class A { k = 0; get v(): number { switch (this.k) { case 1: return 1; case 2: return 2; } } }\nJSON.stringify(A);\n",
     "class A { k = 0; get v(): number { switch (this.k) { case 1: break; default: return 2; } } }\nJSON.stringify(A);\n",
-    "class A { get v(): number { try { return 1; } catch { work(); } } }\nfunction work(): void {}\nJSON.stringify(A);\n",
+    "class A { get v(): number { try { return work(); } catch { work(); } } }\nfunction work(): number { return 1; }\nJSON.stringify(A);\n",
+    "class A { get v() { if (false) { return; } return 1; } }\n",
     "class A { get v(): number { while (true) { break; } } }\nJSON.stringify(A);\n",
     "class A { get v(): number | undefined { return; } }\nJSON.stringify(A);\n",
     "class A { k = 0; get v() { switch (this.k) { case 0: return; default: return 1; } } }\n",

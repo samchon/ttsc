@@ -39,7 +39,7 @@ func TestEngineRejectsPayloadShapesForOptionlessRule(t *testing.T) {
     if err == nil || !strings.Contains(err.Error(), `invalid options for rule "no-var": rule does not accept options`) {
       t.Errorf("payload %s was not rejected as optionless: %v", payload, err)
     }
-    if _, enabled := engine.EnabledRules()["no-var"]; enabled {
+    if _, enabled := engine.enabled["no-var"]; enabled {
       t.Errorf("payload %s left optionless no-var enabled", payload)
     }
   }

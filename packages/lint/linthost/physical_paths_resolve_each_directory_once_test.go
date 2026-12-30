@@ -24,7 +24,7 @@ import (
 // @evidence contracts/testing.md#behavioral-verification The index answers real directories, files and links of a temporary tree.
 // @evidence contracts/testing.md#independent-expectations The fixture chooses each physical path; counts follow from its number of directories and files.
 // @evidence contracts/testing.md#distinguishing-cases Known, new and linked directories, and plain and linked files, separate every lookup kind.
-// @evidence contracts/testing.md#execution-ownership In-process filesystem calls; the case that needs a file link is left out where the system does not permit one.
+// @evidence contracts/testing.md#execution-ownership In-process filesystem calls over a temporary tree. A system that refuses a file link fails the case.
 func TestPhysicalPathsResolveEachDirectoryOnce(t *testing.T) {
   root := realProjectPath(t.TempDir())
   plain, first, second := filepath.Join(root, "plain"), filepath.Join(root, "first"), filepath.Join(root, "second")
@@ -117,10 +117,7 @@ func TestPhysicalPathsResolveEachDirectoryOnce(t *testing.T) {
   check("a link and a directory replaced by each other", []string{plainFiles[0], filepath.Join(alias, "file0.ts")}, under(map[string]string{plain: first}), 2, 0)
 
   linked := filepath.Join(second, "linked.ts")
-  if err := os.Symlink(filepath.Join(first, "file0.ts"), linked); err != nil {
-    t.Logf("file links are not permitted here: %v", err)
-    return
-  }
+  linkFile(t, filepath.Join(first, "file0.ts"), linked)
   index.advance()
   check("a linked file", []string{linked}, func(string) string { return filepath.Join(first, "file0.ts") }, 1, 1)
 }

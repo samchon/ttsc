@@ -32,7 +32,8 @@ import (
 //     answered every read (samchon/ttsc#2469).
 //  2. Break the first answer in every way and require one retired process with
 //     closed pipes, the one-shot answer, and no second attempt.
-//     Break a later answer and require a new host that is asked again.
+//     Break a later answer, or end the host after its answer, and require a new
+//     host that is asked again.
 //  3. Require separate hosts for entries whose start arguments differ.
 //  4. Close the source while an answer is pending and require its end, a retired
 //     host and no later start.
@@ -67,7 +68,7 @@ func TestResidentProtocolFollowsEveryAnswer(t *testing.T) {
       t.Fatal(err)
     }
     source.InvalidateResidentPrograms("file:///b.ts", "file:///c.ts")
-    source.InvalidateResidentProgramsForWatchedChanges([]string{"file:///b.ts", "file:///data.txt"}, []string{"file:///data.txt"})
+    source.InvalidateResidentProgramsForOwnedWatchedChanges([]string{"file:///b.ts", "file:///data.txt"}, []string{"file:///data.txt"}, nil)
     diagnose()
     diagnose()
     source.InvalidateResidentPrograms("file:///b.ts")
@@ -82,7 +83,7 @@ func TestResidentProtocolFollowsEveryAnswer(t *testing.T) {
     source.InvalidateResidentPrograms(many...)
     source.InvalidateResidentPrograms("file:///last.ts")
     diagnose()
-    source.InvalidateResidentProgramsForWatchedChanges(append(many, "file:///data.txt"), []string{"file:///data.txt"})
+    source.InvalidateResidentProgramsForOwnedWatchedChanges(append(many, "file:///data.txt"), []string{"file:///data.txt"}, nil)
     diagnose()
     want := []string{
       `{"verb":"lsp-diagnostics","uri":"file:///a.ts"}`,
@@ -215,6 +216,19 @@ func TestResidentProtocolFollowsEveryAnswer(t *testing.T) {
       }
     })
   }
+
+  t.Run("ended between requests", func(t *testing.T) {
+    hosts, source := newAuthoredResidents(t)
+    hosts.answer = func(string) (string, bool) { return ok, len(hosts.starts) == 1 }
+    for _, want := range []string{`["resident"]`, `["direct"]`, `["resident"]`} {
+      if body, err := source.run(plugin, serveVerbDiagnostics, uri); err != nil || string(body) != want {
+        t.Fatalf("diagnostics = %q, %v; want %s", body, err, want)
+      }
+    }
+    if len(hosts.starts) != 2 || hosts.retired != 1 || hosts.direct != 1 || len(hosts.requests) != 2 {
+      t.Fatalf("starts=%d retired=%d one-shot=%d requests=%q", len(hosts.starts), hosts.retired, hosts.direct, hosts.requests)
+    }
+  })
 
   t.Run("failed verb", func(t *testing.T) {
     hosts, source := newAuthoredResidents(t)

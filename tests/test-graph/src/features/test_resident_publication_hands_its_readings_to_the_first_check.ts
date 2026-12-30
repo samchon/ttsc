@@ -2,13 +2,13 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { Session } from "node:inspector/promises";
 import path from "node:path";
+import { isMainThread } from "node:worker_threads";
 
-import {
-  artifactsAreStaleResident,
-  publishArtifactsResident,
-} from "../../../../packages/graph/src/model/publishedArtifacts";
+import { ArtifactFreshness } from "../../../../packages/graph/src/model/ArtifactFreshness";
+import { ArtifactPublication } from "../../../../packages/graph/src/model/ArtifactPublication";
 import { TestProject } from "../../../utils/src/TestProject";
 import { nextFilesystemTick } from "../../../utils/src/internal/nextFilesystemTick";
+import { runCoverageCase } from "../../../utils/src/internal/runCoverageCase";
 
 /**
  * Verifies the first freshness check of a publication reads no input the
@@ -30,6 +30,7 @@ import { nextFilesystemTick } from "../../../utils/src/internal/nextFilesystemTi
  * @evidence contracts/testing.md#execution-ownership Unit test: the publisher and its resolver are explicit contracts in this process, the documents lie in a temporary directory, and finally stops profiling and disconnects the inspector.
  */
 export async function test_resident_publication_hands_its_readings_to_the_first_check(): Promise<void> {
+  if (isMainThread) return runCoverageCase(import.meta.url);
   const cwd = fs.realpathSync.native(
     TestProject.tmpdir("graph-publication-readings-"),
   );
@@ -62,7 +63,7 @@ export async function test_resident_publication_hands_its_readings_to_the_first_
     };
 
     // 1. The publication reads both documents.
-    const published = await publishArtifactsResident(
+    const published = await ArtifactPublication.publishResident(
       { cwd, tsconfig: "tsconfig.json" },
       () => ({
         ask: async (verb: string) => ({
@@ -89,12 +90,12 @@ export async function test_resident_publication_hands_its_readings_to_the_first_
     assert.equal(await readings(), 2, "the publication reads each document");
 
     // 2. The next request takes what the publication read.
-    assert.equal(await artifactsAreStaleResident(published), false);
+    assert.equal(await ArtifactFreshness.isStaleResident(published), false);
     assert.equal(await readings(), 0, "an unchanged document is read again");
 
     // 3. An edit is read, and only that one.
     fs.writeFileSync(path.join(cwd, "docs", "one.md"), "# edited\n");
-    assert.equal(await artifactsAreStaleResident(published), true);
+    assert.equal(await ArtifactFreshness.isStaleResident(published), true);
     assert.equal(await readings(), 1, "only the edited document is read");
   } finally {
     try {

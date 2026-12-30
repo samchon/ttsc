@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { Session } from "node:inspector/promises";
 import path from "node:path";
+import { isMainThread } from "node:worker_threads";
 
 import { inlineServedSourceMap } from "../../../../../packages/ttsc/src/launcher/internal/inlineServedSourceMap";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { runCoverageCase } from "../../../../utils/src/internal/runCoverageCase";
 
 /**
  * Verifies the source-map inliner keeps its last 128 rewrites by use, so a file
@@ -18,6 +20,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * @evidence contracts/testing.md#execution-ownership In-process unit with an inspector session of its own; no process starts.
  */
 export async function test_ttsx_inline_source_map_keeps_its_latest_rewrites(): Promise<void> {
+  if (isMainThread) return runCoverageCase(import.meta.url);
   const dir = TestProject.tmpdir("ttsx-inline-map-kept-");
   const sourceFile = path.join(dir, "src", "lib.ts");
   const map = Buffer.from(

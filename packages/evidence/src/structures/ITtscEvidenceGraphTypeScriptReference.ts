@@ -49,7 +49,7 @@ export interface ITtscEvidenceGraphTypeScriptReference extends ITtscEvidenceGrap
    * population, and every symbol reachable from it is a candidate unit
    * addressed by its accessor path from that entry — which is what makes
    * `api.functional.questions.get` nameable. The entry is read from the `types`
-   * condition of the `exports` map, then from the `types` or `typings` field,
+   * condition of the `exports` map, then from the `typings` or `types` field,
    * as the `typesVersions` range that admits the running compiler redirects it.
    * If no declaration channel answers, a runtime `exports` target or `main` is
    * accepted only when it names TypeScript source itself, as in a source-first

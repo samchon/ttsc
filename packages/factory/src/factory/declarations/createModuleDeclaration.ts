@@ -14,8 +14,10 @@ import { createIdentifier } from "../names/createIdentifier";
  *
  * The `modifiers` precede the keyword, so an `export` modifier prints `export
  * namespace`. The `name` accepts a string, which is wrapped in an identifier,
- * or a prebuilt module name. The `body` is the brace block, normally a
- * {@link ModuleBlock}, whose statements the printer indents one per line.
+ * or a prebuilt module name. The `body` is a {@link ModuleBlock}, whose
+ * statements the printer indents one per line, or another
+ * {@link ModuleDeclaration}, whose name continues this one as in `namespace A.B
+ * { ... }`.
  *
  * The `flags` decide the keyword the printer emits: the `Namespace` flag prints
  * `namespace`, while the default prints `module`. A string-literal name always

@@ -10,6 +10,8 @@
 package driver
 
 import (
+  "path/filepath"
+  "strings"
   "sync/atomic"
 
   "github.com/microsoft/typescript-go/shim/ast"
@@ -40,6 +42,48 @@ func DefaultFS() vfs.FS {
   return compilerFS(osvfs.FS())
 }
 
+// readingFS is DefaultFS with every file read by read, or DefaultFS itself for
+// a nil read. The metadata questions stay with the native backend.
+func readingFS(read func(path string) (string, error)) vfs.FS {
+  if read == nil {
+    return DefaultFS()
+  }
+  return compilerFS(&readerFS{FS: osvfs.FS(), read: read, slots: make(chan struct{}, maxHostReads)})
+}
+
+// maxHostReads bounds the reads under way at once, as the native backend bounds
+// its own. The compiler asks for every file of a level at the same time.
+const maxHostReads = 128
+
+// readerFS answers ReadFile through read.
+type readerFS struct {
+  vfs.FS
+  read  func(path string) (string, error)
+  slots chan struct{}
+}
+
+func (fs *readerFS) ReadFile(file shimtspath.RootedFilePath) (string, bool) {
+  if !namesLocalFile(string(file)) {
+    return fs.FS.ReadFile(file)
+  }
+  fs.slots <- struct{}{}
+  defer func() { <-fs.slots }()
+  text, err := fs.read(string(file))
+  return text, err == nil
+}
+
+// namesLocalFile reports whether the native backend would open file. It refuses
+// a network path, which could make Windows sign in to a foreign host, and what
+// is no plain name below a root, such as a device of Windows.
+func namesLocalFile(file string) bool {
+  if strings.HasPrefix(file, "//") || strings.HasPrefix(file, "/??") {
+    return false
+  }
+  below := strings.TrimPrefix(file[len(filepath.VolumeName(file)):], "/")
+  _, err := filepath.Localize(below)
+  return err == nil
+}
+
 // compilerFS is DefaultFS over disk.
 func compilerFS(disk vfs.FS) vfs.FS {
   metadata := cachedvfs.From(disk)
@@ -57,9 +101,8 @@ type renewableFS struct {
 }
 
 // DefaultHost returns a CompilerHost over fs that can find tsgo's bundled
-// library files via `bundled.LibPath()`. On the TypeScript 7.0 target the host
-// carries cwd as the Program's working directory; on 7.1 the parsed command
-// line's base directory anchors a Program, and cwd is unused.
+// library files via `bundled.LibPath()`. The parsed command line's base
+// directory anchors a Program, so the host does not use cwd.
 // The constructor retains the supplied cwd and FS without independently
 // normalizing or probing that anchor. In noembed builds the native library
 // provider initializes a process-wide disk location, which can perform native
@@ -104,9 +147,8 @@ func (h *countingHost) GetSourceFile(opts ast.SourceFileParseOptions) *ast.Sourc
   return file
 }
 
-// projectHost is DefaultHost for a Program built from a parsed project: on the
-// TypeScript 7.1 target, hosts transforms the project's content-mapped files
-// through its content mappers. A nil hosts yields DefaultHost's host.
+// projectHost is DefaultHost for a Program built from a parsed project: hosts
+// transforms the project's content-mapped files through its content mappers. A nil hosts yields DefaultHost's host.
 func projectHost(hosts *shimcompiler.ProjectHosts, cwd string, fs vfs.FS) shimcompiler.CompilerHost {
   return wrappedHost(cwd, hosts.Host(shimtspath.RootedDirectoryPath(cwd), fs, shimtspath.RootedDirectoryPath(bundled.LibPath())))
 }

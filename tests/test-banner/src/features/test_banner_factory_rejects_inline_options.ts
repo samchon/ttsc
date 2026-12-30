@@ -60,6 +60,10 @@ export function test_banner_factory_rejects_inline_options(): void {
         plugin: { transform: "@ttsc/banner", options: { text: "x" } },
         key: /unsupported key "options"/,
       },
+      {
+        plugin: { transform: "@ttsc/banner", zebra: 1, alpha: 2 },
+        key: /unsupported key "alpha"/,
+      },
     ];
     for (const entry of invalid) {
       assert.throws(

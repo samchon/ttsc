@@ -16,7 +16,7 @@ Source: [`eslint-plugin-react`](https://github.com/jsx-eslint/eslint-plugin-reac
 
 Each rule name links to the detailed section below.
 
-Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tree/master/tests/test-lint/src/cases) or package-level rule tests when project layout matters.
+Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tree/master/packages/lint/test/testdata/corpus) or package-level rule tests when project layout matters.
 
 ### Disallow
 
@@ -26,7 +26,7 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 - [`react/no-danger-with-children`](#rule-react-no-danger-with-children): Reject combining `dangerouslySetInnerHTML` with JSX children.
 - [`react/no-direct-mutation-state`](#rule-react-no-direct-mutation-state): Reject direct writes to `this.state` outside constructor initialization.
 - [`react/no-find-dom-node`](#rule-react-no-find-dom-node): Reject `findDOMNode(...)` calls.
-- [`react/no-is-mounted`](#rule-react-no-is-mounted): Reject `this.isMounted()` calls on class components.
+- [`react/no-is-mounted`](#rule-react-no-is-mounted): Reject `this.isMounted()` inside a method of a class or an object.
 - [`react/no-string-refs`](#rule-react-no-string-refs): Reject string-form JSX refs.
 - [`react/no-unescaped-entities`](#rule-react-no-unescaped-entities): Reject unescaped `>`, `"`, `'`, and `}` characters in JSX text content.
 
@@ -35,22 +35,22 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 - [`react/button-has-type`](#rule-react-button-has-type): Require explicit, valid `type` values on JSX `<button>` elements.
 - [`react/display-name`](#rule-react-display-name): Require components wrapped in `React.memo(...)` or `React.forwardRef(...)` to be named.
 - [`react/exhaustive-deps`](#rule-react-exhaustive-deps): Detect high-confidence missing identifiers in React Hook dependency arrays.
-- [`react/component-hook-factories`](#rule-react-component-hook-factories): Reject declaring a component or custom Hook inside another component or Hook body.
+- [`react/component-hook-factories`](#rule-react-component-hook-factories): Reject declaring a component or custom Hook inside another component or Hook body, when the inner one calls a Hook.
 - [`react/iframe-missing-sandbox`](#rule-react-iframe-missing-sandbox): Require JSX `<iframe>` elements to declare a `sandbox` attribute.
 - [`react/immutability`](#rule-react-immutability): Reject mutating props or state inside a component or Hook.
 - [`react/jsx-key`](#rule-react-jsx-key): Require `key` props on JSX elements produced from arrays or `.map(...)` calls.
 - [`react/jsx-no-duplicate-props`](#rule-react-jsx-no-duplicate-props): Reject duplicate JSX prop names on the same element, later occurrences silently overwrite earlier ones.
 - [`react/jsx-no-script-url`](#rule-react-jsx-no-script-url): Reject `javascript:` URLs in JSX URL-like props.
 - [`react/jsx-no-target-blank`](#rule-react-jsx-no-target-blank): Reject `<a target="_blank">` that does not also carry `rel="noreferrer"`.
-- [`react/jsx-no-undef`](#rule-react-jsx-no-undef): Reject JSX elements whose tag is an uppercase identifier with no value-level declaration anywhere in the source file.
+- [`react/jsx-no-undef`](#rule-react-jsx-no-undef): Reject a JSX component that nothing in scope declares or imports.
 - [`react/jsx-no-useless-fragment`](#rule-react-jsx-no-useless-fragment): Reject JSX fragments that wrap exactly one element child or have no meaningful content.
 - [`react/only-export-components`](#rule-react-only-export-components): Keep React Fast Refresh component modules from exporting non-component values.
 - [`react/refs`](#rule-react-refs): Reject reading or writing `ref.current` during render.
 - [`react/rules-of-hooks`](#rule-react-rules-of-hooks): Enforce the Rules of Hooks: only call Hooks at the top level of a component or custom Hook.
-- [`react/set-state-in-effect`](#rule-react-set-state-in-effect): Reject synchronous `setState` calls in `useEffect` bodies.
+- [`react/set-state-in-effect`](#rule-react-set-state-in-effect): Reject `setState` calls that an effect makes before it returns.
 - [`react/set-state-in-render`](#rule-react-set-state-in-render): Reject calling `setState` during render.
-- [`react/style-prop-object`](#rule-react-style-prop-object): Reject string-form `style` values such.
-- [`react/use-memo`](#rule-react-use-memo): Reject `useMemo` calculation callbacks.
+- [`react/style-prop-object`](#rule-react-style-prop-object): Reject a text, number or truth value as the `style` prop, as in `style="color: red"`.
+- [`react/use-memo`](#rule-react-use-memo): Reject `useMemo` callbacks that do not return a value.
 - [`react/void-dom-elements-no-children`](#rule-react-void-dom-elements-no-children): Reject `children` or `dangerouslySetInnerHTML` on void DOM elements.
 
 ## Rules
@@ -95,6 +95,8 @@ Detect high-confidence missing identifiers in React Hook dependency arrays (`use
 
 Only names the component declares count, also when a nested callback reads them. Refs, state setters, primitive constants and functions that read nothing changing need no entry.
 
+An entry covers a value and its members: `[props.a]` covers `props.a.b`, but not `props.b`. A read of `page.current` asks for `page`, which may be a ref. An entry `page.current` covers that read too, but not `page.size`.
+
 Example:
 
 ```tsx
@@ -113,7 +115,7 @@ function Component(props: { value: number }) {
 
 ### `react/component-hook-factories`
 
-Reject declaring a component or custom Hook inside another component or Hook body.
+Reject declaring a component or custom Hook inside another component or Hook body, when the inner one calls a Hook.
 
 Each render rebuilds the inner function, giving it a new identity that discards its state and breaks memoization.
 
@@ -151,11 +153,11 @@ const a = <iframe src={url} />;
 
 ### `react/immutability`
 
-Reject assignments, `++` and `--` on a member of props or state inside a component or Hook. Destructured props count too.
+Reject assignments, `++` and `--` on a member of props or state inside a component or Hook. Destructured props count too, and so do the targets of a loop such as `for (props.a of list)` and of a pattern such as `[props.a] = list`.
 
 React treats these as read-only; mutating a memoized value can desync renders from the dependencies React tracked it under.
 
-A write to `.current` of a value named `ref` or `…Ref` is accepted. The rule does not follow other Hook return values or calls such as `push`.
+A write to `.current` of a value named `ref` or `…Ref` is accepted. As the upstream rule, it passes over `||=`, `&&=`, `??=`, `for await` and a target behind a type assertion. The rule does not follow other Hook return values or calls such as `push`.
 
 Example:
 
@@ -254,9 +256,9 @@ const a = (
 
 ### `react/jsx-no-undef`
 
-Reject JSX elements whose tag is an uppercase identifier with no value-level declaration anywhere in the source file.
+Reject a component, and the first name of a member tag such as `<A.B>`, when nothing in scope declares or imports it. A tag that starts with a lowercase letter is an element of the DOM.
 
-Lowercase tags are intrinsic HTML; qualified `<Foo.Bar>` forms are skipped because resolving the outer name requires module-level information that belongs to the type checker.
+A name that another function declares is undefined here, where upstream takes the names of the first scope in the file for visible everywhere. The option `allowGlobals` is not supported, so a component that a script puts on the global object needs an ambient declaration in the file.
 
 Example:
 
@@ -343,7 +345,9 @@ const a = <div dangerouslySetInnerHTML={{ __html: html }} />;
 
 ### `react/no-danger-with-children`
 
-Reject combining `dangerouslySetInnerHTML` with JSX children, React throws at runtime in this case.
+Reject combining `dangerouslySetInnerHTML` with JSX children or a `children` prop. React throws at runtime in this case.
+
+A prop counts in JSX, in an object of the file that `{...props}` spreads, and in `React.createElement`.
 
 Example:
 
@@ -447,6 +451,12 @@ const a = <p>She said "hello"</p>;
 
 Keep React Fast Refresh component modules from exporting non-component values. Mixing a component export with a constant or hook in the same file invalidates HMR.
 
+In a file that exports a component, every other exported value is reported unless an option allows it. So are `export *`, a default export without a name, and a component that the file declares but never exports, when it exports no component at all.
+
+A component has a name in PascalCase and a value that can be one: a function of at most two parameters, a class with a base class and a `render` method, a name or a member in PascalCase such as `Menu.Item`, or a call of `memo`, `forwardRef` or `lazy`. A name in an export list is judged by the class or the variable that it stands for. A declaration that leaves no code, such as a type or a namespace of types, is not reported.
+
+The rule reads `.tsx` and `.jsx` files, except those with `.test.`, `.spec.`, `.cy.` or `.stories.` in the name.
+
 Options:
 
 - `extraHOCs?: readonly string[]`
@@ -459,7 +469,7 @@ Options:
 
 - `allowConstantExport?: boolean`
 
-  Permit literal / string / boolean / template / binary constant exports alongside component exports. Default: `false`.
+  Permit exports of a literal, a template or the result of an operator, such as `24 * 60`, alongside component exports. `&&`, `||` and `??` hand on another value and do not count. Default: `false`.
 
 - `checkJS?: boolean`
 
@@ -468,9 +478,9 @@ Options:
 Example:
 
 ```tsx
+// reports: react/only-export-components (error)
 export const helper = 1;
 
-// reports: react/only-export-components (error)
 export function Widget() {
   return <div>hi</div>;
 }
@@ -538,9 +548,16 @@ function Component({ enabled }: { enabled: boolean }) {
 
 ### `react/set-state-in-effect`
 
-Reject `setState` calls that a `useEffect` body makes itself, also under a condition. A call in a nested callback is accepted.
+Reject `setState` calls that `useEffect`, `useLayoutEffect` or `useInsertionEffect` makes before its function returns, also under a condition.
 
-The state update schedules another render and re-runs the effect, which usually loops forever; the value almost always belongs in `useMemo` or derived state instead.
+A function of the component that sets state counts as a setter, so a call of it is reported too. It may stand behind other functions, `useCallback` or `useEffectEvent`. These calls are accepted:
+
+- A call in a function that the effect declares, such as a listener or the callback of a timer.
+- A call that every path reaches only after an `await`. A `catch` block may run before the first one.
+- A call that stores a value from a ref, such as a measured size, with the calls behind it. The rule does not follow a value that another call puts into an object.
+- A call whose nearest condition reads a ref.
+
+The state update schedules another render right after the first, and the renders loop when the effect depends on that state. The value almost always belongs in `useMemo` or derived state instead.
 
 Example:
 
@@ -583,9 +600,9 @@ function Component() {
 
 ### `react/style-prop-object`
 
-Reject string-form `style` values such as `style="color: red"` or `style={\`...`}`.
+Reject a literal text, number or truth value as the `style` prop, as in `style="color: red"`. A constant of the file that holds one counts too, and so does the `style` of `React.createElement`.
 
-React expects a `{ camelCaseProp: value }` object, not the HTML-style CSS string, and the latter is silently coerced and never applied.
+React expects a `{ camelCaseProp: value }` object and throws when a DOM element gets a string. The rule leaves every other expression alone and does not ask for its type.
 
 Example:
 

@@ -5,6 +5,8 @@ import (
   "os"
   "path/filepath"
   "testing"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/pathidentity"
 )
 
 // TestProjectInputsPublishEachChangeOnce verifies when a plugin's answer about
@@ -27,9 +29,9 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases Every compared field has a row that changes a value and, for a list, one that adds an entry.
 // @evidence contracts/testing.md#execution-ownership In-package Go unit; the plugin process is the source's own supplied value and no process starts.
 func TestProjectInputsPublishEachChangeOnce(t *testing.T) {
-  root := filepath.ToSlash(realProjectInputPath(t.TempDir()))
+  root := filepath.ToSlash(pathidentity.Real(t.TempDir()))
   file, other := root+"/a.json", root+"/b.json"
-  key := projectInputPathKey(file)
+  key := pathidentity.Key(file)
   base := func() LSPProjectInputSnapshot {
     return LSPProjectInputSnapshot{
       Root:                   root,

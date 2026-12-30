@@ -65,7 +65,7 @@ func unicornIsSet(ctx *Context, expression *shimast.Node) bool {
     return false
   }
   if annotation := declaration.Type(); annotation != nil {
-    return annotation.Kind == shimast.KindTypeReference && readsGlobalType(annotation, "Set", "ReadonlySet") != ""
+    return annotation.Kind == shimast.KindTypeReference && readsGlobalType(ctx, annotation, "Set", "ReadonlySet") != ""
   }
   return declaration.Kind == shimast.KindVariableDeclaration &&
     declaration.Parent.Flags&shimast.NodeFlagsBlockScoped == shimast.NodeFlagsConst &&

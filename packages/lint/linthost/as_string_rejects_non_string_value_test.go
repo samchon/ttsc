@@ -12,24 +12,18 @@ import (
 // field label. The valid string uses format.endOfLine as its label;
 // this direct helper fixture does not validate either option vocabulary.
 //
+//  1. Convert the integer and require an error that names the field.
+//  2. Convert the string and compare the result.
+//
 // @evidence contracts/testing.md#behavioral-verification asString rejects integer 42 with format.trailingComma context and preserves valid string lf for format.endOfLine.
 // @evidence contracts/testing.md#independent-expectations String options do not stringify arbitrary values; the authored lf literal and offending field name independently establish preservation and rejection.
 // @evidence contracts/testing.md#distinguishing-cases Owns numeric-versus-string input; allowed end-of-line and trailing-comma vocabularies are validated by their format-block cases.
 // @evidence contracts/testing.md#execution-ownership This discoverable Go unit supplies integer 42 and literal lf directly to asString in the shared lint process, observing its returned value and field-named error without loading a consumer config or invoking a script host.
 func TestAsStringRejectsNonStringValue(t *testing.T) {
-  _, err := asString("format.trailingComma", 42)
-  if err == nil {
-    t.Fatal("asString(field, int): expected error, got nil")
+  if _, err := asString("format.trailingComma", 42); err == nil || !strings.Contains(err.Error(), "format.trailingComma") {
+    t.Errorf("asString(field, int): want an error that names the field, got %v", err)
   }
-  if !strings.Contains(err.Error(), "format.trailingComma") {
-    t.Errorf("asString error should name the field, got: %v", err)
-  }
-
-  got, err := asString("format.endOfLine", "lf")
-  if err != nil {
-    t.Fatalf("asString(field, \"lf\"): unexpected error: %v", err)
-  }
-  if got != "lf" {
-    t.Fatalf("asString(field, \"lf\"): expected %q, got %q", "lf", got)
+  if got, err := asString("format.endOfLine", "lf"); err != nil || got != "lf" {
+    t.Errorf("asString(field, \"lf\"): value=%q error=%v", got, err)
   }
 }

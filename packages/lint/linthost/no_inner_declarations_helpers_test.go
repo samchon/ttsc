@@ -11,15 +11,11 @@ func assertNoInnerDeclarationsCase(t *testing.T, name, source, options string) {
   t.Helper()
   expected := parseRuleExpectations(t, source)
   file := parseTSFile(t, "/virtual/"+name, source)
-  resolver := InlineRuleResolver{
-    Rules: RuleConfig{"no-inner-declarations": SeverityError},
+  engine, err := newRuleSnapshotEngine("no-inner-declarations", json.RawMessage(options))
+  if err != nil {
+    t.Fatalf("%s: %v", name, err)
   }
-  if options != "" {
-    resolver.Options = RuleOptionsMap{
-      "no-inner-declarations": json.RawMessage(options),
-    }
-  }
-  findings := NewEngineWithResolver(resolver).Run([]*shimast.SourceFile{file}, nil)
+  findings := engine.Run([]*shimast.SourceFile{file}, nil)
   actual := normalizeRuleFindings(file, findings)
   if len(actual) != len(expected) {
     t.Fatalf("%s: want %v, got %v", name, expected, actual)

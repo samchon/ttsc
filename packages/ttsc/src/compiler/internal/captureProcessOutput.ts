@@ -154,6 +154,7 @@ function closeQuietly(fd: number): void {
  * inherited handle and prevent removal on Windows.
  */
 function removeQuietly(directory: string, owner: fs.BigIntStats): void {
+  OwnedTempDirectory.forget(directory);
   try {
     const live = fs.lstatSync(directory, { bigint: true });
     if (!live.isDirectory() || live.dev !== owner.dev || live.ino !== owner.ino)

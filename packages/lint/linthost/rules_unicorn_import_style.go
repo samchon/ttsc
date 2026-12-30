@@ -21,10 +21,9 @@
 package linthost
 
 import (
-  "bytes"
   "encoding/json"
-  "errors"
   "fmt"
+  "slices"
   "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
@@ -109,9 +108,6 @@ func (unicornImportStyle) ValidateOptions(raw json.RawMessage) error {
 }
 
 func (unicornImportStyle) Check(ctx *Context, node *shimast.Node) {
-  if ctx == nil || node == nil {
-    return
-  }
   options, err := unicornImportStyleOptionsCache.getForContext(ctx)
   if err != nil || len(options.styles) == 0 {
     return
@@ -139,117 +135,47 @@ func parseUnicornImportStyleOptions(raw json.RawMessage) (unicornImportStyleOpti
     checkRequire:       true,
   }
   extendDefaultStyles := true
-  var userStyles map[string]unicornImportStyleUserModule
-  trimmed := bytes.TrimSpace(raw)
-  if len(trimmed) != 0 {
-    if trimmed[0] != '{' {
-      return options, errors.New("options must be an object")
-    }
-    var fields map[string]json.RawMessage
-    if err := json.Unmarshal(trimmed, &fields); err != nil {
-      return options, fmt.Errorf("options must be an object: %w", err)
-    }
-    for name, value := range fields {
-      var err error
-      switch name {
-      case "checkImport":
-        options.checkImport, err = unicornImportStyleDecodeBool(value, name)
-      case "checkDynamicImport":
-        options.checkDynamicImport, err = unicornImportStyleDecodeBool(value, name)
-      case "checkExportFrom":
-        options.checkExportFrom, err = unicornImportStyleDecodeBool(value, name)
-      case "checkRequire":
-        options.checkRequire, err = unicornImportStyleDecodeBool(value, name)
-      case "extendDefaultStyles":
-        extendDefaultStyles, err = unicornImportStyleDecodeBool(value, name)
-      case "styles":
-        userStyles, err = parseUnicornImportStyleStyles(value)
-      default:
-        err = fmt.Errorf("unknown option %q", name)
-      }
-      if err != nil {
-        return options, err
-      }
-    }
+  var modules []ruleOptionMember
+  err := readRuleObject(raw, map[string]func(json.RawMessage) error{
+    "checkImport":         booleanOption(&options.checkImport),
+    "checkDynamicImport":  booleanOption(&options.checkDynamicImport),
+    "checkExportFrom":     booleanOption(&options.checkExportFrom),
+    "checkRequire":        booleanOption(&options.checkRequire),
+    "extendDefaultStyles": booleanOption(&extendDefaultStyles),
+    "styles":              memberListOption(&modules),
+  })
+  if err != nil {
+    return options, err
   }
+  // An error of a module names the module instead of the option around it.
+  userStyles, err := parseUnicornImportStyleStyles(modules)
   options.styles = resolveUnicornImportStyleStyles(userStyles, extendDefaultStyles)
-  return options, nil
+  return options, err
 }
 
-func unicornImportStyleDecodeBool(raw json.RawMessage, name string) (bool, error) {
-  var decoded any
-  if err := json.Unmarshal(raw, &decoded); err != nil {
-    return false, fmt.Errorf("option %q must be a boolean", name)
-  }
-  value, ok := decoded.(bool)
-  if !ok {
-    return false, fmt.Errorf("option %q must be a boolean", name)
-  }
-  return value, nil
-}
-
-func parseUnicornImportStyleStyles(raw json.RawMessage) (map[string]unicornImportStyleUserModule, error) {
-  trimmed := bytes.TrimSpace(raw)
-  if len(trimmed) == 0 || trimmed[0] != '{' {
-    return nil, fmt.Errorf("option %q must be an object", "styles")
-  }
-  var modules map[string]json.RawMessage
-  if err := json.Unmarshal(trimmed, &modules); err != nil {
-    return nil, fmt.Errorf("option %q must be an object", "styles")
-  }
+// parseUnicornImportStyleStyles keeps the styles of a module in their written
+// order, because the diagnostic lists them so.
+func parseUnicornImportStyleStyles(modules []ruleOptionMember) (map[string]unicornImportStyleUserModule, error) {
   parsed := make(map[string]unicornImportStyleUserModule, len(modules))
-  for name, rawModule := range modules {
-    value := bytes.TrimSpace(rawModule)
-    if bytes.Equal(value, []byte("false")) {
-      parsed[name] = unicornImportStyleUserModule{disabled: true}
+  for _, module := range modules {
+    if string(module.value) == "false" {
+      parsed[module.name] = unicornImportStyleUserModule{disabled: true}
       continue
     }
-    if len(value) == 0 || value[0] != '{' {
-      return nil, fmt.Errorf("styles entry %q must be false or an object of booleans", name)
+    var styles []ruleOptionMember
+    if memberListOption(&styles)(module.value) != nil {
+      return nil, fmt.Errorf("styles entry %q must be false or an object of booleans", module.name)
     }
-    pairs, err := unicornImportStyleDecodeOrderedBooleans(value, name)
-    if err != nil {
-      return nil, err
+    pairs := make([]unicornImportStyleStylePair, len(styles))
+    for i, style := range styles {
+      pairs[i].style = style.name
+      if err := booleanOption(&pairs[i].allowed)(style.value); err != nil {
+        return nil, fmt.Errorf("style %q of module %q must be %w", style.name, module.name, err)
+      }
     }
-    parsed[name] = unicornImportStyleUserModule{pairs: pairs}
+    parsed[module.name] = unicornImportStyleUserModule{pairs: pairs}
   }
   return parsed, nil
-}
-
-// unicornImportStyleDecodeOrderedBooleans reads one module's style
-// object while preserving key order. encoding/json maps are unordered,
-// but the diagnostic message lists allowed styles in declaration order,
-// so the pairs are decoded token by token. A duplicated key keeps its
-// first position and takes the last value, mirroring JSON.parse.
-func unicornImportStyleDecodeOrderedBooleans(raw []byte, moduleName string) ([]unicornImportStyleStylePair, error) {
-  decoder := json.NewDecoder(bytes.NewReader(raw))
-  if token, err := decoder.Token(); err != nil || token != json.Delim('{') {
-    return nil, fmt.Errorf("styles entry %q must be false or an object of booleans", moduleName)
-  }
-  var pairs []unicornImportStyleStylePair
-  for decoder.More() {
-    keyToken, err := decoder.Token()
-    if err != nil {
-      return nil, fmt.Errorf("styles entry %q must be false or an object of booleans", moduleName)
-    }
-    key, ok := keyToken.(string)
-    if !ok {
-      return nil, fmt.Errorf("styles entry %q must be false or an object of booleans", moduleName)
-    }
-    var decoded any
-    if err := decoder.Decode(&decoded); err != nil {
-      return nil, fmt.Errorf("style %q of module %q must be a boolean", key, moduleName)
-    }
-    value, isBool := decoded.(bool)
-    if !isBool {
-      return nil, fmt.Errorf("style %q of module %q must be a boolean", key, moduleName)
-    }
-    pairs = unicornImportStyleUpsertPair(pairs, key, value)
-  }
-  if token, err := decoder.Token(); err != nil || token != json.Delim('}') {
-    return nil, fmt.Errorf("styles entry %q must be false or an object of booleans", moduleName)
-  }
-  return pairs, nil
 }
 
 func unicornImportStyleUpsertPair(
@@ -330,9 +256,6 @@ func unicornImportStyleFinalizeModule(pairs []unicornImportStyleStylePair) unico
 
 func checkUnicornImportStyleImportDeclaration(ctx *Context, node *shimast.Node, options unicornImportStyleOptions) {
   declaration := node.AsImportDeclaration()
-  if declaration == nil {
-    return
-  }
   moduleName, ok := unicornImportStyleStaticString(declaration.ModuleSpecifier)
   if !ok {
     return
@@ -352,9 +275,6 @@ func unicornImportStyleImportDeclarationStyles(declaration *shimast.ImportDeclar
     return []string{unicornImportStyleUnassigned}
   }
   clause := clauseNode.AsImportClause()
-  if clause == nil {
-    return []string{unicornImportStyleUnassigned}
-  }
   var styles []string
   if clause.Name() != nil {
     styles = unicornImportStyleAppend(styles, unicornImportStyleDefault)
@@ -366,15 +286,7 @@ func unicornImportStyleImportDeclarationStyles(declaration *shimast.ImportDeclar
     case shimast.KindNamedImports:
       if named := bindings.AsNamedImports(); named != nil && named.Elements != nil {
         for _, element := range named.Elements.Nodes {
-          specifier := element.AsImportSpecifier()
-          if specifier == nil {
-            continue
-          }
-          imported := specifier.PropertyName
-          if imported == nil {
-            imported = specifier.Name()
-          }
-          if identifierText(imported) == "default" {
+          if unquotedTakenName(element) == "default" {
             styles = unicornImportStyleAppend(styles, unicornImportStyleDefault)
           } else {
             styles = unicornImportStyleAppend(styles, unicornImportStyleNamed)
@@ -407,15 +319,12 @@ func checkUnicornImportStyleExportDeclaration(ctx *Context, node *shimast.Node, 
     styles = []string{unicornImportStyleNamespace}
   case clause.Kind == shimast.KindNamedExports:
     named := clause.AsNamedExports()
-    if named == nil || named.Elements == nil || len(named.Elements.Nodes) == 0 {
+    if len(named.Elements.Nodes) == 0 {
       styles = []string{unicornImportStyleUnassigned}
       break
     }
     for _, element := range named.Elements.Nodes {
       specifier := element.AsExportSpecifier()
-      if specifier == nil {
-        continue
-      }
       // Upstream classifies by the exported (outer) name, so
       // `export {x as default} from "m"` is the default style.
       if identifierText(specifier.Name()) == "default" {
@@ -424,17 +333,12 @@ func checkUnicornImportStyleExportDeclaration(ctx *Context, node *shimast.Node, 
         styles = unicornImportStyleAppend(styles, unicornImportStyleNamed)
       }
     }
-  default:
-    return
   }
   reportUnicornImportStyle(ctx, node, moduleName, styles, false, options)
 }
 
 func checkUnicornImportStyleCallExpression(ctx *Context, node *shimast.Node, options unicornImportStyleOptions) {
   call := node.AsCallExpression()
-  if call == nil || call.Expression == nil {
-    return
-  }
   if call.Expression.Kind == shimast.KindImportKeyword {
     if !options.checkDynamicImport || unicornImportStyleIsAssignedDynamicImport(node) {
       return
@@ -458,12 +362,9 @@ func checkUnicornImportStyleCallExpression(ctx *Context, node *shimast.Node, opt
   if call.Arguments == nil || len(call.Arguments.Nodes) != 1 {
     return
   }
-  parent, child := unicornImportStyleEffectiveParent(node)
-  if parent == nil || parent.Kind != shimast.KindExpressionStatement {
-    return
-  }
-  statement := parent.AsExpressionStatement()
-  if statement == nil || statement.Expression != child {
+  child := skipParents(node)
+  parent := child.Parent
+  if parent == nil || parent.Kind != shimast.KindExpressionStatement || parent.AsExpressionStatement().Expression != child {
     return
   }
   moduleName, ok := unicornImportStyleStaticString(call.Arguments.Nodes[0])
@@ -475,22 +376,15 @@ func checkUnicornImportStyleCallExpression(ctx *Context, node *shimast.Node, opt
 
 func checkUnicornImportStyleVariableDeclaration(ctx *Context, node *shimast.Node, options unicornImportStyleOptions) {
   declaration := node.AsVariableDeclaration()
-  if declaration == nil || declaration.Initializer == nil {
+  if declaration.Initializer == nil {
     return
   }
   initializer := stripParens(declaration.Initializer)
-  if initializer == nil {
-    return
-  }
   if initializer.Kind == shimast.KindAwaitExpression {
     if !options.checkDynamicImport {
       return
     }
-    await := initializer.AsAwaitExpression()
-    if await == nil {
-      return
-    }
-    call := unicornImportStyleDynamicImportCall(await.Expression)
+    call := unicornImportStyleDynamicImportCall(initializer.AsAwaitExpression().Expression)
     if call == nil {
       return
     }
@@ -550,38 +444,14 @@ func unicornImportStyleFirstArgument(call *shimast.CallExpression) *shimast.Node
 // the declarator path, so the bare dynamic-import listener skips an
 // import expression awaited directly inside a declarator initializer.
 func unicornImportStyleIsAssignedDynamicImport(importCall *shimast.Node) bool {
-  parent, child := unicornImportStyleEffectiveParent(importCall)
-  if parent == nil || parent.Kind != shimast.KindAwaitExpression {
+  child := skipParents(importCall)
+  await := child.Parent
+  if await == nil || await.Kind != shimast.KindAwaitExpression || await.Expression() != child {
     return false
   }
-  await := parent.AsAwaitExpression()
-  if await == nil || await.Expression != child {
-    return false
-  }
-  grandparent, awaited := unicornImportStyleEffectiveParent(parent)
-  if grandparent == nil || grandparent.Kind != shimast.KindVariableDeclaration {
-    return false
-  }
-  declaration := grandparent.AsVariableDeclaration()
-  return declaration != nil && stripParens(declaration.Initializer) == stripParens(awaited)
-}
-
-// unicornImportStyleEffectiveParent walks upward through parenthesized
-// expressions and returns the first structural ancestor plus the child
-// slot it holds, because ESTree (upstream's AST) has no parenthesized
-// nodes at all.
-func unicornImportStyleEffectiveParent(node *shimast.Node) (*shimast.Node, *shimast.Node) {
-  current := node
-  parent := node.Parent
-  for parent != nil && parent.Kind == shimast.KindParenthesizedExpression {
-    wrapper := parent.AsParenthesizedExpression()
-    if wrapper == nil || wrapper.Expression != current {
-      break
-    }
-    current = parent
-    parent = parent.Parent
-  }
-  return parent, current
+  awaited := skipParents(await)
+  declaration := awaited.Parent
+  return declaration != nil && declaration.Kind == shimast.KindVariableDeclaration && declaration.Initializer() == awaited
 }
 
 // unicornImportStyleAssignmentTargetStyles classifies the binding
@@ -591,23 +461,17 @@ func unicornImportStyleEffectiveParent(node *shimast.Node) (*shimast.Node, *shim
 // default style for `default` keys, named otherwise (rest elements
 // included).
 func unicornImportStyleAssignmentTargetStyles(target *shimast.Node) []string {
-  if target == nil {
-    return nil
-  }
   switch target.Kind {
   case shimast.KindIdentifier, shimast.KindArrayBindingPattern:
     return []string{unicornImportStyleNamespace}
   case shimast.KindObjectBindingPattern:
     pattern := target.AsBindingPattern()
-    if pattern == nil || pattern.Elements == nil || len(pattern.Elements.Nodes) == 0 {
+    if pattern.Elements == nil || len(pattern.Elements.Nodes) == 0 {
       return []string{unicornImportStyleUnassigned}
     }
     var styles []string
     for _, elementNode := range pattern.Elements.Nodes {
       element := elementNode.AsBindingElement()
-      if element == nil {
-        continue
-      }
       if element.DotDotDotToken != nil {
         styles = unicornImportStyleAppend(styles, unicornImportStyleNamed)
         continue
@@ -617,9 +481,7 @@ func unicornImportStyleAssignmentTargetStyles(target *shimast.Node) []string {
         key = element.Name()
       }
       if key != nil && key.Kind == shimast.KindComputedPropertyName {
-        if computed := key.AsComputedPropertyName(); computed != nil {
-          key = stripParens(computed.Expression)
-        }
+        key = stripParens(key.AsComputedPropertyName().Expression)
       }
       if key == nil || key.Kind != shimast.KindIdentifier {
         // Upstream only classifies identifier keys; literal keys such
@@ -656,50 +518,23 @@ func unicornImportStyleStaticString(node *shimast.Node) (string, bool) {
     return "", false
   }
   switch node.Kind {
-  case shimast.KindStringLiteral:
-    if literal := node.AsStringLiteral(); literal != nil {
-      return literal.Text, true
-    }
-  case shimast.KindNoSubstitutionTemplateLiteral:
-    if literal := node.AsNoSubstitutionTemplateLiteral(); literal != nil {
-      return literal.Text, true
-    }
+  case shimast.KindStringLiteral, shimast.KindNoSubstitutionTemplateLiteral:
+    return stringLiteralText(node), true
   case shimast.KindTemplateExpression:
     template := node.AsTemplateExpression()
-    if template == nil || template.Head == nil || template.TemplateSpans == nil {
-      return "", false
-    }
-    head := template.Head.AsTemplateHead()
-    if head == nil {
-      return "", false
-    }
     var builder strings.Builder
-    builder.WriteString(head.Text)
+    builder.WriteString(template.Head.AsTemplateHead().Text)
     for _, spanNode := range template.TemplateSpans.Nodes {
       span := spanNode.AsTemplateSpan()
-      if span == nil {
-        return "", false
-      }
       value, ok := unicornImportStyleStaticString(span.Expression)
-      if !ok || span.Literal == nil {
+      if !ok {
         return "", false
       }
       builder.WriteString(value)
-      switch span.Literal.Kind {
-      case shimast.KindTemplateMiddle:
-        middle := span.Literal.AsTemplateMiddle()
-        if middle == nil {
-          return "", false
-        }
-        builder.WriteString(middle.Text)
-      case shimast.KindTemplateTail:
-        tail := span.Literal.AsTemplateTail()
-        if tail == nil {
-          return "", false
-        }
-        builder.WriteString(tail.Text)
-      default:
-        return "", false
+      if span.Literal.Kind == shimast.KindTemplateMiddle {
+        builder.WriteString(span.Literal.AsTemplateMiddle().Text)
+      } else {
+        builder.WriteString(span.Literal.AsTemplateTail().Text)
       }
     }
     return builder.String(), true
@@ -750,44 +585,19 @@ func reportUnicornImportStyle(
   }
   effective := module.allowed
   if isRequire &&
-    unicornImportStyleContains(effective, unicornImportStyleDefault) &&
-    !unicornImportStyleContains(effective, unicornImportStyleNamespace) {
+    slices.Contains(effective, unicornImportStyleDefault) &&
+    !slices.Contains(effective, unicornImportStyleNamespace) {
     effective = append(append([]string(nil), module.allowed...), unicornImportStyleNamespace)
   }
   for _, style := range actualStyles {
-    if !unicornImportStyleContains(effective, style) {
+    if !slices.Contains(effective, style) {
       ctx.Report(node, fmt.Sprintf(
         "Use %s import for module `%s`.",
-        unicornImportStyleDisjunction(module.allowed),
+        disjunctionOf(module.allowed),
         moduleName,
       ))
       return
     }
-  }
-}
-
-func unicornImportStyleContains(styles []string, style string) bool {
-  for _, candidate := range styles {
-    if candidate == style {
-      return true
-    }
-  }
-  return false
-}
-
-// unicornImportStyleDisjunction renders the allowed styles the way
-// upstream's `Intl.ListFormat("en-US", {type: "disjunction"})` does:
-// "a", "a or b", "a, b, or c".
-func unicornImportStyleDisjunction(items []string) string {
-  switch len(items) {
-  case 0:
-    return ""
-  case 1:
-    return items[0]
-  case 2:
-    return items[0] + " or " + items[1]
-  default:
-    return strings.Join(items[:len(items)-1], ", ") + ", or " + items[len(items)-1]
   }
 }
 

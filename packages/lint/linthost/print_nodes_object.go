@@ -26,13 +26,6 @@ import (
 // the AND of every property's coverage — one multi-line verbatim
 // member taints the whole literal.
 func printObjectLiteral(ctx *PrintContext, node *shimast.Node) (Doc, bool) {
-  if node == nil {
-    return Doc{}, true
-  }
-  obj := node.AsObjectLiteralExpression()
-  if obj == nil || obj.Properties == nil {
-    return verbatim(ctx, node), !nodeSpansMultipleLines(ctx, node)
-  }
   // A comment between properties (or after `{`) would be dropped by the fresh
   // separators; bail to verbatim and report UNCOVERED (hard `false`, not
   // `!nodeSpansMultipleLines`) so an enclosing reflow abstains instead of
@@ -40,26 +33,12 @@ func printObjectLiteral(ctx *PrintContext, node *shimast.Node) (Doc, bool) {
   if listHasInterItemComments(ctx, node) {
     return verbatim(ctx, node), false
   }
-  items := make([]Doc, 0, len(obj.Properties.Nodes))
-  covered := true
-  for _, prop := range obj.Properties.Nodes {
-    if prop == nil {
-      // A nil child entry would render as an empty Doc and surface
-      // as `a, , b` in the output. Bail to verbatim so the source
-      // bytes round-trip unchanged.
-      return verbatim(ctx, node), !nodeSpansMultipleLines(ctx, node)
-    }
-    doc, childCovered := PrintNode(ctx, prop)
-    covered = covered && childCovered
-    items = append(items, doc)
-  }
+  properties := node.Properties()
+  items, covered := printNodes(ctx, properties)
   // objectWrap:"preserve" — keep a non-empty object expanded when the
   // source wrote a newline after `{`. An empty literal has no first
   // property to anchor the check and never preserves.
-  forceBreak := false
-  if len(obj.Properties.Nodes) > 0 {
-    forceBreak = objectHasNewlineAfterBrace(ctx.Source, node, obj.Properties.Nodes[0])
-  }
+  forceBreak := len(properties) > 0 && objectHasNewlineAfterBrace(ctx.Source, node, properties[0])
   // AddComma honors `format.trailingComma`: object literals accept
   // trailing commas in ES5 so both "all" and "es5" keep them; only
   // "none" suppresses. Pairs with the call/array branches so the printer
@@ -77,7 +56,7 @@ func printObjectLiteral(ctx *PrintContext, node *shimast.Node) (Doc, bool) {
     Space:       true,
     AddComma:    ctx.allowsEs5TrailingComma() && !isRestAssignmentTargetLiteral(node),
     ForceBreak:  forceBreak,
-    BlankBefore: blankBeforeItems(ctx.Source, obj.Properties.Nodes),
+    BlankBefore: blankBeforeItems(ctx.Source, properties),
   }), covered
 }
 
@@ -91,13 +70,5 @@ func printObjectLiteral(ctx *PrintContext, node *shimast.Node) (Doc, bool) {
 // would be silently collapsed onto one line, which Prettier never
 // does.
 func objectHasNewlineAfterBrace(src string, node *shimast.Node, firstProp *shimast.Node) bool {
-  if node == nil || firstProp == nil {
-    return false
-  }
-  brace := shimscanner.SkipTrivia(src, node.Pos())
-  propStart := shimscanner.SkipTrivia(src, firstProp.Pos())
-  if brace < 0 || propStart <= brace || propStart > len(src) {
-    return false
-  }
-  return hasLineBreak(src[brace:propStart])
+  return hasLineBreak(src[shimscanner.SkipTrivia(src, node.Pos()):shimscanner.SkipTrivia(src, firstProp.Pos())])
 }

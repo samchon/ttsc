@@ -1,14 +1,13 @@
 const fs = require("fs");
 const path = require("path");
 
-const CONTENT_DIR =
-  [
-    path.join(process.cwd(), "src", "content", "blog"),
-    path.join(process.cwd(), "website", "src", "content", "blog"),
-    path.join(__dirname, "..", "src", "content", "blog"),
-  ].find((candidate) => fs.existsSync(candidate)) ??
-  path.join(process.cwd(), "src", "content", "blog");
-const FRONTMATTER_PATTERN = /^---\r?\n([\s\S]*?)\r?\n---/;
+const {
+  FRONTMATTER_PATTERN,
+  parseFrontmatter,
+  resolveContentDirectory,
+} = require("./frontmatter.cjs");
+
+const CONTENT_DIR = resolveContentDirectory("content", "blog");
 const DESCRIPTION_MAX_LENGTH = 180;
 
 const decodeHtmlEntities = (value) =>
@@ -67,36 +66,6 @@ const isUsableDescription = (value) => {
 const stripFrontmatter = (content) =>
   content.replace(FRONTMATTER_PATTERN, "").trim();
 
-const parseFrontmatter = (content) => {
-  const match = content.match(FRONTMATTER_PATTERN);
-  if (!match) return {};
-
-  const metadata = {};
-  let currentKey = null;
-  for (const rawLine of match[1].split(/\r?\n/)) {
-    if (!rawLine.trim()) continue;
-
-    const listMatch = rawLine.match(/^\s*-\s+(.*)$/);
-    if (listMatch && currentKey) {
-      metadata[currentKey].push(listMatch[1].trim().replace(/^"|"$/g, ""));
-      continue;
-    }
-
-    const keyValueMatch = rawLine.match(/^\s*([A-Za-z0-9_]+):\s*(.*)$/);
-    if (!keyValueMatch) continue;
-
-    const [, key, value] = keyValueMatch;
-    if (value === "") {
-      metadata[key] = [];
-      currentKey = key;
-    } else {
-      metadata[key] = value.trim().replace(/^"|"$/g, "");
-      currentKey = key;
-    }
-  }
-  return metadata;
-};
-
 const extractDescriptionFromBody = (content) => {
   const blocks = stripFrontmatter(content)
     .replace(/```[\s\S]*?```/g, "\n\n")
@@ -120,14 +89,22 @@ const extractDescriptionFromBody = (content) => {
   return "";
 };
 
-const readBlogPosts = () =>
+// The feed, the cards and their order all need the day of a post, and no other
+// day may stand in for it.
+const requireDate = (file, date) => {
+  if (typeof date !== "string" || Number.isNaN(Date.parse(date)))
+    throw new Error(`${file}: the front matter needs a date like 2026-01-31`);
+};
+
+const readBlogPosts = (directory = CONTENT_DIR) =>
   fs
-    .readdirSync(CONTENT_DIR)
+    .readdirSync(directory)
     .filter((file) => file.endsWith(".md") || file.endsWith(".mdx"))
     .map((file) => {
-      const fullPath = path.join(CONTENT_DIR, file);
+      const fullPath = path.join(directory, file);
       const source = fs.readFileSync(fullPath, "utf8");
       const frontMatter = parseFrontmatter(source);
+      if (frontMatter.title) requireDate(file, frontMatter.date);
       const slug = file.replace(/\.mdx?$/, "");
       const explicitDescription = cleanText(frontMatter.description ?? "");
       const description = isUsableDescription(explicitDescription)
@@ -146,8 +123,7 @@ const readBlogPosts = () =>
     .filter((post) => post.frontMatter.title)
     .sort(
       (a, b) =>
-        new Date(b.frontMatter.date ?? 0).getTime() -
-        new Date(a.frontMatter.date ?? 0).getTime(),
+        Date.parse(b.frontMatter.date) - Date.parse(a.frontMatter.date),
     );
 
 const readBlogPost = (slug) =>

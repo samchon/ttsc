@@ -34,7 +34,7 @@ func TestEngineDetectsFilesWithoutEnabledRules(t *testing.T) {
 
   for _, tt := range cases {
     if got := hasEnabledFileRules(tt.rules); got != tt.want {
-      t.Fatalf("%s: want %v, got %v", tt.name, tt.want, got)
+      t.Errorf("%s: want %v, got %v", tt.name, tt.want, got)
     }
   }
 }

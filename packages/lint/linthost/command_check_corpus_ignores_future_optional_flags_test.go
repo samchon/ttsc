@@ -6,9 +6,13 @@ import (
   "testing"
 )
 
-// TestCommandCheckCorpusIgnoresFutureOptionalFlags retains the native corpus
-// argument pair through the real check command rather than only a flag helper.
-// The malformed-source control proves the ignored option does not bypass checking.
+// TestCommandCheckCorpusIgnoresFutureOptionalFlags verifies `check` accepts a
+// flag that it does not know, and still checks the project.
+//
+// A newer launcher may pass a flag to an older sidecar.
+//
+//  1. Check a clean project with an unknown flag and its value.
+//  2. Put a type error into the source, and require it with the same arguments.
 //
 // @evidence contracts/testing.md#behavioral-verification Actual run(check) accepts --future-optional-flag ignored-value with the original empty-rule config and typed future-flag source, retaining zero status and no output; a string/number type error still fails through the identical argument vector.
 // @evidence contracts/testing.md#independent-expectations Unknown optional arguments are ignored under the forward-compatible command contract; assigning number one to a declared string independently requires TS2322 and status two even with those flags present.
@@ -24,7 +28,7 @@ func TestCommandCheckCorpusIgnoresFutureOptionalFlags(t *testing.T) {
   }
   code, stdout, stderr := runCommand(t, args)
   if code != 0 || stdout != "" || stderr != "" {
-    t.Fatalf("original future-flag corpus failed: code=%d stdout=%q stderr=%q", code, stdout, stderr)
+    t.Errorf("original future-flag corpus failed: code=%d stdout=%q stderr=%q", code, stdout, stderr)
   }
   writeFile(t, filepath.Join(root, "src", "main.ts"), "export const value: string = 1;\n")
   code, stdout, stderr = runCommand(t, args)

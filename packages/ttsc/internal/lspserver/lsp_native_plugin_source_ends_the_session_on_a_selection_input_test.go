@@ -9,18 +9,20 @@ import (
   "strings"
   "testing"
 
+  "github.com/samchon/ttsc/packages/ttsc/driver/pathidentity"
   "github.com/samchon/ttsc/packages/ttsc/driver/windowsjunction"
 )
 
-// TestNativePluginSourceEndsTheSessionOnASelectionInput verifies the inputs a
+// TestNativePluginSourceEndsTheSessionOnASelectionInput verifies that
 // supplied selection inputs drive native currentness and reload-policy checks
 // even when the source has no plugin entries.
 //
 // The launcher hands the native host the files the descriptors' load read or
 // probed and each plugin's Go sources, both by directory with the digest of
-// every file, and the build's rule for residue and passed-over directories. They join the session's project inputs for its whole
-// lifetime. This unit constructs the source and watcher descriptors directly;
-// it does not run a Proxy, register client watchers or end a real host session.
+// every file, and the build's rule for residue and passed-over directories. They
+// join the session's project inputs for its whole lifetime. This unit constructs
+// the source and watcher descriptors directly; it does not run a Proxy, register
+// client watchers or end a real host session.
 //
 //  1. Hand a source with no plugin the selection inputs of a plugin module, whose
 //     node_modules is a link, a descriptor, and two resolution candidates the
@@ -138,10 +140,10 @@ func TestNativePluginSourceEndsTheSessionOnASelectionInput(t *testing.T) {
     watchers[watcher.GlobPattern.BaseURI+" "+watcher.GlobPattern.Pattern] = true
   }
   for _, want := range []string{
-    projectInputFileURI(realProjectInputPath(rules)) + " *",
-    projectInputFileURI(realProjectInputPath(module)) + " *",
-    projectInputFileURI(realProjectInputPath(root)) + " *",
-    projectInputFileURI(realProjectInputPath(root)) + " node_modules/pkg/*",
+    projectInputFileURI(pathidentity.Real(rules)) + " *",
+    projectInputFileURI(pathidentity.Real(module)) + " *",
+    projectInputFileURI(pathidentity.Real(root)) + " *",
+    projectInputFileURI(pathidentity.Real(root)) + " node_modules/pkg/*",
   } {
     if !watchers[want] {
       t.Fatalf("no children watcher %q among %v", want, watchers)

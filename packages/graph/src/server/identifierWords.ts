@@ -3,7 +3,12 @@
  * and space boundaries all break, so `getHTTPResponse`, `find_by_id`, and
  * `OrderService.create` split the way a query would.
  *
- * @evidence contracts/common.md#principled-implementation A lower-to-upper step, the last capital of an acronym and every character that is no ASCII letter or digit end a word, which are the boundaries identifiers are written with.
+ * Letters of every script count. One that has no case, such as Korean or
+ * Japanese, cannot show by a capital where a word starts, so each step between
+ * its letters and other letters or digits ends one: `get가격` holds `get` and
+ * `가격`.
+ *
+ * @evidence contracts/common.md#principled-implementation A lower-to-upper step, the last capital of an acronym, a step between caseless letters and other letters or digits and every character that is no letter, mark or digit end a word, which are the boundaries identifiers are written with.
  * @evidence contracts/common.md#clear-and-simple-design Queries, names and paths share one splitter, so both sides of a comparison have the same words.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts No word list or known name decides a boundary.
  * @evidence contracts/common.md#meaningful-documentation Native prose names the boundaries by example.
@@ -13,10 +18,14 @@
  * @evidenceExclude contracts/portability.md#os-neutral-implementation splits a text in memory; a path is only read as one.
  */
 export function identifierWords(text: string): string[] {
-  return text
-    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
-    .replace(/(?<=[A-Z])(?=[A-Z][a-z])/g, " ")
-    .split(/[^a-zA-Z0-9]+/)
+  // Nearly every name is ASCII, where these two expressions say the same.
+  const words = NON_ASCII.test(text)
+    ? text.replace(WORD_START, " ").split(/[^\p{L}\p{M}\p{N}]+/u)
+    : text
+        .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+        .replace(/(?<=[A-Z])(?=[A-Z][a-z])/g, " ")
+        .split(/[^a-zA-Z0-9]+/);
+  return words
     .filter((word) => word.length > 0)
     .map((word) => word.toLowerCase());
 }
@@ -58,3 +67,23 @@ export namespace identifierWords {
 }
 
 const NO_WORDS: readonly string[] = [];
+
+const NON_ASCII = /\P{ASCII}/u;
+
+/**
+ * The places inside a run of letters and digits where a word starts. Each looks
+ * ahead first, so the marks behind it are read only where one can be.
+ */
+const WORD_START = new RegExp(
+  [
+    // `getName`, `v2Name`
+    String.raw`(?=\p{Lu})(?<=[\p{Ll}\p{N}]\p{M}*)`,
+    // `HTTPResponse`
+    String.raw`(?=\p{Lu}\p{M}*\p{Ll})(?<=\p{Lu}\p{M}*)`,
+    // `가격Service`, `가격2`
+    String.raw`(?=[\p{LC}\p{N}])(?<=[\p{Lo}\p{Lm}]\p{M}*)`,
+    // `get가격`, `save2를`
+    String.raw`(?=[\p{Lo}\p{Lm}])(?<=[\p{LC}\p{N}]\p{M}*)`,
+  ].join("|"),
+  "gu",
+);

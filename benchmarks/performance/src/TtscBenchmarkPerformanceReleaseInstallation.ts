@@ -6,9 +6,11 @@ import os from "node:os";
 import path from "node:path";
 
 import { TtscBenchmarkConstant } from "./TtscBenchmarkConstant.ts";
+import { TtscBenchmarkObject } from "./TtscBenchmarkObject.ts";
 import { TtscBenchmarkPerformancePackage } from "./TtscBenchmarkPerformancePackage.ts";
 import { TtscBenchmarkPerformanceProcess } from "./TtscBenchmarkPerformanceProcess.ts";
 import { TtscBenchmarkPerformanceReleaseMemory } from "./TtscBenchmarkPerformanceReleaseMemory.ts";
+import { TtscBenchmarkPerformanceReleaseTree } from "./TtscBenchmarkPerformanceReleaseTree.ts";
 import type { ITtscBenchmarkPerformanceRelease } from "./structures/ITtscBenchmarkPerformanceRelease.ts";
 
 /**
@@ -76,7 +78,7 @@ export class TtscBenchmarkPerformanceReleaseInstallation {
   private readonly shell: TtscBenchmarkPerformanceProcess =
     new TtscBenchmarkPerformanceProcess({ tsconfigFiles: "", verbose: true });
 
-  /** Creates a private root for one matrix entry or the paired comparison. */
+  /** Creates a private root for one version or the paired comparison. */
   public constructor(variant?: ITtscBenchmarkPerformanceRelease.Variant) {
     this.variants = variant ? [variant] : ["release", "candidate"];
     this.root = fs.realpathSync.native(
@@ -276,8 +278,8 @@ export class TtscBenchmarkPerformanceReleaseInstallation {
   }
 
   /**
-   * Build the plugin before measuring the project. The two Linux jobs each
-   * observe their one lint preparation with empty plugin and Go caches (#3012).
+   * Build the plugin of each variant before measuring its project. The lint
+   * preparation starts with empty plugin and Go caches and is traced (#3012).
    * The trace adds work, so these call bounds stay outside the scored samples.
    */
   public async prepare(
@@ -286,7 +288,7 @@ export class TtscBenchmarkPerformanceReleaseInstallation {
   ): Promise<void> {
     for (const variant of this.variants) {
       let trace: string | undefined;
-      if (kind === "lint" && this.variants.length === 1) {
+      if (kind === "lint") {
         this.empty(variant, true);
         trace = fs.mkdtempSync(path.join(this.state(variant), "tmp/prepare-"));
       }
@@ -311,8 +313,7 @@ export class TtscBenchmarkPerformanceReleaseInstallation {
           `${variant} cold lint preparation ${run.wall.toFixed(1)} ms, ` +
             `traced go build calls (ms) ${JSON.stringify(builds)}\n`,
         );
-      } else if (kind === "lint")
-        log(`${variant} lint preparation ${run.wall.toFixed(1)} ms\n`);
+      }
     }
   }
 
@@ -506,7 +507,7 @@ export class TtscBenchmarkPerformanceReleaseInstallation {
             child.signalCode === null
           ) {
             try {
-              child.kill("SIGKILL");
+              TtscBenchmarkPerformanceReleaseTree.end(child);
             } catch {
               // Preserve the command failure if the system refuses the signal.
             }
@@ -634,7 +635,7 @@ export class TtscBenchmarkPerformanceReleaseInstallation {
       ),
       "config/tsconfig.json",
     );
-    if (!TtscBenchmarkPerformancePackage.isRecord(compilerOptions))
+    if (!TtscBenchmarkObject.isRecord(compilerOptions))
       throw new Error("config/tsconfig.json has no compilerOptions");
     write("tsconfig.json", {
       compilerOptions: {

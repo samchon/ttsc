@@ -75,4 +75,20 @@ export async function test_watch_broker_probes_a_location_below_a_linked_root():
     undefined,
     "a tracker with no root probes nothing",
   );
+  const unresolved = {
+    ...DEFAULT_FILESYSTEM_OPERATIONS,
+    realpath: (): string => {
+      throw new Error("ENOENT");
+    },
+  };
+  for (const [directory, probed] of [
+    [path.join(linked, "src"), true],
+    [path.join(physical, "src"), false],
+  ] as const)
+    assert.equal(
+      probeForLocation(directory, linked, probeDirectory, unresolved) !==
+        undefined,
+      probed,
+      "a root that cannot be resolved is compared as it is spelled",
+    );
 }

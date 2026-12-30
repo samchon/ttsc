@@ -1,3 +1,4 @@
+import { GenerationAuthority } from "../cache/GenerationAuthority";
 import type { TtscCachedProjectTransform } from "../cache/TtscCachedProjectTransform";
 import { resultFilesystem } from "../cache/resultFilesystem";
 import { declaredProjectInputKeys } from "../envelope/declaredProjectInputKeys";
@@ -36,7 +37,7 @@ export function matchesProjectWalkSnapshot(
   cached: TtscCachedProjectTransform,
 ): ReturnType<typeof collectProjectInputSnapshot> | undefined {
   if (
-    cached.projectSnapshotComplete !== true ||
+    !GenerationAuthority.isReusable(cached) ||
     cached.projectDirectories === undefined
   )
     return undefined;

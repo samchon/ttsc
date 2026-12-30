@@ -1,9 +1,11 @@
 import path from "node:path";
+import { isMissingPathError } from "ttsc/internal/missing-path";
 
 import { refreshProcessClockReference } from "../clock/refreshProcessClockReference";
 import { DEFAULT_FILESYSTEM_OPERATIONS } from "../filesystem/DEFAULT_FILESYSTEM_OPERATIONS";
 import type { TtscTransformFilesystemOperations } from "../filesystem/TtscTransformFilesystemOperations";
 import { inputMetadataEvidence } from "../inputs/inputMetadataEvidence";
+import { metadataSignatureMatches } from "../validation/proveWithMetadataSignature";
 import type { TtscWatchInputBaseline } from "./TtscWatchInputBaseline";
 import { captureWatchInputBaseline } from "./captureWatchInputBaseline";
 import { createWatchInputObservation } from "./captureWatchInputBaselines";
@@ -102,8 +104,7 @@ export class WatchInputWitnesses {
     const before = inputMetadataEvidence(file, this.filesystem);
     if (
       witness !== undefined &&
-      before?.separable === true &&
-      before.signature === witness.signature &&
+      metadataSignatureMatches(before, witness.signature ?? undefined) &&
       (witness.renamed
         ? identities.resolve(file).key === witness.baseline.identity
         : directory.key === witness.directory)
@@ -152,8 +153,7 @@ export class WatchInputWitnesses {
       this.filesystem.lstat(file);
       return false;
     } catch (error) {
-      const code = (error as NodeJS.ErrnoException | undefined)?.code;
-      return code === "ENOENT" || code === "ENOTDIR";
+      return isMissingPathError(error);
     }
   }
 }

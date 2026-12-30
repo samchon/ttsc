@@ -24,29 +24,16 @@ import (
 // @evidence contracts/testing.md#execution-ownership Real contributor inspections and Engine dispatch execute directly in-process with one registry for each contributor; no structural source inspection, native artifact, consumer install or editor is used.
 func TestContributorWithoutTagMarkerLeavesFindingsUntagged(t *testing.T) {
   file := parseTS(t, "const x = 1;\n")
-  findings := contributedRegistry(t, []rule.Rule{taggedContributor{tags: nil}}).newEngine(InlineRuleResolver{
-    Rules: RuleConfig{"demo/tagged": SeverityWarn},
-  }, false).Run([]*shimast.SourceFile{file}, nil)
-  if err := validateSemanticRuleFindings(RuleConfig{"demo/tagged": SeverityWarn}, findings); err != nil {
-    t.Fatal(err)
-  }
-
-  if len(findings) != 1 {
-    t.Fatalf("want one finding, got %d", len(findings))
-  }
-  if findings[0].Tags != nil {
-    t.Fatalf("an untagged rule must not tag its findings, got %v", findings[0].Tags)
-  }
-  if findings[0].Message != "flagged" {
-    t.Fatalf("nil-tag contributor message lost: %q", findings[0].Message)
-  }
-  findings = contributedRegistry(t, []rule.Rule{untaggedContributor{}}).
-    newEngine(RuleConfig{"demo/tagged": SeverityWarn}, false).
-    Run([]*shimast.SourceFile{file}, nil)
-  if err := validateSemanticRuleFindings(RuleConfig{"demo/tagged": SeverityWarn}, findings); err != nil {
-    t.Fatal(err)
-  }
-  if len(findings) != 1 || findings[0].Tags != nil || findings[0].Message != "flagged" {
-    t.Fatalf("absent tag capability must preserve an untagged real finding: %+v", findings)
+  config := RuleConfig{"demo/tagged": SeverityWarn}
+  for _, contributor := range []rule.Rule{taggedContributor{tags: nil}, untaggedContributor{}} {
+    findings := contributedRegistry(t, []rule.Rule{contributor}).
+      newEngine(config, false).
+      Run([]*shimast.SourceFile{file}, nil)
+    if err := validateSemanticRuleFindings(config, findings); err != nil {
+      t.Errorf("%T: %v", contributor, err)
+    }
+    if len(findings) != 1 || findings[0].Tags != nil || findings[0].Message != "flagged" {
+      t.Errorf("%T: want one finding without a tag, got %+v", contributor, findings)
+    }
   }
 }

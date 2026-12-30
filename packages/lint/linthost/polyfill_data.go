@@ -12,6 +12,7 @@ package linthost
 import (
   _ "embed"
   "encoding/json"
+  "errors"
   "fmt"
   "sync"
 )
@@ -83,31 +84,21 @@ type polyfillData struct {
   ElectronToChromium [][2]string                          `json:"electronToChromium"`
 }
 
-var (
-  polyfillDataOnce  sync.Once
-  polyfillDataValue *polyfillData
-  polyfillDataError error
-)
+// loadPolyfillData decodes the embedded artifact once.
+var loadPolyfillData = sync.OnceValue(func() *polyfillData {
+  return decodePolyfillData(polyfillDataJSON)
+})
 
-// loadPolyfillData decodes the embedded artifact once. A decode failure is a
-// packaging bug (the artifact is checked in and covered by tests), so callers
-// treat the error as fatal for the rule; the engine's panic barrier keeps a
-// corrupted build from taking down the whole run.
-func loadPolyfillData() *polyfillData {
-  polyfillDataOnce.Do(func() {
-    data := &polyfillData{}
-    if err := json.Unmarshal(polyfillDataJSON, data); err != nil {
-      polyfillDataError = fmt.Errorf("polyfill_data_gen.json is corrupted: %w", err)
-      return
-    }
-    if len(data.Modules) == 0 || len(data.Agents) == 0 || len(data.NodeVersions) == 0 {
-      polyfillDataError = fmt.Errorf("polyfill_data_gen.json is missing required sections")
-      return
-    }
-    polyfillDataValue = data
-  })
-  if polyfillDataError != nil {
-    panic(polyfillDataError)
+// decodePolyfillData reads an artifact. It panics on a broken one, which is a
+// packaging bug: the artifact is checked in and covered by tests, and the
+// engine's panic barrier keeps a corrupted build from taking down the whole run.
+func decodePolyfillData(artifact []byte) *polyfillData {
+  data := &polyfillData{}
+  if err := json.Unmarshal(artifact, data); err != nil {
+    panic(fmt.Errorf("polyfill_data_gen.json is corrupted: %w", err))
   }
-  return polyfillDataValue
+  if len(data.Modules) == 0 || len(data.Agents) == 0 || len(data.NodeVersions) == 0 {
+    panic(errors.New("polyfill_data_gen.json is missing required sections"))
+  }
+  return data
 }

@@ -19,6 +19,7 @@ export async function loadNext(
       config as NextLikeConfig,
       options as TtscUnpluginOptions | undefined,
       {
+        cwd: process.cwd,
         fallbackDirectory: () => undefined,
         notice: () => undefined,
         openSession: () => undefined,

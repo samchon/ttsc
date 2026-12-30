@@ -12,6 +12,7 @@ import { graphInputObservationFailures } from "../../../../../packages/unplugin/
 import { collectProjectInputSnapshot } from "../../../../../packages/unplugin/src/core/transform/project/collectProjectInputSnapshot";
 import { isProjectWalkDirectory } from "../../../../../packages/unplugin/src/core/transform/project/isProjectWalkDirectory";
 import { readProjectMembershipPolicy } from "../../../../../packages/unplugin/src/core/tsconfig/readProjectMembershipPolicy";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -282,6 +283,7 @@ export async function test_graph_index_leaves_a_walked_directory_listing_to_the_
       files: ["tsconfig.json"],
     });
     const unqualified = index(envelope());
+    const ledger = new TestFailureLedger();
     for (const [directory, expected] of [
       [".", { directories: ["dist", "src"], files: ["tsconfig.json"] }],
       ["src/lib", { directories: [], files: ["util.ts"] }],
@@ -291,12 +293,15 @@ export async function test_graph_index_leaves_a_walked_directory_listing_to_the_
       ["src/types", { directories: ["node"], files: [] }],
       ["src/only", { directories: [], files: ["leaf.ts"] }],
     ] as const) {
-      assert.deepEqual(
-        listingOf(unqualified, directory),
-        expected,
-        "without membership no listing may be dropped or changed",
-      );
+      ledger.row(`unqualified listing ${directory}`, () => {
+        assert.deepEqual(
+          listingOf(unqualified, directory),
+          expected,
+          "without membership no listing may be dropped or changed",
+        );
+      });
     }
+    ledger.throwIfFailed("unqualified directory listing rows failed");
 
     fs.mkdirSync(path.join(root, ".next"));
     fs.writeFileSync(path.join(root, "AGENTS.md"), "# agents\n");

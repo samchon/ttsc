@@ -67,9 +67,8 @@ func TestConfigCachePortableDependencyPolicies(t *testing.T) {
         "generation": float64(calls),
         "selection":  string(body),
       },
-      dependencies:        []string{helper},
-      dependencyDigests:   []configDependencyFingerprint{dependency},
-      dependenciesTracked: true,
+      dependencies:      []string{helper},
+      dependencyDigests: []configDependencyFingerprint{dependency},
     }, nil
   }
 
@@ -410,8 +409,7 @@ func TestConfigCachePortableDependencyPolicies(t *testing.T) {
     }
     sum := sha256.Sum256(body)
     return evaluatedConfigFile{
-      value:               map[string]any{"generation": float64(rootCalls)},
-      dependenciesTracked: true,
+      value: map[string]any{"generation": float64(rootCalls)},
       dependencyDigests: []configDependencyFingerprint{{
         Path: config, Digest: hex.EncodeToString(sum[:]),
         IdentityStable: true, Kind: configDependencyFile,

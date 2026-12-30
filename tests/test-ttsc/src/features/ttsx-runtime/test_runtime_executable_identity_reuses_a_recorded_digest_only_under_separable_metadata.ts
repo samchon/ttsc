@@ -5,6 +5,7 @@ import path from "node:path";
 import { runtimeExecutableIdentity } from "../../../../../packages/ttsc/src/internal/runtimeExecutableIdentity";
 import { PluginCacheRecord } from "../../../../../packages/ttsc/src/plugin/internal/PluginCacheRecord";
 import { PluginContentIdentities } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginContentIdentities";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -62,23 +63,16 @@ export function test_runtime_executable_identity_reuses_a_recorded_digest_only_u
     fs.writeFileSync(recordFile, PluginCacheRecord.encode(recordFile, entry));
     return entry.digest;
   };
-  const failures: unknown[] = [];
-  const verify = (name: string, run: () => void): void => {
-    try {
-      run();
-    } catch (cause) {
-      failures.push(new Error(name, { cause }));
-    }
-  };
+  const ledger = new TestFailureLedger();
 
   settle();
-  verify("a cold identity streams and records", () => {
+  ledger.row("a cold identity streams and records", () => {
     assert.equal(
       runtimeExecutableIdentity(file, open()),
       runtimeExecutableIdentity(file),
     );
   });
-  verify("a recorded digest stands while its metadata holds", () => {
+  ledger.row("a recorded digest stands while its metadata holds", () => {
     const corrupted = corrupt();
     const store = open();
     const { dev, ctimeNs } = fs.statSync(file, { bigint: true });
@@ -102,7 +96,7 @@ export function test_runtime_executable_identity_reuses_a_recorded_digest_only_u
     ["identical bytes rewritten", "first runtime bytes"],
     ["bytes replaced", "second runtime bytes"],
   ] as const) {
-    verify(name, () => {
+    ledger.row(name, () => {
       corrupt();
       fs.writeFileSync(file, bytes);
       settle();
@@ -112,7 +106,7 @@ export function test_runtime_executable_identity_reuses_a_recorded_digest_only_u
       );
     });
   }
-  verify("an unseparable stamp streams the file", () => {
+  ledger.row("an unseparable stamp streams the file", () => {
     corrupt();
     const future = new Date(Date.now() + 3_600_000);
     fs.utimesSync(file, future, future);
@@ -121,6 +115,5 @@ export function test_runtime_executable_identity_reuses_a_recorded_digest_only_u
       digestOf(runtimeExecutableIdentity(file)),
     );
   });
-  if (failures.length !== 0)
-    throw new AggregateError(failures, "runtime identity record matrix failed");
+  ledger.throwIfFailed("runtime identity record matrix failed");
 }

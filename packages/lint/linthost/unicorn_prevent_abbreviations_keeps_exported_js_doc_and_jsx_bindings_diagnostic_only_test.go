@@ -4,9 +4,16 @@ import (
   "testing"
 )
 
-// TestUnicornPreventAbbreviationsKeepsExportedJSDocAndJSXBindingsDiagnosticOnly verifies that the engine checks each named public/comment/JSX binding risk for one diagnostic and no fixes or suggestions.
+// TestUnicornPreventAbbreviationsKeepsExportedJSDocAndJSXBindingsDiagnosticOnly
+// verifies that a binding which something else may name is reported without
+// an edit.
 //
-// The supported rename-safety contract independently preserves external API, attached documentation and JSX naming across those authored inputs.
+// Another file, a doc comment, a JSX tag or a parameter property carries the
+// name where a rename in this file does not reach.
+//
+//  1. Lint one source for each such binding.
+//  2. Require one finding in each.
+//  3. Require neither a fix nor a suggestion.
 //
 // @evidence contracts/testing.md#behavioral-verification The engine checks each named public/comment/JSX binding risk for one diagnostic and no fixes or suggestions.
 // @evidence contracts/testing.md#independent-expectations The supported rename-safety contract independently preserves external API, attached documentation and JSX naming across those authored inputs.

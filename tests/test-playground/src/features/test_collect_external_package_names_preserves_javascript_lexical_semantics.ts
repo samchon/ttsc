@@ -14,8 +14,8 @@ import { installPlaygroundDependencies } from "../../../../packages/playground/s
  * 1. Collect specifiers written with hex, unicode, code-point, line-continuation,
  *    simple and quote escapes, and require their cooked values.
  * 2. Require malformed literals to fail closed without hiding a later valid
- *    import, and optional calls to count only when made directly on the require
- *    binding.
+ *    import, also across an escaped line end, and optional calls to count only
+ *    when made directly on the require binding.
  * 3. Pass a cooked name to the installer and require the registry request to carry
  *    the cooked name rather than its escape spelling.
  *
@@ -46,6 +46,15 @@ export const test_collect_external_package_names_preserves_javascript_lexical_se
         ),
         ["continuedpackage"],
         "a quoted line continuation contributes no line terminator",
+      );
+      // A malformed literal runs over it to its quote too (samchon/ttsc#3848).
+      assert.deepEqual(
+        collectExternalPackageNames(
+          'void "\\8\\' + terminator + "require('ghost')\"; import 'after';",
+          [],
+        ),
+        ["after"],
+        `a malformed literal ends at an escaped ${JSON.stringify(terminator)}`,
       );
     }
     for (const [escape, cookedCharacter] of [

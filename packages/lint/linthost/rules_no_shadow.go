@@ -4,20 +4,20 @@
 // one. The pattern is almost always an accidental rebind during refactoring.
 // https://eslint.org/docs/latest/rules/no-shadow
 //
-// One walk collects the scopes of the file with their bindings, then each
-// binding is compared with the scopes around its own. Both steps read syntax
-// only. As in ESLint's default, an outer variable declared after the inner one
-// is not hidden by it, while an outer function is, because it is hoisted.
+// Each binding that scopes.go collects is compared with the scopes around its
+// own. As in the defaults of typescript-eslint, an outer variable declared after
+// the inner one is not hidden by it, while an outer function, type alias or
+// interface is, because it is hoisted. A type and a value never hide each other.
+// https://typescript-eslint.io/rules/no-shadow/
 //
-// Type parameters, type-only imports, ambient bodies and the parameters of a
-// signature without a body bind nothing here. The scopes hold the name of a
-// namespace for other rules, while this rule passes over it.
+// The names of ambient bodies are not compared, and the parameters of a signature
+// without a body bind nothing. The scopes hold the names of namespaces for other
+// rules, while this rule passes over them.
 package linthost
 
 import (
   "cmp"
   "slices"
-  "sync"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
 )
@@ -32,20 +32,22 @@ func (noShadow) Check(ctx *Context, node *shimast.Node) {
   }
   // Both walks of the file read the collection, so the order is made in a copy.
   bindings := slices.Clone(lexicalScopesOf(ctx, node).bindings)
-  slices.SortStableFunc(bindings, func(left, right *shadowBinding) int {
+  slices.SortStableFunc(bindings, func(left, right *lexicalBinding) int {
     return cmp.Compare(left.name.Pos(), right.name.Pos())
   })
   for _, binding := range bindings {
-    if binding.declaration.Kind == shimast.KindModuleDeclaration {
+    name := binding.text
+    // A type that shares its name with a value of its scope counts as that value.
+    if binding.declaration.Kind == shimast.KindModuleDeclaration || binding.scope.declared(name) != binding {
       continue
     }
-    name := identifierText(binding.name)
     for scope := binding.scope.parent; scope != nil; scope = scope.parent {
-      outer := scope.names[name]
+      outer := scope.declared(name)
       if outer == nil || outer.declaration.Kind == shimast.KindModuleDeclaration {
         continue
       }
-      if !binding.namesInitializerOf(outer) && !binding.precedes(outer) {
+      if binding.isType == outer.isType && !namesInitializerOf(binding, outer) && !precedesDeclaration(binding, outer) &&
+        !(isStaticMethodTypeParameter(binding.declaration) && isClassTypeParameter(outer.declaration)) {
         ctx.Report(binding.name, "'"+name+"' is already declared in the upper scope.")
       }
       break
@@ -53,351 +55,56 @@ func (noShadow) Check(ctx *Context, node *shimast.Node) {
   }
 }
 
-// shadowScope is one lexical scope. hoists marks the ones that take in the
-// `var` declarations of the blocks below them. Most scopes declare nothing, and
-// names is nil in them.
-type shadowScope struct {
-  parent *shadowScope
-  names  map[string]*shadowBinding
-  hoists bool
+// isStaticMethodTypeParameter reports whether declaration is a type parameter of
+// a static method, which cannot read the ones of its class.
+func isStaticMethodTypeParameter(declaration *shimast.Node) bool {
+  return declaration.Kind == shimast.KindTypeParameter && declaration.Parent.Kind == shimast.KindMethodDeclaration &&
+    declaration.Parent.ModifierFlags()&shimast.ModifierFlagsStatic != 0
 }
 
-// shadowBinding is the first declaration of a name in its scope.
-type shadowBinding struct {
-  name        *shimast.Node
-  declaration *shimast.Node
-  scope       *shadowScope
+func isClassTypeParameter(declaration *shimast.Node) bool {
+  return declaration.Kind == shimast.KindTypeParameter &&
+    (declaration.Parent.Kind == shimast.KindClassDeclaration || declaration.Parent.Kind == shimast.KindClassExpression)
 }
 
 // namesInitializerOf reports whether the binding is the own name of a function
-// or class expression in the initializer of outer: `const a = function a() {}`.
-func (binding *shadowBinding) namesInitializerOf(outer *shadowBinding) bool {
-  switch binding.declaration.Kind {
-  case shimast.KindFunctionExpression, shimast.KindClassExpression:
-    return outer.declaration.Kind == shimast.KindVariableDeclaration &&
-      outer.declaration.Pos() <= binding.name.Pos() && binding.name.End() <= outer.declaration.End()
-  }
-  return false
-}
-
-// precedes reports whether outer is declared later and does not exist yet where
-// the binding stands.
-func (binding *shadowBinding) precedes(outer *shadowBinding) bool {
-  return binding.name.End() <= outer.name.Pos() && outer.declaration.Kind != shimast.KindFunctionDeclaration
-}
-
-type shadowCollector struct {
-  scope      *shadowScope
-  bindings   []*shadowBinding
-  visitChild func(*shimast.Node) bool
-  // opened holds the innermost scope each node opens.
-  opened map[*shimast.Node]*shadowScope
-}
-
-type lexicalScopesKey struct{}
-
-type sharedFileScopes struct {
-  once   sync.Once
-  scopes *shadowCollector
-}
-
-func (s *sharedFileScopes) get(file *shimast.SourceFile) *shadowCollector {
-  s.once.Do(func() { s.scopes = collectLexicalScopes(file.AsNode()) })
-  return s.scopes
-}
-
-// lexicalScopesOf returns the scopes of the file that holds node. The rules of a
-// file share one collection, so none may change it.
-func lexicalScopesOf(ctx *Context, node *shimast.Node) *shadowCollector {
-  if cached, ok := ctx.fileValue(lexicalScopesKey{}); ok {
-    return cached.(*shadowCollector)
-  }
-  var collector *shadowCollector
-  if ctx.shared != nil {
-    collector = ctx.shared.scopes.get(ctx.File)
-  } else {
-    for node.Parent != nil {
-      node = node.Parent
-    }
-    collector = collectLexicalScopes(node)
-  }
-  ctx.setFileValue(lexicalScopesKey{}, collector)
-  return collector
-}
-
-func collectLexicalScopes(file *shimast.Node) *shadowCollector {
-  collector := &shadowCollector{opened: map[*shimast.Node]*shadowScope{}}
-  collector.visitChild = func(child *shimast.Node) bool {
-    collector.walk(child)
+// or class expression that outer starts with: `const a = function a() {}`. The
+// expression may stand in a branch of `||`, `&&`, `??` or `?:`, but not inside a
+// call.
+func namesInitializerOf(binding, outer *lexicalBinding) bool {
+  expression := binding.declaration
+  if expression.Kind != shimast.KindFunctionExpression && expression.Kind != shimast.KindClassExpression {
     return false
   }
-  collector.open(file, true)
-  file.ForEachChild(collector.visitChild)
-  return collector
-}
-
-// bindingOf returns the declaration the identifier reads, or nil when no code
-// of the file declares it.
-func (collector *shadowCollector) bindingOf(identifier *shimast.Node) *shadowBinding {
-  return collector.bindingNamed(identifier, identifierText(identifier))
-}
-
-// bindingNamed returns the declaration that name would read where node stands.
-func (collector *shadowCollector) bindingNamed(node *shimast.Node, name string) *shadowBinding {
-  for node = node.Parent; node != nil; node = node.Parent {
-    scope := collector.opened[node]
-    if scope == nil {
-      continue
-    }
-    for ; scope != nil; scope = scope.parent {
-      if binding := scope.names[name]; binding != nil {
-        return binding
+  for {
+    expression = skipParents(expression)
+    parent := expression.Parent
+    switch parent.Kind {
+    case shimast.KindVariableDeclaration, shimast.KindBindingElement, shimast.KindParameter:
+      return parent.Name() == outer.name && parent.Initializer() == expression
+    case shimast.KindConditionalExpression:
+      if parent.AsConditionalExpression().Condition == expression {
+        return false
       }
-    }
-    return nil
-  }
-  return nil
-}
-
-type bindingWritesKey struct{}
-
-// writesTo returns the identifiers by which the file writes to binding after its
-// declaration. The first question collects the writes to every binding.
-func writesTo(ctx *Context, binding *shadowBinding) []*shimast.Node {
-  if cached, ok := ctx.fileValue(bindingWritesKey{}); ok {
-    return cached.(map[*shadowBinding][]*shimast.Node)[binding]
-  }
-  scopes := lexicalScopesOf(ctx, binding.name)
-  writes := map[*shadowBinding][]*shimast.Node{}
-  forEachFileNodeOf(ctx, writeKinds, func(node *shimast.Node) {
-    for _, target := range writeTargetIdentifiers(node) {
-      if written := scopes.bindingOf(target); written != nil {
-        writes[written] = append(writes[written], target)
+    case shimast.KindBinaryExpression:
+      if !isLogicalOperator(parent.AsBinaryExpression().OperatorToken.Kind) {
+        return false
       }
+    default:
+      return false
     }
-  })
-  ctx.setFileValue(bindingWritesKey{}, writes)
-  return writes[binding]
+    expression = parent
+  }
 }
 
-// capturedRead is the first read in a function of a binding that a function
-// around it declares.
-type capturedRead struct {
-  reference *shimast.Node
-  binding   *shadowBinding
-}
-
-// capturedReads returns what fn, with the functions inside it, takes from the
-// functions around it, in source order. Globals, imports and other bindings of
-// the module are not captured: no call gives them a new value.
-func capturedReads(ctx *Context, fn *shimast.Node) []capturedRead {
-  scopes := lexicalScopesOf(ctx, fn)
-  seen := map[*shadowBinding]bool{}
-  var reads []capturedRead
-  walkDescendants(fn, func(node *shimast.Node) {
-    if !isValueReference(node) {
-      return
-    }
-    binding := scopes.bindingOf(node)
-    if binding == nil || seen[binding] {
-      return
-    }
-    seen[binding] = true
-    if !nodeHolds(fn, binding.declaration) && nearestFunction(binding.declaration) != nil {
-      reads = append(reads, capturedRead{reference: node, binding: binding})
-    }
-  })
-  return reads
-}
-
-// nodeHolds reports whether inner is node or lies inside it.
-func nodeHolds(node, inner *shimast.Node) bool {
-  return node.Pos() <= inner.Pos() && inner.End() <= node.End()
-}
-
-// isValueReference reports whether node is an identifier that stands for the
-// value of a binding, as opposed to a member, key, label, type or declared name.
-func isValueReference(node *shimast.Node) bool {
-  if node == nil || node.Kind != shimast.KindIdentifier || node.Parent == nil {
+// precedesDeclaration reports whether outer is declared later and does not exist
+// yet where the binding stands.
+func precedesDeclaration(binding, outer *lexicalBinding) bool {
+  switch outer.declaration.Kind {
+  case shimast.KindFunctionDeclaration, shimast.KindTypeAliasDeclaration, shimast.KindInterfaceDeclaration:
     return false
   }
-  switch parent := node.Parent; parent.Kind {
-  case shimast.KindShorthandPropertyAssignment, shimast.KindExportAssignment:
-    return true
-  case shimast.KindPropertyAccessExpression:
-    return parent.Expression() == node
-  case shimast.KindTypeQuery, shimast.KindMetaProperty, shimast.KindFunctionExpression, shimast.KindClassExpression:
-    return false
-  case shimast.KindJsxOpeningElement, shimast.KindJsxSelfClosingElement, shimast.KindJsxClosingElement:
-    // A lowercase tag names an element of the host, not a binding.
-    name := identifierText(node)
-    return name != "" && (name[0] < 'a' || name[0] > 'z')
-  }
-  return shimast.IsExpressionNode(node)
-}
-
-// open makes a new scope of node the current one and returns the one around it,
-// which the caller restores.
-func (collector *shadowCollector) open(node *shimast.Node, hoists bool) *shadowScope {
-  outer := collector.scope
-  collector.scope = &shadowScope{parent: outer, hoists: hoists}
-  collector.opened[node] = collector.scope
-  return outer
-}
-
-// inside collects the children of node in a new scope of node.
-func (collector *shadowCollector) inside(node *shimast.Node, hoists bool) {
-  outer := collector.open(node, hoists)
-  node.ForEachChild(collector.visitChild)
-  collector.scope = outer
-}
-
-// declarePattern declares every name of a binding name in the current scope.
-func (collector *shadowCollector) declarePattern(pattern, declaration *shimast.Node) {
-  for _, name := range bindingIdentifierNodes(pattern) {
-    collector.declare(collector.scope, name, declaration)
-  }
-}
-
-// declare records the first declaration of a name in scope. A namespace merges
-// into a class, function or enum of its name, so it gives way to them.
-func (collector *shadowCollector) declare(scope *shadowScope, name, declaration *shimast.Node) {
-  text := identifierText(name)
-  if text == "" || text == "this" {
-    return
-  }
-  if first := scope.names[text]; first != nil && first.declaration.Kind != shimast.KindModuleDeclaration {
-    return
-  }
-  binding := &shadowBinding{name: name, declaration: declaration, scope: scope}
-  if scope.names == nil {
-    scope.names = map[string]*shadowBinding{}
-  }
-  scope.names[text] = binding
-  collector.bindings = append(collector.bindings, binding)
-}
-
-func (collector *shadowCollector) declareList(node *shimast.Node) {
-  list := node.AsVariableDeclarationList()
-  if list == nil || list.Declarations == nil {
-    return
-  }
-  scope := collector.scope
-  if shimast.IsVar(node) {
-    for !scope.hoists {
-      scope = scope.parent
-    }
-  }
-  for _, declaration := range list.Declarations.Nodes {
-    for _, name := range bindingIdentifierNodes(declaration.Name()) {
-      collector.declare(scope, name, declaration)
-    }
-  }
-}
-
-func (collector *shadowCollector) walk(node *shimast.Node) {
-  if node == nil || isJSDocGraft(node) {
-    return
-  }
-  if isFunctionLikeKind(node) {
-    if node.Kind == shimast.KindFunctionDeclaration {
-      collector.declare(collector.scope, node.Name(), node)
-    }
-    if node.Body() == nil {
-      return
-    }
-    outer := collector.scope
-    if node.Kind == shimast.KindFunctionExpression && node.Name() != nil {
-      collector.open(node, false)
-      collector.declare(collector.scope, node.Name(), node)
-    }
-    collector.open(node, true)
-    for _, parameter := range node.Parameters() {
-      collector.declarePattern(parameter.Name(), parameter)
-    }
-    node.ForEachChild(collector.visitChild)
-    collector.scope = outer
-    return
-  }
-  switch node.Kind {
-  case shimast.KindVariableDeclarationList:
-    collector.declareList(node)
-  case shimast.KindClassDeclaration, shimast.KindEnumDeclaration:
-    collector.declare(collector.scope, node.Name(), node)
-  case shimast.KindClassExpression:
-    if node.Name() != nil {
-      outer := collector.open(node, false)
-      collector.declare(collector.scope, node.Name(), node)
-      node.ForEachChild(collector.visitChild)
-      collector.scope = outer
-      return
-    }
-  case shimast.KindImportDeclaration:
-    collector.declareImports(node.AsImportDeclaration().ImportClause)
-    return
-  case shimast.KindImportEqualsDeclaration:
-    if !node.AsImportEqualsDeclaration().IsTypeOnly {
-      collector.declare(collector.scope, node.Name(), node)
-    }
-    return
-  case shimast.KindModuleDeclaration:
-    if node.ModifierFlags()&shimast.ModifierFlagsAmbient != 0 {
-      return
-    }
-    // The B of `namespace A.B {}` is a member of A.
-    if node.Parent.Kind != shimast.KindModuleDeclaration {
-      collector.declare(collector.scope, node.Name(), node)
-    }
-  case shimast.KindModuleBlock, shimast.KindClassStaticBlockDeclaration:
-    collector.inside(node, true)
-    return
-  case shimast.KindBlock:
-    // The body of a function or a static block is the scope opened for it.
-    if parent := node.Parent; parent == nil ||
-      (!isFunctionLikeKind(parent) && parent.Kind != shimast.KindClassStaticBlockDeclaration) {
-      collector.inside(node, false)
-      return
-    }
-  case shimast.KindCaseBlock,
-    shimast.KindForStatement,
-    shimast.KindForInStatement,
-    shimast.KindForOfStatement:
-    collector.inside(node, false)
-    return
-  case shimast.KindCatchClause:
-    outer := collector.open(node, false)
-    if declaration := node.AsCatchClause().VariableDeclaration; declaration != nil {
-      collector.declarePattern(declaration.Name(), declaration)
-    }
-    node.ForEachChild(collector.visitChild)
-    collector.scope = outer
-    return
-  }
-  node.ForEachChild(collector.visitChild)
-}
-
-// declareImports binds the names an import clause brings in as values.
-func (collector *shadowCollector) declareImports(node *shimast.Node) {
-  if node == nil || node.IsTypeOnly() {
-    return
-  }
-  clause := node.AsImportClause()
-  collector.declare(collector.scope, clause.Name(), node)
-  if clause.NamedBindings == nil {
-    return
-  }
-  switch clause.NamedBindings.Kind {
-  case shimast.KindNamespaceImport:
-    collector.declare(collector.scope, clause.NamedBindings.Name(), clause.NamedBindings)
-  case shimast.KindNamedImports:
-    if elements := clause.NamedBindings.AsNamedImports().Elements; elements != nil {
-      for _, element := range elements.Nodes {
-        if !element.AsImportSpecifier().IsTypeOnly {
-          collector.declare(collector.scope, element.Name(), element)
-        }
-      }
-    }
-  }
+  return binding.name.End() <= outer.name.Pos()
 }
 
 func init() {

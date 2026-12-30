@@ -4,13 +4,15 @@
 package heapprofile
 
 import (
-  "errors"
   "fmt"
+  "io"
   "os"
   "os/signal"
   "path/filepath"
   "runtime"
   "runtime/pprof"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/atomicfile"
 )
 
 // Write collects garbage, so the profile holds only what is still live, and
@@ -64,10 +66,7 @@ func Watch(args []string) func() {
         return
       case <-requests:
         sequence++
-        name := filepath.Join(dir, fmt.Sprintf("%d-%d.heap.pb.gz", os.Getpid(), sequence))
-        if err := publish(dir, name); err != nil {
-          fmt.Fprintf(os.Stderr, "@ttsc/lint: write watch heap profile: %v\n", err)
-        }
+        writeSnapshot(dir, sequence, os.Stderr)
       }
     }
   }()
@@ -78,14 +77,9 @@ func Watch(args []string) func() {
   }
 }
 
-func publish(dir, name string) error {
-  file, err := os.CreateTemp(dir, ".heap-*")
-  if err != nil {
-    return err
+func writeSnapshot(dir string, sequence int, stderr io.Writer) {
+  name := filepath.Join(dir, fmt.Sprintf("%d-%d.heap.pb.gz", os.Getpid(), sequence))
+  if err := atomicfile.Stream(name, Write); err != nil {
+    fmt.Fprintf(stderr, "@ttsc/lint: write watch heap profile: %v\n", err)
   }
-  defer os.Remove(file.Name())
-  if err := errors.Join(Write(file), file.Close()); err != nil {
-    return err
-  }
-  return os.Rename(file.Name(), name)
 }

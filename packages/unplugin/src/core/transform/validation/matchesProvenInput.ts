@@ -3,8 +3,6 @@ import path from "node:path";
 import type { TtscCachedProjectTransform } from "../cache/TtscCachedProjectTransform";
 import { resultFilesystem } from "../cache/resultFilesystem";
 import type { TtscEnvelopeDerivation } from "../envelope/TtscEnvelopeDerivation";
-import { inputMetadataEvidence } from "../inputs/inputMetadataEvidence";
-import { inputMetadataSignature } from "../inputs/inputMetadataSignature";
 import { provesRecordedAbsence } from "../inputs/provesRecordedAbsence";
 import type { TtscDeliveryFrontier } from "../tracker/TtscDeliveryFrontier";
 import { MISSING_INPUT_STATE } from "./MISSING_INPUT_STATE";
@@ -12,6 +10,7 @@ import { TtscInputLocations } from "./TtscInputLocations";
 import { inputSignatureSlot } from "./inputSignatureSlot";
 import { matchesRecordedInput } from "./matchesRecordedInput";
 import { notifiesAbsence } from "./notifiesAbsence";
+import { proveWithMetadataSignature } from "./proveWithMetadataSignature";
 import { trackerProvesInputUnchanged } from "./trackerProvesInputUnchanged";
 
 /**
@@ -97,22 +96,18 @@ export function matchesProvenInput(
     const filesystem = resultFilesystem(cached.result);
     if (provesRecordedAbsence(input, observation, filesystem)) return read();
     const spelling = path.resolve(input);
-    const before = inputMetadataEvidence(input, filesystem);
-    if (
-      before !== undefined &&
-      before.separable &&
-      cached.externalInputSignatures?.[spelling] === before.signature &&
-      (!located || locations.holds(input, recorded))
-    ) {
-      return read();
-    }
-    if (!matchesRecordedInput(cached, input)) return false;
-    const after = inputMetadataSignature(input, filesystem);
-    const signatures = (cached.externalInputSignatures ??= {});
-    if (before?.separable === true && before.signature === after) {
-      signatures[spelling] = after;
-    } else {
-      delete signatures[spelling];
+    const proof = proveWithMetadataSignature({
+      file: input,
+      filesystem,
+      locationHolds: () => !located || locations.holds(input, recorded),
+      recordedSignature: cached.externalInputSignatures?.[spelling],
+      replay: () => matchesRecordedInput(cached, input),
+    });
+    if (!proof.matched) return false;
+    if (!proof.reused) {
+      const signatures = (cached.externalInputSignatures ??= {});
+      if (proof.signature !== undefined) signatures[spelling] = proof.signature;
+      else delete signatures[spelling];
     }
     return read();
   }
@@ -129,29 +124,24 @@ export function matchesProvenInput(
     return true;
   }
   const filesystem = resultFilesystem(cached.result);
-  const before = inputMetadataEvidence(input, filesystem);
-  if (
-    before !== undefined &&
-    before.separable &&
-    slot.signatures[slot.key] === before.signature &&
-    (!located || locations.holds(input, recorded))
-  ) {
-    return read();
-  }
-  if (!matchesRecordedInput(cached, input)) {
-    return false;
-  }
   // A recorded `missing` state can compare equal after a read fails: its
   // metadata can hold still while the bytes behind it appear. Only content a
   // read produced may be stood for.
-  const after =
-    slot.recorded === MISSING_INPUT_STATE
-      ? undefined
-      : inputMetadataSignature(input, filesystem);
-  if (after !== undefined && before?.signature === after && before.separable) {
-    slot.signatures[slot.key] = after;
-  } else {
-    delete slot.signatures[slot.key];
+  const proof = proveWithMetadataSignature({
+    canEarnSignature: () => slot.recorded !== MISSING_INPUT_STATE,
+    file: input,
+    filesystem,
+    locationHolds: () => !located || locations.holds(input, recorded),
+    recordedSignature: slot.signatures[slot.key],
+    replay: () => matchesRecordedInput(cached, input),
+  });
+  if (!proof.matched) {
+    return false;
+  }
+  if (!proof.reused) {
+    if (proof.signature !== undefined)
+      slot.signatures[slot.key] = proof.signature;
+    else delete slot.signatures[slot.key];
   }
   return read();
 }

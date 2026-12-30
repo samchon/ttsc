@@ -47,8 +47,6 @@ type switchExhaustivenessCheckMetadata struct {
   missingMembers         []*shimchecker.Type
 }
 
-var switchExhaustivenessCheckDefaultCommentPattern = regexp.MustCompile(`(?i)^no default$`)
-
 func (switchExhaustivenessCheck) Name() string { return "typescript/switch-exhaustiveness-check" }
 func (switchExhaustivenessCheck) NeedsTypeChecker() bool {
   return true
@@ -59,10 +57,8 @@ func (switchExhaustivenessCheck) Visits() []shimast.Kind {
 
 var switchExhaustivenessCheckOptionsCache = newRuleOptionsCache(func(rawPayload json.RawMessage) (resolvedSwitchExhaustivenessCheckOptions, error) {
   var rawOptions switchExhaustivenessCheckOptions
-  if len(rawPayload) > 0 {
-    if err := json.Unmarshal(rawPayload, &rawOptions); err != nil {
-      return resolvedSwitchExhaustivenessCheckOptions{}, err
-    }
+  if decodeRuleOptions(rawPayload, &rawOptions) != nil {
+    rawOptions = switchExhaustivenessCheckOptions{}
   }
   return resolveSwitchExhaustivenessCheckOptions(rawOptions)
 })
@@ -148,7 +144,7 @@ func resolveSwitchExhaustivenessCheckOptions(
 ) (resolvedSwitchExhaustivenessCheckOptions, error) {
   resolved := resolvedSwitchExhaustivenessCheckOptions{
     allowDefaultCaseForExhaustiveSwitch: true,
-    defaultCaseCommentPattern:           switchExhaustivenessCheckDefaultCommentPattern,
+    defaultCaseCommentPattern:           defaultCaseDefaultCommentPattern,
   }
   if raw.AllowDefaultCaseForExhaustiveSwitch != nil {
     resolved.allowDefaultCaseForExhaustiveSwitch = *raw.AllowDefaultCaseForExhaustiveSwitch
@@ -334,9 +330,6 @@ func switchExhaustivenessCheckCaseTypesCover(
   caseTypes []*shimchecker.Type,
   member *shimchecker.Type,
 ) bool {
-  if member == nil {
-    return false
-  }
   for _, caseType := range caseTypes {
     if caseType == member {
       return true
@@ -354,9 +347,6 @@ func switchExhaustivenessCheckCaseTypesCover(
 }
 
 func switchExhaustivenessCheckIsLiteralLike(t *shimchecker.Type) bool {
-  if t == nil {
-    return false
-  }
   return t.Flags()&(shimchecker.TypeFlagsLiteral|
     shimchecker.TypeFlagsUndefined|
     shimchecker.TypeFlagsNull|
@@ -368,9 +358,6 @@ func switchExhaustivenessCheckTypeName(
   location *shimast.Node,
   t *shimchecker.Type,
 ) string {
-  if t == nil {
-    return "unknown"
-  }
   if t.Flags()&shimchecker.TypeFlagsESSymbolLike != 0 {
     if symbol := t.Symbol(); symbol != nil {
       if name := shimchecker.Checker_symbolToValueString(checker, symbol, location); name != "" {
@@ -394,14 +381,7 @@ func switchExhaustivenessCheckSuggestion(
   members []*shimchecker.Type,
   includeDefault bool,
 ) (TextEdit, bool) {
-  if ctx == nil || ctx.File == nil || ctx.Checker == nil ||
-    switchNode == nil || metadata == nil {
-    return TextEdit{}, false
-  }
   sw := switchNode.AsSwitchStatement()
-  if sw == nil || sw.Expression == nil {
-    return TextEdit{}, false
-  }
   branches := make([]string, 0, len(members)+1)
   for _, member := range members {
     expression, ok := switchExhaustivenessCheckCaseExpression(
@@ -420,9 +400,6 @@ func switchExhaustivenessCheckSuggestion(
   if includeDefault {
     branches = append(branches, `default: { throw new Error("Not implemented yet"); }`)
   }
-  if len(branches) == 0 {
-    return TextEdit{}, false
-  }
   return switchExhaustivenessCheckInsertionEdit(ctx.File, switchNode, metadata, branches)
 }
 
@@ -431,9 +408,6 @@ func switchExhaustivenessCheckCaseExpression(
   location *shimast.Node,
   member *shimchecker.Type,
 ) (string, bool) {
-  if checker == nil || location == nil || member == nil {
-    return "", false
-  }
   if symbol := member.Symbol(); symbol != nil {
     if !shimchecker.Checker_isSymbolAccessibleAsValue(checker, symbol, location) {
       return "", false
@@ -455,22 +429,16 @@ func switchExhaustivenessCheckInsertionEdit(
   metadata *switchExhaustivenessCheckMetadata,
   branches []string,
 ) (TextEdit, bool) {
-  if file == nil || switchNode == nil || metadata == nil || len(branches) == 0 {
-    return TextEdit{}, false
-  }
   source := file.Text()
-  newline := "\n"
-  if strings.Contains(source, "\r\n") {
-    newline = "\r\n"
-  }
+  newline := lineBreakOf(source)
 
   if metadata.defaultCase != nil &&
     metadata.defaultCase.pos >= 0 && metadata.defaultCase.pos <= len(source) {
     pos := metadata.defaultCase.pos
-    indent := switchExhaustivenessCheckLineIndent(source, pos)
+    indent, startsLine := switchExhaustivenessCheckLineIndent(file, pos)
     text := strings.Join(branches, newline+indent) + newline + indent
-    if !switchExhaustivenessCheckLineHasOnlyIndent(source, pos) {
-      indent = switchExhaustivenessCheckCaseIndent(source, file, switchNode, metadata)
+    if !startsLine {
+      indent = switchExhaustivenessCheckCaseIndent(file, switchNode, metadata)
       text = newline + indent + strings.Join(branches, newline+indent) + newline + indent
     }
     return TextEdit{Pos: pos, End: pos, Text: text}, true
@@ -482,7 +450,7 @@ func switchExhaustivenessCheckInsertionEdit(
       return TextEdit{}, false
     }
     clausePos, _ := tokenRange(file, metadata.lastClause)
-    indent := switchExhaustivenessCheckLineIndent(source, clausePos)
+    indent, _ := switchExhaustivenessCheckLineIndent(file, clausePos)
     text := newline + indent + strings.Join(branches, newline+indent)
     return TextEdit{Pos: pos, End: pos, Text: text}, true
   }
@@ -501,7 +469,7 @@ func switchExhaustivenessCheckInsertionEdit(
     return TextEdit{}, false
   }
   switchPos, _ := tokenRange(file, switchNode)
-  switchIndent := switchExhaustivenessCheckLineIndent(source, switchPos)
+  switchIndent, _ := switchExhaustivenessCheckLineIndent(file, switchPos)
   caseIndent := switchIndent + "  "
   branchText := strings.Join(branches, newline+caseIndent)
   interior := source[openingBrace.End():closingBrace.Pos()]
@@ -519,42 +487,31 @@ func switchExhaustivenessCheckInsertionEdit(
   }, true
 }
 
-func switchExhaustivenessCheckLineIndent(source string, pos int) string {
-  if pos < 0 || pos > len(source) {
-    return ""
+// switchExhaustivenessCheckLineIndent returns the blanks before the token at pos
+// and whether that token starts its line. Behind other code there is no
+// indentation.
+func switchExhaustivenessCheckLineIndent(file *shimast.SourceFile, pos int) (indent string, startsLine bool) {
+  indent = file.Text()[lineStartOffset(file, pos):pos]
+  if !isIndentation(indent) {
+    return "", false
   }
-  lineStart := strings.LastIndex(source[:pos], "\n") + 1
-  indent := source[lineStart:pos]
-  for _, ch := range indent {
-    if ch != ' ' && ch != '\t' && ch != '\r' {
-      return ""
-    }
-  }
-  return indent
-}
-
-func switchExhaustivenessCheckLineHasOnlyIndent(source string, pos int) bool {
-  if pos < 0 || pos > len(source) {
-    return false
-  }
-  lineStart := strings.LastIndex(source[:pos], "\n") + 1
-  return strings.TrimSpace(source[lineStart:pos]) == ""
+  return indent, true
 }
 
 func switchExhaustivenessCheckCaseIndent(
-  source string,
   file *shimast.SourceFile,
   switchNode *shimast.Node,
   metadata *switchExhaustivenessCheckMetadata,
 ) string {
-  if metadata != nil && metadata.lastClause != nil {
+  if metadata.lastClause != nil {
     clausePos, _ := tokenRange(file, metadata.lastClause)
-    if switchExhaustivenessCheckLineHasOnlyIndent(source, clausePos) {
-      return switchExhaustivenessCheckLineIndent(source, clausePos)
+    if indent, startsLine := switchExhaustivenessCheckLineIndent(file, clausePos); startsLine {
+      return indent
     }
   }
   switchPos, _ := tokenRange(file, switchNode)
-  return switchExhaustivenessCheckLineIndent(source, switchPos) + "  "
+  indent, _ := switchExhaustivenessCheckLineIndent(file, switchPos)
+  return indent + "  "
 }
 
 // switchExhaustivenessCheckCommentDefaultCase recognizes only the last comment

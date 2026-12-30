@@ -26,17 +26,8 @@
 package linthost
 
 import (
-  "regexp"
-
   shimast "github.com/microsoft/typescript-go/shim/ast"
 )
-
-// unicornThrowNewErrorNamePattern is upstream's `customError` regex: any
-// number of capitalized words (each a capital followed by digits/lowercase)
-// closed by a literal `Error`. It accepts `Error`, `TypeError`, `HTTPError`,
-// and `Abc3Error`, and rejects `fooError` (no leading capital), `ERROR` (the
-// suffix is case-sensitive), `getError`, and `Errors`.
-var unicornThrowNewErrorNamePattern = regexp.MustCompile(`^(?:[A-Z][\da-z]*)*Error$`)
 
 type unicornThrowNewError struct{}
 
@@ -46,17 +37,14 @@ func (unicornThrowNewError) Visits() []shimast.Kind {
 }
 func (unicornThrowNewError) Check(ctx *Context, node *shimast.Node) {
   throw := node.AsThrowStatement()
-  if throw == nil || throw.Expression == nil {
+  if throw.Expression == nil {
     return
   }
   expr := stripParens(throw.Expression)
-  if expr == nil || expr.Kind != shimast.KindCallExpression {
+  if expr.Kind != shimast.KindCallExpression {
     return
   }
   call := expr.AsCallExpression()
-  if call == nil || call.Expression == nil {
-    return
-  }
   // `new` cannot be applied to an optional chain (`new lib?.Error()` is a
   // syntax error), so upstream reports neither an optional call nor an
   // optional-chained callee.
@@ -74,29 +62,14 @@ func (unicornThrowNewError) Check(ctx *Context, node *shimast.Node) {
   )
 }
 
-// unicornThrowNewErrorIsErrorCallee reports whether a callee names an error
-// constructor. A bare identifier matches on its own name; a property access
-// matches on its property name, so `ns.FooError()` counts while the computed
-// `ns["FooError"]()` (an element access) never does — computed keys are opaque
-// to upstream's selector too.
-//
-// `Data.TaggedError(...)` is upstream's Effect-library carve-out: the call
-// builds an error CLASS rather than an error instance, so `new` would be wrong.
-// https://github.com/sindresorhus/eslint-plugin-unicorn/issues/2654
 func unicornThrowNewErrorIsErrorCallee(callee *shimast.Node) bool {
-  if callee == nil {
-    return false
-  }
   switch callee.Kind {
   case shimast.KindIdentifier:
-    return unicornThrowNewErrorNamePattern.MatchString(identifierText(callee))
+    return unicornErrorClassName.MatchString(identifierText(callee))
   case shimast.KindPropertyAccessExpression:
     access := callee.AsPropertyAccessExpression()
-    if access == nil {
-      return false
-    }
     name := identifierText(access.Name())
-    if !unicornThrowNewErrorNamePattern.MatchString(name) {
+    if !unicornErrorClassName.MatchString(name) {
       return false
     }
     return name != "TaggedError" ||
@@ -106,38 +79,19 @@ func unicornThrowNewErrorIsErrorCallee(callee *shimast.Node) bool {
   }
 }
 
-// unicornThrowNewErrorHasOptionalChain reports whether any element on a
-// callee's left-hand chain uses `?.`, mirroring upstream's
-// `hasOptionalChainElement`. It differs from the shared `containsOptionalChain`
-// by seeing through parentheses and TypeScript's type-only wrappers, so
-// `(lib?.foo)!.Error()` is still recognized as an optional chain; `new` on any
-// such callee is a syntax error, and the rule must stay silent rather than
-// offer a fix that breaks the file.
 func unicornThrowNewErrorHasOptionalChain(node *shimast.Node) bool {
   node = unwrapReferenceExpression(node)
-  if node == nil {
-    return false
-  }
   switch node.Kind {
   case shimast.KindPropertyAccessExpression:
     access := node.AsPropertyAccessExpression()
-    if access == nil {
-      return false
-    }
     return access.QuestionDotToken != nil ||
       unicornThrowNewErrorHasOptionalChain(access.Expression)
   case shimast.KindElementAccessExpression:
     access := node.AsElementAccessExpression()
-    if access == nil {
-      return false
-    }
     return access.QuestionDotToken != nil ||
       unicornThrowNewErrorHasOptionalChain(access.Expression)
   case shimast.KindCallExpression:
     call := node.AsCallExpression()
-    if call == nil {
-      return false
-    }
     return call.QuestionDotToken != nil ||
       unicornThrowNewErrorHasOptionalChain(call.Expression)
   default:
@@ -218,27 +172,15 @@ func unicornThrowNewErrorCalleeNeedsParens(rawCallee, callee *shimast.Node) bool
   if callee == nil || callee.Kind != shimast.KindPropertyAccessExpression {
     return false
   }
-  access := callee.AsPropertyAccessExpression()
-  if access == nil {
-    return false
-  }
-  current := access.Expression
+  current := callee.AsPropertyAccessExpression().Expression
   for current != nil {
     switch current.Kind {
     case shimast.KindCallExpression:
       return true
     case shimast.KindPropertyAccessExpression:
-      inner := current.AsPropertyAccessExpression()
-      if inner == nil {
-        return false
-      }
-      current = inner.Expression
+      current = current.AsPropertyAccessExpression().Expression
     case shimast.KindElementAccessExpression:
-      inner := current.AsElementAccessExpression()
-      if inner == nil {
-        return false
-      }
-      current = inner.Expression
+      current = current.AsElementAccessExpression().Expression
     case shimast.KindNonNullExpression:
       current = current.Expression()
     default:

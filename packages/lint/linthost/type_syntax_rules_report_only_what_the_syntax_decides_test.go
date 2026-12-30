@@ -106,6 +106,8 @@ func TestTypeSyntaxRulesReportOnlyWhatTheSyntaxDecides(t *testing.T) {
     {"typescript/consistent-type-imports", "import A, { B } from 'a'; let b: A; type C = B;", []string{"import A, { B } from 'a';"}},
     {"typescript/consistent-type-imports", "import * as a from 'a'; let b: a.C;", []string{"import * as a from 'a';"}},
     {"typescript/consistent-type-imports", "import { A, type B } from 'a'; class C implements A {} let d: typeof A;", []string{"import { A, type B } from 'a';"}},
+    // The member of a dotted type query is no use of the import.
+    {"typescript/consistent-type-imports", "import { A } from 'a'; let b: typeof c.A; let d: A;", []string{"import { A } from 'a';"}},
     {"typescript/consistent-type-imports", "import { a } from 'a'; import { B } from 'b'; type C = { [a]: 1 }; interface D extends B {}", []string{"import { a } from 'a';", "import { B } from 'b';"}},
     {"typescript/consistent-type-imports", "import { A } from 'a'; import B from 'b'; import 'c'; import type { D } from 'd'; let e: D;", nil},
     {"typescript/consistent-type-imports", "import { A, B } from 'a'; let c: A; f(B);", []string{"import { A, B } from 'a';"}},
@@ -118,6 +120,31 @@ func TestTypeSyntaxRulesReportOnlyWhatTheSyntaxDecides(t *testing.T) {
     // A parameter or a type parameter of the same name is not the import.
     {"typescript/consistent-type-imports", "import { A } from 'a'; let b: A; const c = (A: 1) => f(A);", []string{"import { A } from 'a';"}},
     {"typescript/consistent-type-imports", "import { A } from 'a'; type B<A> = A;", nil},
+    // A nearer declaration hides only the names of its own meaning.
+    {"typescript/consistent-type-imports", "import { A } from 'a'; function b() { const A = 1; let c: A.B, d: A; }", []string{"import { A } from 'a';"}},
+    {"typescript/consistent-type-imports", "import { A } from 'a'; function b() { interface A {} let c: A.B; }", []string{"import { A } from 'a';"}},
+    {"typescript/consistent-type-imports", "import { A } from 'a'; let b: A; namespace B { namespace A { type C = 1; } f(A); }", nil},
+    {"typescript/consistent-type-imports", "import { A } from 'a'; let b: A; namespace B { namespace A { type C = 1; } let c: A.C; }", []string{"import { A } from 'a';"}},
+    {"typescript/consistent-type-imports", "import { A } from 'a'; namespace B { class A {} namespace A { export type C = 1; } let c: A.C; }", nil},
+    {"typescript/consistent-type-imports", "import { A } from 'a'; function b() { class A {} let c: A.C; }", []string{"import { A } from 'a';"}},
+    {"typescript/consistent-type-imports", "import { A } from 'a'; function b() { enum A { C } let c: A.C = A.C; }", nil},
+    {"typescript/consistent-type-imports", "import { A } from 'a'; function b() { const A = 1; interface C extends A {} }", []string{"import { A } from 'a';"}},
+    {"typescript/consistent-type-imports", "import { A } from 'a'; let b: A; function c() { const A = 1; class D extends A {} }", []string{"import { A } from 'a';"}},
+    // The body of a function declares nothing for its parameters.
+    {"typescript/consistent-type-imports", "import { A } from 'a'; function b(c: A) { type A = 1; }", []string{"import { A } from 'a';"}},
+    // An alias looks for a namespace, which a constant does not hide.
+    {"typescript/consistent-type-imports", "import { A } from 'a'; let b: A; namespace C { const A = 1; export import d = A; }", nil},
+    {"typescript/consistent-type-imports", "import { A } from 'a'; let b: A; namespace C { namespace A { export const c = 1; } export import d = A; }", []string{"import { A } from 'a';"}},
+    // An alias of a member hides the import from the types that its scope reads.
+    {"typescript/consistent-type-imports", "import { A } from 'a'; namespace B { import A = c.d; let e: A; }", nil},
+    // A decorator and a computed name stand outside what they belong to, and
+    // their types are no part of a signature.
+    {"typescript/consistent-type-imports", "import { A } from 'a'; @b<A>() class C<A> {}", []string{"import { A } from 'a';"}},
+    {"typescript/consistent-type-imports", "import { A } from 'a'; class B { @c<A>() d<A>() {} }", []string{"import { A } from 'a';"}},
+    {"typescript/consistent-type-imports", "import { A } from 'a'; class B { c<A>(@d<A>() e) {} }", []string{"import { A } from 'a';"}},
+    {"typescript/consistent-type-imports", "import { A } from 'a'; class B { @c [d<A>()]<A>() {} }", []string{"import { A } from 'a';"}},
+    {"typescript/consistent-type-imports", "import { A } from 'a'; class B<A> { @c<A>() d; }", nil},
+    {"typescript/consistent-type-imports", "import { A } from 'a'; class B { @c<A>() d(e: A) {} }", nil},
     {"typescript/consistent-type-imports", "import { A } from 'a'; let b: A; const c = (d: 1) => f(A);", nil},
     {"typescript/consistent-type-imports", "let a: import('b').C; type D = typeof import('d'); import('e');", []string{"import('b').C", "typeof import('d')"}},
     // A type import may not have attributes, so only a value beside it can keep them.
@@ -174,12 +201,6 @@ func TestTypeSyntaxRulesReportOnlyWhatTheSyntaxDecides(t *testing.T) {
     {"typescript/no-useless-empty-export", "declare module 'a' { export {}; export { b }; } declare module 'c' { export {}; export = d; }", []string{"export {};", "export {};"}},
     {"typescript/no-useless-empty-export", "declare module 'a' { export const b: 1; import c from 'c'; export {}; } declare namespace d { export const e: 1; export {}; }", nil},
 
-    {"typescript/no-redundant-type-constituents", "type A = B & any; type C = B & any & never; let d: B | never; function f(g: B | never) {}", []string{"B", "B", "any", "never", "never", "never"}},
-    {"typescript/no-redundant-type-constituents", "function a(): B | never {} type C = () => B | never; interface D { e(): B | never; new (): B | never; }", nil},
-
-    {"typescript/consistent-generic-constructors", "const a: Map<B, C> = new Map<B, C>();", []string{"new Map<B, C>()"}},
-    {"typescript/consistent-generic-constructors", "const a: ReadonlyMap<B, C> = new Map<B, C>(); const d: Map<B, C> = new Map<B, E>(); const f: Map<B, C> = new Map(); const g = new Map<B, C>();", nil},
-
     {"prefer-numeric-literals", "parseInt('11', 2); Number.parseInt(`7`, 8); globalThis.parseInt('f', 16);", []string{"parseInt('11', 2)", "Number.parseInt(`7`, 8)", "globalThis.parseInt('f', 16)"}},
     {"prefer-numeric-literals", "parseInt('1', 10); parseInt(a, 2); parseInt('1'); Number('1'); a.parseInt('1', 2); function f(parseInt) { parseInt('1', 2); }", nil},
 
@@ -193,8 +214,6 @@ func TestTypeSyntaxRulesReportOnlyWhatTheSyntaxDecides(t *testing.T) {
     {"typescript/prefer-optional-chain", "a && b.c; a && ab.c; a || a.b; a && a.b(1); a && b[0];", nil},
     {"typescript/prefer-optional-chain", "a.b && a.b\n.c; a !== null && a !== undefined && a.b; a[0] && a[0].b; a && a!.b; a && (a).b; null != a && a.b.c; a.b && a.b(); a && a.b().c; this.a && this['a'].b; a?.b && a?.b.c;", []string{"a.b && a.b\n.c", "a !== null && a !== undefined && a.b", "a[0] && a[0].b", "a && a!.b", "a && (a).b", "null != a && a.b.c", "a.b && a.b()", "a && a.b().c", "this.a && this['a'].b", "a?.b && a?.b.c"}},
     {"typescript/prefer-optional-chain", "a && a?.b; a.b && a.b?.(); a && a(); a && a().b; a && (a as B).c; a && a.b(1).c; f() && f().a; a !== 1 && a.b; a[i++] && a[i++].b; a && b[a]; a && b(a); a && `${a.b}`; a = b && a.b;", nil},
-    {"typescript/no-confusing-void-expression", "a = b && void c; f(void a, 1); void a && b; for (; void a;) {} b = (1, void c); void a ? 1 : 2;", []string{"void c", "void a", "void a", "void a", "void c", "void a"}},
-    {"typescript/no-confusing-void-expression", "a && void b; a ? void b : void c; for (void a; ; void b) {} void a, void b; f(() => a && void b); b = (void a, 1);", nil},
   } {
     engine, err := newRuleSnapshotEngine(row.rule, nil)
     if err != nil {

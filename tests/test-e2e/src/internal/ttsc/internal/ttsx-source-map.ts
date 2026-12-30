@@ -15,69 +15,6 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-/**
- * A source module opened by a tall comment block, so emitted lines diverge
- * visibly from source lines, then a called export (`used`) and a never-called
- * export (`unused`). V8 records `unused` with count 0 and `used` with count >
- * 0; with a resolvable map those counts attribute to the right source lines,
- * and without one the run reports a false 100%.
- */
-export function tallCommentLibrarySource(): string {
-  return [
-    "/**",
-    " * A tall comment block whose height shifts every statement's line.",
-    " *",
-    " * padding",
-    " * padding",
-    " * padding",
-    " * padding",
-    " * padding",
-    " * padding",
-    " */",
-    "export function used(): string {",
-    '  return "used ran";',
-    "}",
-    "",
-    "export function unused(): string {",
-    '  return "unused never runs";',
-    "}",
-    "",
-  ].join("\n");
-}
-
-/** 1-based source line of the `throw` in {@link tallCommentThrowerSource}. */
-export const THROWER_THROW_LINE = 12;
-/** 1-based source column of the `new Error(...)` a mapped frame must report. */
-export const THROWER_THROW_COLUMN = 9;
-
-/**
- * A never-returning export that throws behind the same tall comment, so the
- * emitted `throw` line differs from the source line. A correctly mapped stack
- * frame reports `THROWER_THROW_LINE:THROWER_THROW_COLUMN` at the real source
- * path.
- */
-export function tallCommentThrowerSource(
-  functionName: string,
-  message: string,
-): string {
-  return [
-    "/**",
-    " * A tall comment block whose height shifts every statement's line.",
-    " *",
-    " * padding",
-    " * padding",
-    " * padding",
-    " * padding",
-    " * padding",
-    " * padding",
-    " */",
-    `export function ${functionName}(): never {`,
-    `  throw new Error(${JSON.stringify(message)});`,
-    "}",
-    "",
-  ].join("\n");
-}
-
 /** One executed script's coverage, joined from the V8 coverage JSON files. */
 export interface ScriptCoverage {
   /** The `file://` URL V8 recorded the script under (the `.ts` source URL). */

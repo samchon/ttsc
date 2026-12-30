@@ -1,6 +1,7 @@
 package evidence
 
 import (
+  "strings"
   "testing"
 )
 
@@ -37,12 +38,12 @@ export interface ISale {
   price: number;
 }
 `)
-  assertReportedAmong(
+  assertProblemContains(
     t,
     messages,
     "Duplicate @evidenceReview for 'docs/spec.md#pricing'",
   )
-  assertReportedAmong(
+  assertProblemContains(
     t,
     messages,
     "Orphan @evidenceReview for 'docs/spec.md#refunds'",
@@ -52,5 +53,25 @@ export interface ISale {
   }
   if len(messages) != 2 {
     t.Fatalf("expected exactly two findings, got %d:\n%v", len(messages), messages)
+  }
+
+  // Each mistake is reported once, however often a block repeats it. A citation
+  // without a target is reported by the graph and owes no review.
+  repeated := runReviewRule(t, "src/ISale.ts", `
+/**
+ * @evidence
+ * @evidence docs/spec.md#pricing Derives the sale price from this section.
+ * @evidenceReview docs/spec.md#pricing Section caps the rate at 30%.
+ * @evidenceReview docs/spec.md#pricing Read it again.
+ * @evidenceReview docs/spec.md#pricing Read it a third time.
+ * @evidenceReview
+ * @evidenceReview
+ */
+export interface ISale {}
+`)
+  assertProblemContains(t, repeated, "Duplicate @evidenceReview for 'docs/spec.md#pricing'")
+  assertProblemContains(t, repeated, "Malformed @evidenceReview on exported type 'ISale'")
+  if len(repeated) != 2 {
+    t.Fatalf("expected exactly two findings, got:\n%s", strings.Join(repeated, "\n"))
   }
 }

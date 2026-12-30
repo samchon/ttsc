@@ -17,17 +17,18 @@ import type { TtscLintRuleSetting } from "../TtscLintRuleSetting";
  */
 export interface ITtscLintVitestRules {
   /**
-   * Require every Vitest test body to contain at least one `expect(...)` call.
-   * A test with no assertions still passes, giving a false-positive signal.
+   * Require every Vitest test body to call `expect`, `expectTypeOf` or
+   * `assert`, or a member of one, at least once. A test with no assertions
+   * still passes, giving a false-positive signal.
    *
    * @reference https://github.com/vitest-dev/eslint-plugin-vitest/blob/main/docs/rules/expect-expect.md
    */
   "vitest/expect-expect"?: TtscLintRuleSetting;
 
   /**
-   * Reject `expect(...)` calls in a branch of a Vitest test: `if`, `switch`, a
-   * conditional expression, `catch`, the callback of `.catch(...)`, a loop, or
-   * the right side of `&&`, `||` and `??`.
+   * Reject `expect(...)` and `assert(...)` calls in a branch of a Vitest test:
+   * `if`, `switch`, a conditional expression, `catch`, the callback of
+   * `.catch(...)`, a loop, or the right side of `&&`, `||` and `??`.
    *
    * A branch that never runs turns the assertion into a silent no-op rather
    * than a failure.
@@ -37,7 +38,8 @@ export interface ITtscLintVitestRules {
   "vitest/no-conditional-expect"?: TtscLintRuleSetting;
 
   /**
-   * Reject `test(...)`/`it(...)` declarations inside loops or `if` branches.
+   * Reject declarations of tests and suites (`test`, `it`, `describe`) inside a
+   * loop, an `if`, a `switch` or a conditional expression.
    *
    * Vitest collects tests at module load, so a conditional declaration produces
    * a different suite shape than the file appears to describe.
@@ -47,7 +49,8 @@ export interface ITtscLintVitestRules {
   "vitest/no-conditional-tests"?: TtscLintRuleSetting;
 
   /**
-   * Reject `test.skip`, `it.skip`, `describe.skip`, and `.todo` variants.
+   * Reject `test.skip`, `it.skip`, `describe.skip`, the `.todo` variants, and
+   * `xit`, `xtest` and `xdescribe`.
    *
    * Disabled tests rot in place and quietly drop coverage for the feature they
    * were meant to pin.
@@ -69,7 +72,7 @@ export interface ITtscLintVitestRules {
   "vitest/no-done-callback"?: TtscLintRuleSetting;
 
   /**
-   * Reject `test.only`, `it.only`, and `describe.only`.
+   * Reject `test.only`, `it.only`, `describe.only`, `fit` and `fdescribe`.
    *
    * A focused suite silently skips the rest of the file, so a stray `.only`
    * left from debugging hides every other test in CI.
@@ -91,7 +94,9 @@ export interface ITtscLintVitestRules {
   "vitest/no-identical-title"?: TtscLintRuleSetting;
 
   /**
-   * Reject `expect(...)` calls outside Vitest tests and hooks.
+   * Reject `expect(...)` and `assert(...)` calls outside Vitest tests and
+   * hooks. A call in a helper function is accepted, because a test may call the
+   * helper.
    *
    * Top-level assertions execute at module load before any test starts, so
    * failures never attach to a named case.
@@ -113,7 +118,7 @@ export interface ITtscLintVitestRules {
 
   /**
    * Prefer `expect(value).toHaveLength(n)` over asserting on `value.length`
-   * with `toBe`.
+   * with `toBe`, `toEqual` or `toStrictEqual`.
    *
    * The dedicated matcher reports the actual length on failure instead of a
    * bare number mismatch.
@@ -136,8 +141,8 @@ export interface ITtscLintVitestRules {
   /**
    * Require at least one `expect(...)` argument and a terminating matcher call,
    * past `not`, `resolves` and `rejects`. A matcher after `resolves` or
-   * `rejects` and every matcher of `expect.poll(...)` must be awaited or
-   * returned.
+   * `rejects` and every matcher of `expect.poll(...)` and `expect.element(...)`
+   * must be awaited or returned.
    *
    * Malformed expects either throw at runtime or pass without asserting
    * anything.

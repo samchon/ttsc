@@ -9,6 +9,8 @@ The `test` workflow replaces the ten legacy batches of the removed `e2e` workflo
 | macOS arm64  | Latest stable | 7.0                |
 | Linux x64    | 24.x          | Pinned 7.1 nightly |
 
+This table and the 7.0 steps below describe the cutover. The repository has moved to 7.1 since, and every cell installs 7.1.
+
 Go 7.0, Go 7.1, Linux race and TypeScript unit steps keep their own outcomes. `Require migrated unit outcomes` checks the IDs in `unit-transfers.json` against the two `go test -json` streams and the ordinary TypeScript runner's start and return events. A missing invocation, failed test, duplicate call or skip has no coverage. A unit owner that a migration record names leaves the ledger when its test is deleted. Download `unit-observations-*` to inspect the exact owner records.
 
 Each selected TypeScript module must export a callable named after its file. A malformed module fails its run independently of healthy neighbors. Transfer receipts require start followed by success. TypeScript pairs must agree on writer and invocation identity and advance the writer sequence.
@@ -17,7 +19,7 @@ The TypeScript unit step has a 30-minute timeout. Following steps verify and upl
 
 Run `47325771645` completed all candidate jobs. The macOS TypeScript unit step took 424 seconds. Linux x64 passed the installed 7.1 Graph case. This run predates the three added unit receipt requirements.
 
-Boundary case failures leave partial receipts and native traces. `verify boundary receipts` checks every cell against the IDs and skip reasons in `ci-coverage.json`. Each cell must report the same checkout and attempt as the gate. Review ledger changes alongside the assertion transfers they certify. `test_boundary_coverage_ledger_lists_every_named_boundary_id` fails when a migration record cites a boundary ID that no cell plans, so a callback cannot leave together with its ID while a record still names it.
+Boundary case failures leave partial receipts and native traces. `verify boundary receipts` checks every cell against the IDs and skip reasons in `ci-coverage.json`. Each cell must report the same checkout and attempt as the gate. Review ledger changes alongside the assertion transfers they certify. The same job fails when a migration record cites a boundary ID that no cell plans, so a callback cannot leave together with its ID while a record still names it.
 
 A case with `"lane": "companion"` in `ci-coverage.json` runs in a second process beside the first one. Give a long case this lane when it needs no installed SDK; the lent compiler archives are all it gets from the cell. Each process fails when a case of its lane did not run, and both append to the one receipt file.
 
@@ -79,7 +81,7 @@ The unit suites must stop every defect as if this package did not exist (#2350).
 | --- | --- |
 | Executable bit of the compiler and of the graph's program | `test_native_programs_are_made_executable_before_they_start` |
 | Graph program of an installation, and the HTTP view | `test_ttscgraph_binary_resolves_from_the_graph_installation` and `test_ttscgraph_view_serves_until_it_is_interrupted` |
-| Graph child and publisher lifetimes | `test_ttscgraph_line_peer_owns_its_program_to_the_end` and `test_graph_cold_public_actor_owns_completion_and_shutdown` |
+| Graph child and publisher lifetimes | `test_ttscgraph_peer_owns_its_program_to_the_end` and `test_graph_cold_public_actor_owns_completion_and_shutdown` |
 | Permission of content mappers, and graph arguments | `test_graph_entrypoints_forward_explicit_external_code_permission` and `test_ttscgraph_launcher_rejects_malformed_arguments` |
 | Missing Go, and a missing export condition | `test_plugin_load_names_every_source_before_a_build_can_fail` and `test_plugin_export_targets_preserve_selection_and_rejection` |
 | Check host over a sibling source without `rootDir` | `test_plugin_free_build_arguments_preserve_configured_emit_and_final_guards` |

@@ -13,6 +13,7 @@ import (
   "encoding/json"
   "flag"
   "fmt"
+  "io"
   "os"
   "time"
 
@@ -42,23 +43,32 @@ type metrics struct {
 }
 
 func main() {
-  os.Exit(run())
+  os.Exit(run(os.Args[1:], os.Stdout, os.Stderr, defaultLoadProgram))
 }
 
-func run() int {
-  cwd := flag.String("cwd", ".", "project root")
-  tsconfig := flag.String("tsconfig", "tsconfig.json", "tsconfig path, relative to cwd")
-  flag.Parse()
+func defaultLoadProgram(cwd, tsconfig string) (*driver.Program, error) {
+  prog, _, err := driver.LoadProgram(cwd, tsconfig, driver.LoadProgramOptions{})
+  return prog, err
+}
+
+func run(args []string, stdout, stderr io.Writer, load func(cwd, tsconfig string) (*driver.Program, error)) int {
+  flags := flag.NewFlagSet("graphbench", flag.ContinueOnError)
+  flags.SetOutput(stderr)
+  cwd := flags.String("cwd", ".", "project root")
+  tsconfig := flags.String("tsconfig", "tsconfig.json", "tsconfig path, relative to cwd")
+  if err := flags.Parse(args); err != nil {
+    return 2
+  }
 
   loadStart := time.Now()
-  prog, _, err := driver.LoadProgram(*cwd, *tsconfig, driver.LoadProgramOptions{})
+  prog, err := load(*cwd, *tsconfig)
   loadMs := time.Since(loadStart).Seconds() * 1000
   if err != nil {
-    fmt.Fprintf(os.Stderr, "graphbench: could not load %s/%s: %v\n", *cwd, *tsconfig, err)
+    fmt.Fprintf(stderr, "graphbench: could not load %s/%s: %v\n", *cwd, *tsconfig, err)
     return 1
   }
   if prog == nil {
-    fmt.Fprintf(os.Stderr, "graphbench: could not load %s/%s\n", *cwd, *tsconfig)
+    fmt.Fprintf(stderr, "graphbench: could not load %s/%s\n", *cwd, *tsconfig)
     return 1
   }
   defer func() { _ = prog.Close() }()
@@ -77,10 +87,10 @@ func run() int {
 
   out, err := json.Marshal(m)
   if err != nil {
-    fmt.Fprintf(os.Stderr, "graphbench: %v\n", err)
+    fmt.Fprintf(stderr, "graphbench: %v\n", err)
     return 1
   }
-  fmt.Println(string(out))
+  fmt.Fprintln(stdout, string(out))
   return 0
 }
 

@@ -10,6 +10,8 @@ import (
   "runtime"
   "syscall"
   "testing"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/pathidentity"
 )
 
 // TestLSPReloadDirectoriesCompareImmediateTopology verifies reload-directory
@@ -223,7 +225,7 @@ func TestLSPReloadDirectoriesCompareImmediateTopology(t *testing.T) {
     }
     // A link declared as a reload file is watched itself, not its target.
     declared, err := normalizeLSPProjectInputSnapshot(LSPProjectInputSnapshot{Root: root, ReloadFiles: []string{link}}, root)
-    if want := filepath.ToSlash(filepath.Join(realProjectInputPath(reloadDirectory), "selection-link")); err != nil || declared.ReloadFiles[0] != want {
+    if want := filepath.ToSlash(filepath.Join(pathidentity.Real(reloadDirectory), "selection-link")); err != nil || declared.ReloadFiles[0] != want {
       t.Fatalf("a declared link was published as %q, %v; want %q", declared.ReloadFiles, err, want)
     }
     source.projectInputs = linkSnapshot

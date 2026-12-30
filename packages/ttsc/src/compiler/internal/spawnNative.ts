@@ -1,10 +1,8 @@
-import type { SpawnSyncReturns, StdioOptions } from "node:child_process";
+import type { SpawnSyncReturns } from "node:child_process";
 
-import { E2ETrace } from "../../internal/E2ETrace";
 import { isSpawnSyncFdExhaustion } from "../../internal/isSpawnSyncFdExhaustion";
-import { spawnSyncPiped } from "../../internal/spawnSyncPiped";
-import { spawnSyncResilient } from "../../internal/spawnSyncResilient";
-import { HostProcessStart } from "./HostProcessStart";
+import { HostProcessStart } from "../../system/process/HostProcessStart";
+import { runSynchronously } from "../../system/process/runSynchronously";
 import { captureProcessOutput } from "./captureProcessOutput";
 import { ensureExecutable } from "./ensureExecutable";
 
@@ -34,7 +32,7 @@ import { ensureExecutable } from "./ensureExecutable";
  *   start any.
  * @evidence contracts/common.md#principled-implementation Executable plus argv are passed directly to Node spawning; script candidates instead pass their path to process.execPath, and file-backed or unbounded piped output reconstructs the normal stdout/stderr/output result fields. Pipes are used only when the caller states the command starts no descendant that could hold them open and no other thread can start a host that would (samchon/ttsc#2880).
  * @evidence contracts/common.md#clear-and-simple-design This operation owns synchronous execution and capture lifetime; permission preparation, low-descriptor recovery and byte decoding remain explicit delegated boundaries.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts No shell parses argv or foreign process API is replaced. Descriptor recovery is selected by the real resource-exhaustion contract in spawnSyncResilient rather than a fixture outcome.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts No shell parses argv or foreign process API is replaced. Descriptor recovery is selected by the real resource-exhaustion contract in runSynchronously rather than a fixture outcome.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain executable routing, capture limits, read errors and encoding ownership following the documentation skill.
  * @evidence contracts/portability.md#os-neutral-implementation Node receives native executable and argument arrays, Windows hiding is an explicit process option, and POSIX permission preparation remains in ensureExecutable rather than shell-specific commands.
  * @evidence contracts/performance.md#efficient-algorithms Argument-reference copying costs O(A); native argv/environment launch work, permission checks, capture acquisition and any broker retry/report costs are delegated but remain part of this call. Reads/decoding allocate complete output proportional to B child bytes. Each stream is read once after synchronous completion; neither output size nor child duration is capped here.
@@ -70,7 +68,10 @@ export function spawnNative(
   const spawnOptions = {
     additionalProjectRoots: options.additionalProjectRoots,
     cwd: options.cwd,
+    // A build takes the time it needs, and no host start waits for it.
+    deadlineMs: "none" as const,
     env: options.env,
+    origin: "spawnNative",
     projectRoot: options.projectless === true ? null : undefined,
     windowsHide: true,
   };
@@ -84,20 +85,10 @@ export function spawnNative(
     // Windows a write to a file pays the filesystem filter stack every time,
     // and a module-resolution trace took three times as long captured to a
     // file as through a pipe (samchon/ttsc#1859).
-    const pipedOptions = {
+    const result = runSynchronously(command, commandArgs, {
       ...spawnOptions,
-      stdio: ["ignore", "pipe", "pipe"] as StdioOptions,
-      maxBuffer: Infinity,
-      // A build takes the time it needs, and no host start waits for it.
-      timeout: undefined,
-    };
-    const result = E2ETrace.synchronous(
-      command,
-      commandArgs,
-      pipedOptions,
-      "spawnNative",
-      () => spawnSyncPiped(command, commandArgs, pipedOptions),
-    );
+      output: "pipes",
+    });
     // A pipe that cannot be created leaves the file capture, whose
     // descriptor-exhaustion recovery the pipe lane does not have.
     if (!isSpawnSyncFdExhaustion(result.error)) {
@@ -124,15 +115,10 @@ export function spawnNative(
     options.additionalProjectRoots,
   );
   try {
-    const result = spawnSyncResilient(
-      command,
-      commandArgs,
-      {
-        ...spawnOptions,
-        stdio: ["ignore", capture.stdoutFd, capture.stderrFd],
-      },
-      { stderr: capture.stderrPath, stdout: capture.stdoutPath },
-    );
+    const result = runSynchronously(command, commandArgs, {
+      ...spawnOptions,
+      output: capture,
+    });
     const stdout = capture.read("stdout", options.encoding);
     const stderr = capture.read("stderr", options.encoding);
     return {

@@ -9,8 +9,9 @@ import (
 // TestCypressAssertionBeforeScreenshotReportsUncheckedScreenshot verifies screenshot assertion ordering.
 //
 // Screenshots without a prior Cypress assertion can capture race-dependent UI
-// state. The rule reports a screenshot whose receiver chain has no `.should()`
-// or `.and()` and whose previous sibling statement is not an assertion call.
+// state. A screenshot after other commands of its chain needs `.should()` or
+// `.and()` right in front of it. One that starts the chain needs an assertion in
+// the statement before it, which this file does not have.
 //
 //  1. Parse a file that calls `cy.screenshot()` first.
 //  2. Enable `cypress/assertion-before-screenshot`.

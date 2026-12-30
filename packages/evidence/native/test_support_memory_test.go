@@ -15,9 +15,6 @@ import (
   "time"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
-  shimcore "github.com/microsoft/typescript-go/shim/core"
-  shimparser "github.com/microsoft/typescript-go/shim/parser"
-  shimtspath "github.com/microsoft/typescript-go/shim/tspath"
 
   "github.com/samchon/ttsc/packages/lint/rule"
 )
@@ -166,15 +163,7 @@ func newMemoryProject(project string, files map[string]string) memoryProject {
     if !isTypeScriptTestPath(relative) || project != "" && !strings.HasPrefix(relative, project+"/") {
       continue
     }
-    kind := shimcore.ScriptKindTS
-    if strings.HasSuffix(strings.ToLower(relative), ".tsx") {
-      kind = shimcore.ScriptKindTSX
-    }
-    made.sources = append(made.sources, shimparser.ParseSourceFile(
-      shimast.SourceFileParseOptions{FileName: shimtspath.RootedFilePathFromAbsolute(absolute)},
-      files[relative],
-      kind,
-    ))
+    made.sources = append(made.sources, parseTestSource(absolute, files[relative]))
   }
   return made
 }
@@ -187,14 +176,15 @@ func (project memoryProject) inputReader() evidenceInputReader {
   return evidenceInputReader{host: project.inputs}
 }
 
-// config decodes a graph configuration whose populations read the project and
-// answer from its memory.
+// session reads the project, supplies no loader and answers from its memory.
+func (project memoryProject) session() evidenceSession {
+  return evidenceSession{inputs: project.inputReader(), bridge: noProcess, memory: project.memory}
+}
+
+// config decodes a graph configuration whose populations start at the project.
 func (project memoryProject) config(t *testing.T, raw string) graphConfig {
   t.Helper()
-  config := decodeInventoryConfig(t, project.root, raw)
-  config.inputs, config.memory = project.inputReader(), project.memory
-  resolveGraphBases(project.root, &config)
-  return config
+  return decodeInventoryConfig(t, project.root, raw)
 }
 
 // check runs the graph rule over the project and returns what it reported.

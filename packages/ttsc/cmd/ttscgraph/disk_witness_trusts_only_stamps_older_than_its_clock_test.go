@@ -3,6 +3,9 @@ package main
 import (
   "crypto/sha256"
   "errors"
+  "fmt"
+  "path/filepath"
+  "sync/atomic"
   "testing"
 )
 
@@ -19,11 +22,13 @@ import (
 //     without one and as an object that is no file.
 //  2. Move each field of a trusted file alone, and turn the clock back.
 //  3. Move the file while it is read, and fail the read.
-//  4. Mint a reference from a probe whose two stamps differ.
+//  4. Mint a reference from a probe whose two stamps differ, and none in a folder
+//     that does not exist.
+//  5. Compare 64 files with their recorded hashes, all right and all wrong.
 //
 // @evidence contracts/testing.md#behavioral-verification The witness's own content, proven and mint operations decide over supplied metadata and bytes; the recorded hash or its absence is read back.
 // @evidence contracts/testing.md#independent-expectations The reference and every stamp are literals, and the rule that only a strictly older stamp excludes a later equal write follows from the clock's resolution.
-// @evidence contracts/testing.md#distinguishing-cases Each row differs from the one trusted file in a single field, so a comparison that omits the field or accepts the reference's own tick fails its row alone.
+// @evidence contracts/testing.md#distinguishing-cases Each row differs from the one trusted file in a single field, so a comparison that omits the field or accepts the reference's own tick fails its row alone. The 64 right hashes contrast with 64 wrong ones.
 // @evidence contracts/testing.md#execution-ownership Nothing is timed and no project file is read. The probe of the last step is created in the test's temporary directory and removed by the witness.
 func TestDiskWitnessTrustsOnlyStampsOlderThanItsClock(t *testing.T) {
   const path = "/project/src/a.ts"
@@ -96,9 +101,10 @@ func TestDiskWitnessTrustsOnlyStampsOlderThanItsClock(t *testing.T) {
   if witness := read(trusted, trusted, errors.New("denied")); len(witness.rows) != 0 {
     t.Error("an unreadable file was trusted")
   }
-  var absent *diskWitness
-  if _, proven := absent.proven(path, trusted); proven {
-    t.Error("a dump without a witness trusted a file")
+  unbegun := newDiskWitness("/project")
+  unbegun.rows[path] = diskRow{metadata: trusted, hash: sha256.Sum256([]byte("old"))}
+  if _, proven := unbegun.proven(path, trusted); proven {
+    t.Error("a witness that never began trusted a file")
   }
 
   // The earlier stamp of the probe is the one every later write is past.
@@ -116,6 +122,33 @@ func TestDiskWitnessTrustsOnlyStampsOlderThanItsClock(t *testing.T) {
     witness.mint(t.TempDir())
     if len(witness.references) != len(probe.want) || witness.references[1] != probe.want[1] {
       t.Errorf("a probe of %+v gave %v", probe.metadata, witness.references)
+    }
+  }
+  witness = newDiskWitness("/project")
+  witness.references = map[uint64]int64{}
+  if witness.mint(filepath.Join(t.TempDir(), "absent")); len(witness.references) != 0 {
+    t.Errorf("a folder without a probe gave %v", witness.references)
+  }
+
+  // The first moved file answers for all. Every worker has a second one here,
+  // and stops before it.
+  recorded := map[string][sha256.Size]byte{}
+  for index := range 64 {
+    recorded[fmt.Sprintf("/project/%d.ts", index)] = sha256.Sum256([]byte("old"))
+  }
+  for _, content := range []string{"old", "new"} {
+    var reads atomic.Int32
+    witness := newDiskWitness("/project")
+    witness.metadata = func(string) diskMetadata { return trusted }
+    witness.read = func(string) ([]byte, error) {
+      reads.Add(1)
+      return []byte(content), nil
+    }
+    if holds := witness.holds(recorded); holds != (content == "old") {
+      t.Errorf("files that hold %q are the recorded ones: %v", content, holds)
+    }
+    if count := int(reads.Load()); content == "old" && count != len(recorded) || content == "new" && count > 16 {
+      t.Errorf("files that hold %q took %d reads", content, count)
     }
   }
 }

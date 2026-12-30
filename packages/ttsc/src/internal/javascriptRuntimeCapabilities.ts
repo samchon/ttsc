@@ -5,15 +5,13 @@ import { captureProcessOutput } from "../compiler/internal/captureProcessOutput"
 import { SidecarEnvironment } from "../compiler/internal/sharedHost/SidecarEnvironment";
 import type { PluginContentIdentities } from "../plugin/internal/source/PluginContentIdentities";
 import { PluginLoadAnswers } from "../plugin/internal/source/PluginLoadAnswers";
-import { CommandDeadlineError } from "./CommandDeadlineError";
-import { E2ETrace } from "./E2ETrace";
+import { runSynchronously } from "../system/process/runSynchronously";
 import type { IJavaScriptRuntimeCapabilities } from "./IJavaScriptRuntimeCapabilities";
 import { TrustedNodeOptions } from "./TrustedNodeOptions";
 import { TtsxNodeOptions } from "./TtsxNodeOptions";
 import { isSpawnSyncFdExhaustion } from "./isSpawnSyncFdExhaustion";
+import { realPath } from "./pathIdentity/realPath";
 import { runtimeExecutableIdentity } from "./runtimeExecutableIdentity";
-import { spawnSyncPiped } from "./spawnSyncPiped";
-import { spawnSyncWithLowDescriptors } from "./spawnSyncWithLowDescriptors";
 
 /**
  * Probe an interpreter instead of inferring its identity from the host.
@@ -92,7 +90,7 @@ export function javascriptRuntimeCapabilities(
       runtime,
     );
     if (recorded !== undefined) {
-      runtimeCapabilityCache.set(cacheKey, {
+      rememberCapability(cacheKey, {
         capabilities: { ...recorded },
         identity: beforeIdentity,
       });
@@ -103,55 +101,18 @@ export function javascriptRuntimeCapabilities(
   const observePreloads = cacheKey?.includes("\0") === true;
   const preloadProbe = observePreloads
     ? `try {
-        const fs = require("node:fs");
-        answer.preloadGraph = [...new Set(Object.keys(require.cache).map(file => fs.realpathSync.native(file)))].sort();
+        answer.preloadGraph = Object.keys(require.cache).sort();
       } catch {}`
     : "";
   const args = [
     "-e",
     `const Module = require("node:module"); const answer = { bun: typeof globalThis.Bun === "object", executable: process.execPath, registerHooks: typeof Module.registerHooks === "function" }; ${preloadProbe} process.stdout.write(JSON.stringify(answer));`,
   ];
-  const options = {
+  const result = askRuntime(runtime, args, {
+    additionalProjectRoots,
     cwd,
-    encoding: "utf8" as const,
     env: effectiveEnv,
-    timeout: 30_000,
-    windowsHide: true,
-  };
-  let result = E2ETrace.synchronous(
-    runtime,
-    args,
-    options,
-    "runtime-capability-probe",
-    () => spawnSyncPiped(runtime, args, { ...options, additionalProjectRoots }),
-  );
-  if (process.platform !== "win32" && isSpawnSyncFdExhaustion(result.error)) {
-    const capture = captureProcessOutput(
-      process.env,
-      undefined,
-      cwd,
-      additionalProjectRoots,
-    );
-    try {
-      const retried = spawnSyncWithLowDescriptors(
-        runtime,
-        args,
-        { ...options, additionalProjectRoots },
-        { stderr: capture.stderrPath, stdout: capture.stdoutPath },
-      );
-      CommandDeadlineError.check(runtime, options.timeout, retried.error);
-      const stdout = capture.read("stdout", "utf8") as string;
-      const stderr = capture.read("stderr", "utf8") as string;
-      result = {
-        ...retried,
-        output: [null, stdout, stderr],
-        stderr,
-        stdout,
-      };
-    } finally {
-      capture.dispose();
-    }
-  }
+  });
   let capabilities: IJavaScriptRuntimeCapabilities = {
     bun: false,
     registerHooks: false,
@@ -163,7 +124,14 @@ export function javascriptRuntimeCapabilities(
         result.stdout,
       ) as Partial<IJavaScriptRuntimeCapabilities> & { preloadGraph?: unknown };
       if (Array.isArray(parsed.preloadGraph))
-        observedPreloadGraph = parsed.preloadGraph;
+        // Named as `TrustedPreloadGraph` names the modules it is compared with.
+        observedPreloadGraph = [
+          ...new Set(
+            parsed.preloadGraph.map((file: unknown) =>
+              typeof file === "string" ? realPath(file) : file,
+            ),
+          ),
+        ].sort();
       capabilities = {
         bun: parsed.bun === true,
         ...(typeof parsed.executable === "string" &&
@@ -208,7 +176,7 @@ export function javascriptRuntimeCapabilities(
     beforeIdentity === afterIdentity &&
     sameRuntimeExecutable(runtime, capabilities.executable);
   if (proved) {
-    runtimeCapabilityCache.set(cacheKey, {
+    rememberCapability(cacheKey, {
       capabilities: { ...capabilities },
       identity: afterIdentity,
     });
@@ -221,6 +189,51 @@ export function javascriptRuntimeCapabilities(
   }
   onProof?.(proved);
   return capabilities;
+}
+
+/**
+ * Run the probe and read what it printed. A POSIX system that refuses the pipes
+ * for want of a low descriptor is asked once more, with files that another
+ * process opens.
+ */
+function askRuntime(
+  runtime: string,
+  args: readonly string[],
+  place: {
+    additionalProjectRoots: readonly string[] | undefined;
+    cwd: string;
+    env: NodeJS.ProcessEnv;
+  },
+): { status: number | null; stdout: string } {
+  const options = {
+    ...place,
+    deadlineMs: 30_000,
+    origin: "runtime-capability-probe",
+    windowsHide: true,
+  };
+  const piped = runSynchronously(runtime, args, {
+    ...options,
+    encoding: "utf8",
+    output: "pipes",
+  });
+  if (process.platform === "win32" || !isSpawnSyncFdExhaustion(piped.error))
+    return piped;
+  const capture = captureProcessOutput(
+    process.env,
+    undefined,
+    place.cwd,
+    place.additionalProjectRoots,
+  );
+  try {
+    const { status } = runSynchronously(runtime, args, {
+      ...options,
+      output: capture,
+      refused: true,
+    });
+    return { status, stdout: capture.read("stdout", "utf8") as string };
+  } finally {
+    capture.dispose();
+  }
 }
 
 /** Answer family of measured runtime capabilities (`PluginLoadAnswers`). */
@@ -257,6 +270,21 @@ type RuntimeCapabilityCacheEntry = {
 };
 
 const runtimeCapabilityCache = new Map<string, RuntimeCapabilityCacheEntry>();
+const MAX_RUNTIME_CAPABILITY_CACHE = 64;
+
+function rememberCapability(
+  key: string,
+  entry: RuntimeCapabilityCacheEntry,
+): void {
+  if (
+    !runtimeCapabilityCache.has(key) &&
+    runtimeCapabilityCache.size >= MAX_RUNTIME_CAPABILITY_CACHE
+  ) {
+    const oldest = runtimeCapabilityCache.keys().next().value;
+    if (oldest !== undefined) runtimeCapabilityCache.delete(oldest);
+  }
+  runtimeCapabilityCache.set(key, entry);
+}
 
 /** True when a probe ran the candidate itself rather than a mutable wrapper. */
 function sameRuntimeExecutable(candidate: string, executable: string): boolean {

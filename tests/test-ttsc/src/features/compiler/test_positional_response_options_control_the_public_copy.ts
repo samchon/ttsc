@@ -12,7 +12,8 @@ import { AuthoredCompiler } from "../../internal/AuthoredCompiler";
  * 1. Clear the configured directory and change preserved JSX to JavaScript.
  * 2. Keep an explicit copy directory and let a later JSX option win.
  * 3. Check membership, diagnostics and when missing JavaScript is an error.
- * 4. Clear configured noEmit and keep the launcher's own check private.
+ * 4. Ask for a report of a copy and of a check, and name two files.
+ * 5. Clear configured noEmit and keep the launcher's own check private.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the positional launcher with an in-process compiler and checks the actual copy, selected file, diagnostics and exit status.
  * @evidence contracts/testing.md#independent-expectations React Native uses .js and a cleared directory puts that file beside the source. A launcher directory mirrors the source below cwd. Only the named source belongs to the project.
@@ -46,14 +47,15 @@ export function test_positional_response_options_control_the_public_copy(): void
   const run = (flags: string, ...args: string[]) => {
     fs.writeFileSync(at("flags.rsp"), flags + "\n");
     let stderr = "";
+    let stdout = "";
     const argv = ["--cwd", root, "--binary", compiler.binary, ...args];
     const status = compiler.run(() =>
       runTtsc(argv, {
         stderr: { write: (text) => (stderr += text) },
-        stdout: { write: () => {} },
+        stdout: { write: (text) => (stdout += text) },
       }),
     );
-    return { status, stderr };
+    return { status, stderr, stdout };
   };
   const ok = (flags: string, ...args: string[]) => {
     const result = run(flags, ...args);
@@ -100,6 +102,23 @@ export function test_positional_response_options_control_the_public_copy(): void
   assert.notEqual(failed.status, 0);
   assert.match(failed.stderr, /TS2322/);
   fs.writeFileSync(at(file), source);
+  const heading = `// ttsc: tsconfig=${at("tsconfig.json")} cwd=${root}`;
+  const copy = path.join("reported", "src", "view.jsx");
+  assert.deepEqual(run("", "--verbose", "--outDir", "reported", file), {
+    status: 0,
+    stderr: "",
+    stdout: `${heading} emit=true\n// ttsc: emitted=1 files\n  + ${copy}\n${copy}\n`,
+  });
+  assert.deepEqual(run("", "--verbose", "--noEmit", file), {
+    status: 0,
+    stderr: "",
+    stdout: `${heading} emit=false\n`,
+  });
+  assert.deepEqual(run("", file, "src/outside.ts"), {
+    status: 2,
+    stderr: "ttsc: single-file mode currently accepts exactly one input file\n",
+    stdout: "",
+  });
   configure(true);
   const reset = placement + " --noEmit null";
   ok(reset, "--noEmit", file, "@flags.rsp");

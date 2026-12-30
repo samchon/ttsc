@@ -7,6 +7,7 @@ import { OwnedSynchronousProcess } from "../../../internal/OwnedSynchronousProce
 import { runtimeExecutableIdentity } from "../../../internal/runtimeExecutableIdentity";
 import { systemTempOutsideProject } from "../../../internal/systemTempOutsideProject";
 import { RuntimeFilesystem } from "../../../launcher/internal/runtime/RuntimeFilesystem";
+import { isMissingPathError } from "../../../system/path/isMissingPathError";
 import { CompilerLine } from "./CompilerLine";
 import { GoEnvironmentReading } from "./GoEnvironmentReading";
 import { GoSourceInputs } from "./GoSourceInputs";
@@ -24,7 +25,7 @@ import { readPluginSourceDirectory } from "./readPluginSourceDirectory";
 import { readPluginSourceFile } from "./readPluginSourceFile";
 import { shippedGoModSyntax } from "./shippedGoModSyntax";
 import { spawnGoTool } from "./spawnGoTool";
-import { takesTtscModuleEntry } from "./takesTtscModuleEntry";
+import { walkPluginSource } from "./walkPluginSource";
 
 /**
  * Share generated Go workspace policy between package selection and building.
@@ -78,7 +79,7 @@ export namespace SourcePluginWorkspace {
    *   own traversal (#3252).
    * @returns The digest of the copied files, by the rule of
    *   `pluginSourceDigest`.
-   * @evidence contracts/common.md#principled-implementation The kind and name rules of the key's own walk select the copy, and one read of each file supplies both the written bytes and the digest that proves them; callers own root admission and compare the digest with their key.
+   * @evidence contracts/common.md#principled-implementation The walk of the key (`walkPluginSource`) selects the copy, and one read of each file supplies both the written bytes and the digest that proves them; callers own root admission and compare the digest with their key.
    * @evidence contracts/common.md#clear-and-simple-design One copy serves source modules, overlays, external replacements, contributors and metadata contexts on every platform.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts No constraint interpretation or filename exception narrows the admitted copy, and a file that vanished or changed its kind changes the digest instead of being guessed.
    * @evidence contracts/common.md#meaningful-documentation Native prose states the population, the permissions, the linked root and what the digest covers.
@@ -119,14 +120,25 @@ export namespace SourcePluginWorkspace {
       nested === undefined || source === ttscRoot
         ? undefined
         : new Map<string, crypto.Hash>();
-    copyDirectories(source, root, "", scratch, files, (relative) => {
+    const makeDirectory = (relative: string): void => {
+      const copy = path.join(scratch, relative);
+      fs.mkdirSync(copy, { recursive: true });
       if (children === undefined || nested === undefined) return;
       const directory = path.join(source, relative);
-      if (
-        directory !== ttscRoot &&
-        nested.copies.get(directory) === path.join(scratch, relative)
-      )
+      if (directory !== ttscRoot && nested.copies.get(directory) === copy)
         children.set(relative, crypto.createHash("sha256"));
+    };
+    walkPluginSource(source, {
+      *list(relative) {
+        if (relative !== "") makeDirectory(relative);
+        for (const listed of readPluginSourceDirectory(
+          path.join(root, relative),
+        )) {
+          OwnedSynchronousProcess.checkpoint();
+          yield listed;
+        }
+      },
+      file: (relative) => files.push(relative),
     });
     // The order of `collectPluginSourceFiles`, which the digest keeps.
     files.sort();
@@ -179,31 +191,6 @@ export namespace SourcePluginWorkspace {
       (child ?? Buffer.from(destination)).toString("latin1"),
       (parent ?? Buffer.from(source)).toString("latin1"),
     );
-  }
-
-  /** Make the admitted directories of a copy and collect its files. */
-  function copyDirectories(
-    source: string,
-    root: string,
-    directory: string,
-    scratch: string,
-    files: string[],
-    visit: (relative: string) => void,
-  ): void {
-    for (const { entry, name } of readPluginSourceDirectory(
-      path.join(root, directory),
-    )) {
-      OwnedSynchronousProcess.checkpoint();
-      const relative = path.join(directory, name);
-      if (!takesTtscModuleEntry(source, relative)) continue;
-      if (entry.isDirectory()) {
-        if (GoSourceInputs.shouldPruneDirectory(name)) continue;
-        fs.mkdirSync(path.join(scratch, relative), { recursive: true });
-        visit(relative);
-        copyDirectories(source, root, relative, scratch, files, visit);
-      } else if (entry.isFile() && !GoSourceInputs.shouldOmitSourceFile(name))
-        files.push(relative);
-    }
   }
 
   /**
@@ -503,8 +490,7 @@ export namespace SourcePluginWorkspace {
         try {
           bytes = fs.readFileSync(manifest);
         } catch (error) {
-          if ((error as NodeJS.ErrnoException).code === "ENOENT")
-            return emptyGoModInfo();
+          if (isMissingPathError(error)) return emptyGoModInfo();
           throw error;
         }
         const shipped = recallGoModInfo(shippedGoModSyntax(bytes));
@@ -684,10 +670,6 @@ export namespace SourcePluginWorkspace {
     projectRoot = dir,
     cwd = systemTempOutsideProject(projectRoot, [dir]),
   ): GoModInfo {
-    if (!fs.existsSync(path.join(dir, "go.mod"))) {
-      return emptyGoModInfo();
-    }
-
     // `go mod edit` takes the file as an argument, so the tool runs from a
     // private parent outside the project, normally the system temporary
     // directory, rather than from `dir`: a copy of an external
@@ -808,8 +790,7 @@ export namespace SourcePluginWorkspace {
           .update(fs.readFileSync(goEnv))
           .digest("hex");
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "ENOENT")
-          return undefined;
+        if (!isMissingPathError(error)) return undefined;
         goEnvFile = null;
       }
     return [
@@ -861,9 +842,9 @@ export namespace SourcePluginWorkspace {
     return {
       modulePath: record.modulePath,
       directives,
-      replacements: directives
-        .map(jsonReplacementToGoModReplacement)
-        .filter((replacement) => replacement !== null),
+      replacements: directives.flatMap(({ Old }) =>
+        Old?.Path === undefined ? [] : [{ modulePath: Old.Path }],
+      ),
     };
   }
 
@@ -880,18 +861,6 @@ export namespace SourcePluginWorkspace {
             return field === undefined || typeof field === "string";
           })),
     );
-  }
-
-  function jsonReplacementToGoModReplacement(
-    replacement: NonNullable<GoModJson["Replace"]>[number],
-  ): GoModReplacement | null {
-    const modulePath = replacement.Old?.Path;
-    if (modulePath === undefined) {
-      return null;
-    }
-    return {
-      modulePath,
-    };
   }
 
   /**
@@ -1020,25 +989,27 @@ export namespace SourcePluginWorkspace {
 
   /**
    * Discover the installed native compiler/shim module overlays of a compiler
-   * target. Include the ttsc module, its bridges and their public facades.
+   * target. Include the ttsc module, its bridges and their public facades. A
+   * folder that cannot be listed is skipped with what lies below it.
    *
-   * @evidence contracts/common.md#principled-implementation Existing ttsc and target shim go.mod files enter overlay selection under shared directory pruning policy; each line's tree is a separate directory, so one target's modules never enter another's workspace.
+   * @param root Folder of the ttsc package.
+   * @evidence contracts/common.md#principled-implementation Every go.mod below ttsc's own module, shims and bridges enters the selection. A folder that cannot be listed concerns only the plugins that import its modules, so it does not stop the others.
    * @evidence contracts/common.md#clear-and-simple-design One recursive walker gathers modules and one sort stabilizes ordering.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts No guessed list of shim modules replaces current filesystem discovery.
    * @evidence contracts/common.md#meaningful-documentation Native prose states this operation's authority and delegated boundaries; fields retain separate native comments.
    * @evidence contracts/portability.md#os-neutral-implementation Native fs/path operations retain platform spelling and directory kinds.
-   * @evidence contracts/performance.md#efficient-algorithms Visits admitted directory entries recursively and sorts discovered module paths; lookup and path-byte costs remain delegated.
+   * @evidence contracts/performance.md#efficient-algorithms Visits each directory once and sorts discovered module paths; lookup and path-byte costs remain delegated.
    * @evidence contracts/performance.md#reuse-equivalent-work Each call observes installed layout afresh; contextual module readers separately reuse manifest content observations.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Directory arrays/path strings live only for this call/result; synchronous fs calls retain no open handle.
    */
-  export function findTtscOverlayDirs(): readonly string[] {
+  export function findTtscOverlayDirs(
+    root: string = ttscRoot,
+  ): readonly string[] {
     const dirs: string[] = [];
-    if (fs.existsSync(path.join(ttscRoot, "go.mod"))) {
-      dirs.push(ttscRoot);
-    }
-    for (const tree of ["shim", "bridge"]) {
-      const root = path.join(ttscRoot, tree);
-      if (fs.existsSync(root)) walkForGoMod(root, dirs);
+    if (fs.existsSync(path.join(root, "go.mod"))) dirs.push(root);
+    for (const name of ["shim", "bridge"]) {
+      const tree = path.join(root, name);
+      if (fs.existsSync(tree)) walkForGoMod(tree, dirs);
     }
     dirs.sort();
     return dirs;
@@ -1050,24 +1021,14 @@ export namespace SourcePluginWorkspace {
     try {
       entries = fs.readdirSync(dir, { withFileTypes: true });
     } catch {
+      // Only a plugin that imports a module below this folder needs it. Go names
+      // the missing package then, and every other plugin still builds.
       return;
     }
-    let hasGoMod = false;
-    for (const entry of entries) {
-      OwnedSynchronousProcess.checkpoint();
-      if (entry.isFile() && entry.name === "go.mod") {
-        hasGoMod = true;
-      }
-    }
-    if (hasGoMod) {
+    if (entries.some((entry) => entry.isFile() && entry.name === "go.mod"))
       out.push(dir);
-    }
-    for (const entry of entries) {
-      OwnedSynchronousProcess.checkpoint();
-      if (!entry.isDirectory()) continue;
-      if (GoSourceInputs.shouldPruneDirectory(entry.name)) continue;
-      walkForGoMod(path.join(dir, entry.name), out);
-    }
+    for (const entry of entries)
+      if (entry.isDirectory()) walkForGoMod(path.join(dir, entry.name), out);
   }
 
   const TTSC_GO_MODULE_PATH = "github.com/samchon/ttsc/packages/ttsc";

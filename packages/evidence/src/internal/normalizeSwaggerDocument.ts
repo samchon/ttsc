@@ -1,6 +1,8 @@
 import type { OpenApi } from "@typia/interface";
 import { OpenApiConverter } from "@typia/utils";
 
+import { SWAGGER_METHODS } from "./SWAGGER_METHODS";
+
 /**
  * Normalizes schema targets without letting a version converter rebase their
  * references to an unrelated component with the same final token.
@@ -162,6 +164,12 @@ export const normalizeSwaggerDocument = (
     // newly added alias itself, so additions never invalidate this iteration.
     walk.document(prepared);
   }
+  if (prepared !== null && typeof prepared === "object")
+    swaggerSchemaVisitor(
+      () => {},
+      () => {},
+      true,
+    ).document(prepared);
   const document: OpenApi.IDocument =
     OpenApiConverter.upgradeDocument(prepared);
   // The converter keeps schemas and security schemes alone. It inlines what it
@@ -221,8 +229,10 @@ export const normalizeSwaggerDocument = (
 const swaggerSchemaVisitor = (
   visitSchema: (value: any) => void,
   visitLiteral: (value: unknown, holder: any, key: string) => void,
+  refuseCycles = false,
 ) => {
   const visited = new WeakSet<object>();
+  const active = new WeakSet<object>();
   const extensions = (value: any, hasAdditionalOperations = false): void => {
     for (const [key, child] of Object.entries(value))
       if (
@@ -232,37 +242,44 @@ const swaggerSchemaVisitor = (
         visitLiteral(child, value, key);
   };
   const schema = (value: any): void => {
-    if (value === null || typeof value !== "object" || visited.has(value))
-      return;
+    if (value === null || typeof value !== "object") return;
+    if (refuseCycles && active.has(value))
+      throw new Error("a Swagger schema contains an object cycle");
+    if (visited.has(value)) return;
     visited.add(value);
-    visitSchema(value);
-    for (const key of ["example", "examples", "default", "const", "enum"])
-      visitLiteral(value[key], value, key);
-    extensions(value);
-    for (const key of [
-      "properties",
-      "patternProperties",
-      "$defs",
-      "definitions",
-    ])
-      for (const child of Object.values(value[key] ?? {})) schema(child);
-    for (const key of ["oneOf", "anyOf", "allOf", "prefixItems"])
-      if (Array.isArray(value[key])) value[key].forEach(schema);
-    for (const key of [
-      "items",
-      "additionalItems",
-      "additionalProperties",
-      "not",
-      "contains",
-      "if",
-      "then",
-      "else",
-      "propertyNames",
-    ])
-      if (Array.isArray(value[key])) value[key].forEach(schema);
-      else schema(value[key]);
-    for (const child of Object.values(value.dependentSchemas ?? {}))
-      schema(child);
+    if (refuseCycles) active.add(value);
+    try {
+      visitSchema(value);
+      for (const key of ["example", "examples", "default", "const", "enum"])
+        visitLiteral(value[key], value, key);
+      extensions(value);
+      for (const key of [
+        "properties",
+        "patternProperties",
+        "$defs",
+        "definitions",
+      ])
+        for (const child of Object.values(value[key] ?? {})) schema(child);
+      for (const key of ["oneOf", "anyOf", "allOf", "prefixItems"])
+        if (Array.isArray(value[key])) value[key].forEach(schema);
+      for (const key of [
+        "items",
+        "additionalItems",
+        "additionalProperties",
+        "not",
+        "contains",
+        "if",
+        "then",
+        "else",
+        "propertyNames",
+      ])
+        if (Array.isArray(value[key])) value[key].forEach(schema);
+        else schema(value[key]);
+      for (const child of Object.values(value.dependentSchemas ?? {}))
+        schema(child);
+    } finally {
+      if (refuseCycles) active.delete(value);
+    }
   };
   const examples = (value: any): void => {
     for (const example of Object.values(value ?? {}) as any[]) {
@@ -306,17 +323,7 @@ const swaggerSchemaVisitor = (
     extensions(value, true);
     if (Array.isArray(value.parameters)) value.parameters.forEach(parameter);
     const operations = [
-      ...[
-        "get",
-        "put",
-        "post",
-        "delete",
-        "options",
-        "head",
-        "patch",
-        "trace",
-        "query",
-      ].map((key) => value[key]),
+      ...SWAGGER_METHODS.map((key) => value[key]),
       ...Object.values(value.additionalOperations ?? {}),
       ...Object.values(value["x-additionalOperations"] ?? {}),
     ];
@@ -335,6 +342,7 @@ const swaggerSchemaVisitor = (
     schema,
     document: (value: any): void => {
       const components = value.components ?? {};
+      Object.values(value.definitions ?? {}).forEach(schema);
       Object.values(components.schemas ?? {}).forEach(schema);
       for (const key of ["parameters", "headers"])
         Object.values(components[key] ?? {}).forEach(parameter);

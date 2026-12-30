@@ -23,7 +23,7 @@ import (
 //
 // @evidence contracts/testing.md#behavioral-verification Actual RunTransformWithIO and RunCheckWithIO publish failed-load recovery graphs for the same config error without creating source output or returning success.
 // @evidence contracts/testing.md#independent-expectations Literal missing.json requires a false FileExists observation; status 2, empty TypeScript and explicit incomplete check metadata independently constrain the response.
-// @evidence contracts/testing.md#distinguishing-cases Transform stdout versus check artifact, nil Program config failure versus the existing loaded-Program resolution failure, and both targets distinguish metadata transport from compiler success.
+// @evidence contracts/testing.md#distinguishing-cases Transform stdout versus check artifact, nil Program config failure versus the existing loaded-Program resolution failure distinguish metadata transport from compiler success.
 // @evidence contracts/testing.md#execution-ownership The utility Go suite invokes the maintained APIs in process with owned streams and one temporary project/artifact; no binary build, package installation or subprocess is required.
 func TestTransformConfigFailureRetainsRecoveryGraph(t *testing.T) {
   t.Parallel()

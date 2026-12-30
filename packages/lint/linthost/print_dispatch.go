@@ -61,6 +61,18 @@ type PrintContext struct {
   // is uncovered. uncovered then ends the printing at the first such part.
   coveredOnly, uncovered bool
 
+  // printed counts the nodes that were laid out.
+  printed int
+
+  // inBody is set while the statements of a block are printed.
+  inBody bool
+
+  // plainStart and plainEnd span the text that isPlain read last and accepted.
+  plainStart, plainEnd int
+
+  // angles answers for the operators of the file, or is nil.
+  angles *angleBrackets
+
   // target is the node whose own range the caller replaces, or nil. Its first
   // line keeps its place, so text it copies keeps its columns.
   target *shimast.Node
@@ -115,12 +127,25 @@ func PrintNode(ctx *PrintContext, node *shimast.Node) (Doc, bool) {
   if ctx.uncovered {
     return Doc{}, false
   }
+  ctx.printed++
   doc, covered, ok := dispatchNode(ctx, node)
   if !ok {
-    doc, covered = verbatim(ctx, node), !nodeSpansMultipleLines(ctx, node)
+    doc, covered = verbatimNode(ctx, node)
   }
   ctx.uncovered = ctx.drops(covered)
   return doc, covered
+}
+
+// printNodes renders each of nodes. They are covered when every one of them is.
+func printNodes(ctx *PrintContext, nodes []*shimast.Node) ([]Doc, bool) {
+  docs := make([]Doc, 0, len(nodes))
+  covered := true
+  for _, node := range nodes {
+    doc, childCovered := PrintNode(ctx, node)
+    covered = covered && childCovered
+    docs = append(docs, doc)
+  }
+  return docs, covered
 }
 
 // drops reports whether nobody will read a Doc of the given coverage, so its
@@ -149,11 +174,8 @@ func dispatchNode(ctx *PrintContext, node *shimast.Node) (Doc, bool, bool) {
   case shimast.KindNewExpression:
     doc, covered := printNewExpression(ctx, node)
     return doc, covered, true
-  case shimast.KindNamedImports:
-    doc, covered := printNamedImports(ctx, node)
-    return doc, covered, true
-  case shimast.KindNamedExports:
-    doc, covered := printNamedExports(ctx, node)
+  case shimast.KindNamedImports, shimast.KindNamedExports:
+    doc, covered := printSpecifiers(ctx, node)
     return doc, covered, true
   case shimast.KindImportDeclaration:
     doc, covered := printImportDeclaration(ctx, node)
@@ -162,11 +184,15 @@ func dispatchNode(ctx *PrintContext, node *shimast.Node) (Doc, bool, bool) {
     doc, covered := printArrowFunction(ctx, node)
     return doc, covered, true
   case shimast.KindFunctionExpression:
-    doc, covered := printFunctionExpression(ctx, node)
+    doc, covered := printFunctionLike(ctx, node, node.Body())
     return doc, covered, true
   case shimast.KindParenthesizedExpression:
     doc, covered := printParenthesizedExpression(ctx, node)
     return doc, covered, true
+  case shimast.KindAsExpression,
+    shimast.KindSatisfiesExpression,
+    shimast.KindTypeAssertionExpression:
+    return printCast(ctx, node)
   case shimast.KindBlock:
     doc, covered := printBlock(ctx, node)
     return doc, covered, true
@@ -179,6 +205,15 @@ func dispatchNode(ctx *PrintContext, node *shimast.Node) (Doc, bool, bool) {
   case shimast.KindConditionalExpression:
     doc, covered := printConditionalExpression(ctx, node)
     return doc, covered, true
+  case shimast.KindBinaryExpression:
+    return printChain(ctx, node)
+  case shimast.KindPrefixUnaryExpression,
+    shimast.KindTypeOfExpression,
+    shimast.KindVoidExpression,
+    shimast.KindDeleteExpression,
+    shimast.KindAwaitExpression,
+    shimast.KindNonNullExpression:
+    return printPrefixed(ctx, node)
   case shimast.KindPropertyAssignment,
     shimast.KindMethodDeclaration,
     shimast.KindGetAccessor,
@@ -239,6 +274,12 @@ func verbatim(ctx *PrintContext, node *shimast.Node) Doc {
     return Doc{}
   }
   return Text(ctx.Source[start:end])
+}
+
+// verbatimNode copies node as it was written, and reports the copy as covered
+// when it stands on one line.
+func verbatimNode(ctx *PrintContext, node *shimast.Node) (Doc, bool) {
+  return verbatim(ctx, node), !nodeSpansMultipleLines(ctx, node)
 }
 
 // verbatimRange returns a Text doc holding src[start:end] verbatim.

@@ -1,7 +1,6 @@
 package linthost
 
 import (
-  "bufio"
   "bytes"
   "encoding/binary"
   "encoding/json"
@@ -15,7 +14,9 @@ import (
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
   shimdw "github.com/microsoft/typescript-go/shim/diagnosticwriter"
+  "github.com/samchon/ttsc/packages/ttsc/driver/pathidentity"
   "github.com/samchon/ttsc/packages/ttsc/driver/residentcwd"
+  "github.com/samchon/ttsc/packages/ttsc/driver/residenthost"
   "github.com/samchon/ttsc/packages/ttsc/driver/residentmemory"
 )
 
@@ -147,6 +148,26 @@ func (s *residentCheckState) retire() {
   s.program = nil
 }
 
+// rest gives up the checkers of the resident Program, which hold every type the
+// last check resolved. Its files, resolutions, diagnostics and lint results
+// stay, so the next cycle answers as it would have. Only a declaration that no
+// check compared yet and a type-aware rule over an unchanged Program need new
+// checkers then. A Program that the compiler does not reuse keeps its pool.
+func (s *residentCheckState) rest() {
+  if s.program == nil {
+    return
+  }
+  // The memo of the last cycle can reach the standalone checker.
+  s.program.projectCycle, s.program.checker = nil, nil
+  checked := s.program.tsProgram
+  rested := s.program.incremental.Rest(checked)
+  s.program.tsProgram = rested
+  if s.program.diagnosticsOf == checked {
+    s.program.diagnosticsOf = rested
+  }
+  s.graph.follow(checked, rested)
+}
+
 // files returns the parse cache the state's Programs load over, making a
 // state-local one when the process supplied none.
 func (s *residentCheckState) files() *shimcompiler.ParsedFileCache {
@@ -217,22 +238,12 @@ func (s *residentCheckState) apply(req serveCheckRequest) bool {
   if len(req.Changed) == 0 {
     return true
   }
-  external := make(map[string]struct{}, len(req.External))
-  for _, location := range req.External {
-    if resolved, ok := residentCheckPath(location); ok {
-      external[canonicalProjectPath("", realProjectPath(resolved))] = struct{}{}
-    }
+  paths, ok := changedPaths(req.Changed)
+  if !ok {
+    s.retire()
+    return false
   }
-  paths := make([]string, 0, len(req.Changed))
-  for _, location := range req.Changed {
-    resolved, ok := residentCheckPath(location)
-    if !ok {
-      s.retire()
-      return false
-    }
-    paths = append(paths, resolved)
-  }
-  updates, loads, ok := s.program.applyChangedSources(paths, external)
+  updates, loads, ok := s.program.applyChangedSources(paths, externalPaths(req.External))
   if !ok {
     s.retire()
     return false
@@ -244,9 +255,38 @@ func (s *residentCheckState) apply(req serveCheckRequest) bool {
   return loads == 0
 }
 
+// changedPaths returns the paths that a resident request reports as changed. It
+// reports false when one of them cannot be read: any file can have changed
+// then, so the caller has to load its Program again.
+func changedPaths(locations []string) ([]string, bool) {
+  paths := make([]string, 0, len(locations))
+  for _, location := range locations {
+    path, ok := residentCheckPath(location)
+    if !ok {
+      return nil, false
+    }
+    paths = append(paths, path)
+  }
+  return paths, true
+}
+
+// externalPaths returns the physical identities of the changed paths that a
+// request declares to be no source. One that cannot be read exempts nothing.
+func externalPaths(locations []string) map[string]struct{} {
+  external := make(map[string]struct{}, len(locations))
+  for _, location := range locations {
+    if path, ok := residentCheckPath(location); ok {
+      external[canonicalProjectPath("", pathidentity.Location(path))] = struct{}{}
+    }
+  }
+  return external
+}
+
+// residentCheckPath reads a path that a client names by a file URI or by the
+// path itself.
 func residentCheckPath(location string) (string, bool) {
   if strings.HasPrefix(strings.ToLower(location), "file:") {
-    resolved, err := filePathFromURI(location)
+    resolved, err := pathidentity.FromURI(location)
     return resolved, err == nil
   }
   if strings.TrimSpace(location) == "" {
@@ -266,7 +306,8 @@ func residentCheckPath(location string) (string, bool) {
 // environment. Each project keeps its own warm Program and drops its reference
 // on release, exit or incompatible changes, and the Programs of all projects
 // share one parse cache, so a file several projects read is parsed and bound
-// once. Requests are served serially in the working directory of their
+// once. Only the project of the latest cycle keeps the checkers of its check
+// (#3640). Requests are served serially in the working directory of their
 // project, the directory a process started for that project alone would run
 // in. Callers supply nonnil streams. Exit status 2 reports startup, input or
 // response-write failure, while request failures appear in each response.
@@ -278,7 +319,7 @@ func residentCheckPath(location string) (string, bool) {
 // @evidence contracts/portability.md#os-neutral-implementation Filesystem inputs use native filepath and shared file-URI conversion, with physical canonical identities for external dependencies; the working directory changes through os.Chdir to each project's native cwd; no shell command or guessed platform separator implements watch transitions.
 // @evidence contracts/performance.md#efficient-algorithms Each request parses its line bytes, frames each argument once with its byte length in one key buffer and normalizes external and changed paths; a project's argv is parsed once, when its first request arrives. Source membership uses the compiler's path index. Aliases share one compiler update per source, in first occurrence order. Unknown paths may need a physical path lookup. Unchanged reused source files skip pure-AST walks and directive parsing via exact SourceFile pointer caching, and unaffected files outside the reverse-reference closure also skip type-scoped rule walks while external-state, uncacheable contributor and project rules still evaluate current state. Reached sibling workspace packages lint in-process on the same Program and reuse whole-sibling results when unaffected. In-place updates preserve file order and skip listing and comparing names. A reconstruction visits every file. Temporary request storage grows with path lists, line bytes and diagnostic bytes.
 // @evidence contracts/performance.md#reuse-equivalent-work The last ordered list serves compatible edits even when a client loses its copy (#3260). One warm Program serves each project while the caller reports compatible transitions. Explicit invalidation and unknown non-external paths drop it; known paths use the supported UpdateProgram result, and the first rule of a generation that needs the standalone checker builds it. Every load and update takes the files any Program of the process parsed from the same text under the same parse options. Config loading reuses its dependency-validated resolver and compiled Engine while recorded config state and auto-discovery topology hold; pure-AST findings and inline directives are reused per unchanged *ast.SourceFile pointer under the same Engine and cwd, and type-scoped findings are reused whenever no global-scope, module-augmentation, ambient-module or transitive dependency changed. A source whose physical path moved, or whose config directory did, keeps neither. Cleared project-cycle memos and unknown-directive sets avoid leaking prior request state; omitted changes or incorrectly declared external paths are not independently discovered by this protocol.
-// @evidence contracts/performance.md#bound-retention-and-release-resources Each project's state holds at most one current Program reference, one validated consumer rule/engine memo, a per-file cache and dependency graph pruned to the live Program's SourceFiles after each cycle, and per-sibling caches pruned to currently reached workspace packages, not a bound on source/checker bytes; the number of projects is the caller's, and a release request closes one. Each project retains the last reported list of file names until replacement or close. Retirement closes the standalone checker and mapper hosts immediately. The next load borrows the files and incremental diagnostics until construction finishes or config validation fails. A compatible Program stays warm across a lint config error. That error clears the engine and file cache, retaining only a successfully validated rule resolver. A recovered panic or loop exit closes the Program and releases its loan. The parse cache refers to files weakly. The current Program can keep the latest project-cycle memo until an update, successful diagnostic setup or close. Request buffers and encoded responses are temporary, and once the host idles for residentmemory.IdlePeriod after its answers, a residentmemory.Releaser returns their garbage to the OS, and a request cancels a release that has not started (#2017); a host that never idles releases between answers once its heap outgrew the last release (#2137), not joined on exit since exit returns all memory, while delegated config caches retain their own process/disk history without eviction here. There is no input-line/response byte cap or caller cancellation deadline; blocked streams or user evaluators can keep the synchronous session alive.
+// @evidence contracts/performance.md#bound-retention-and-release-resources Each project's state holds at most one current Program reference, one validated consumer rule/engine memo, a per-file cache and dependency graph pruned to the live Program's SourceFiles after each cycle, and per-sibling caches pruned to currently reached workspace packages, not a bound on source/checker bytes; the number of projects is the caller's, and a release request closes one. Each project retains the last reported list of file names until replacement or close. Retirement closes the standalone checker and mapper hosts immediately. The next load borrows the files and incremental diagnostics until construction finishes or config validation fails. A project gives up its checkers before another one is checked, so the types of finished checks belong to one project however many the process serves. A compatible Program stays warm across a lint config error. That error clears the engine and file cache, retaining only a successfully validated rule resolver. A recovered panic or loop exit closes the Program and releases its loan. The parse cache refers to files weakly. The current Program can keep the latest project-cycle memo until an update, successful diagnostic setup or close. Request buffers and encoded responses are temporary, and once the host idles for residentmemory.IdlePeriod after its answers, a residentmemory.Releaser returns their garbage to the OS, and a request cancels a release that has not started (#2017); a host that never idles releases between answers once its heap outgrew the last release (#2137), not joined on exit since exit returns all memory, while delegated config caches retain their own process/disk history without eviction here. There is no input-line/response byte cap or caller cancellation deadline; blocked streams or user evaluators can keep the synchronous session alive.
 func RunCheckServe(in io.Reader, out io.Writer, args []string) int {
   return theProcess.runCheckServeWithIO(in, out, os.Stderr, args)
 }
@@ -287,22 +328,10 @@ func (p *lintProcess) runCheckServeWithIO(in io.Reader, out, errOut io.Writer, a
   return p.serveCheckRequests(in, out, errOut, args, residentmemory.New(nil, residentmemory.IdlePeriod))
 }
 
-// serveCheckRequests answers the cycles of in until it ends. The loop tells
-// memory when a request arrives and once its answer is written (#2017).
-//
-// The end of in cancels a release that has not started. A running one is not
-// joined: exit returns the memory anyway, and the launcher allows a host one
-// second to exit after EOF.
+// serveCheckRequests answers the cycles of in until it ends, as
+// residenthost.Serve reads them. The loop joins no release of memory that runs:
+// the launcher allows a host one second to exit after EOF (#2017).
 func (p *lintProcess) serveCheckRequests(in io.Reader, out, errOut io.Writer, args []string, memory *residentmemory.Releaser) int {
-  if in == nil {
-    in = strings.NewReader("")
-  }
-  if out == nil {
-    out = io.Discard
-  }
-  if errOut == nil {
-    errOut = io.Discard
-  }
   var startup bytes.Buffer
   base, err := parseSubcommandFlagsWithIO(
     "check-serve",
@@ -323,28 +352,19 @@ func (p *lintProcess) serveCheckRequests(in io.Reader, out, errOut io.Writer, ar
   }
   projects := newCheckServeProjects(base, directory)
   defer projects.close()
-  defer memory.BeforeRequest()
 
   encoder := json.NewEncoder(out)
-  reader := bufio.NewReader(in)
-  for {
-    raw, readErr := reader.ReadString('\n')
-    if line := strings.TrimSpace(raw); line != "" {
-      memory.BeforeRequest()
-      if err := projects.handle(line, encoder); err != nil {
-        fmt.Fprintf(errOut, "@ttsc/lint check-serve: write error: %v\n", err)
-        return 2
-      }
-      memory.AfterAnswer()
+  err = residenthost.Serve(in, "read error", memory, func(line string) error {
+    if err := projects.handle(line, encoder); err != nil {
+      return fmt.Errorf("write error: %w", err)
     }
-    if readErr != nil {
-      if readErr != io.EOF {
-        fmt.Fprintf(errOut, "@ttsc/lint check-serve: read error: %v\n", readErr)
-        return 2
-      }
-      return 0
-    }
+    return nil
+  })
+  if err != nil {
+    fmt.Fprintf(errOut, "@ttsc/lint check-serve: %v\n", err)
+    return 2
   }
+  return 0
 }
 
 // checkServeProjects is the resident state of every project one check-serve
@@ -359,6 +379,9 @@ type checkServeProjects struct {
   projects    map[string]*checkServeProject
   parsedFiles *shimcompiler.ParsedFileCache
   discovery   pnpmDiscovery
+  // checked is the project of the latest cycle, the only one that may hold
+  // the checkers of a finished check.
+  checked *checkServeProject
 }
 
 // checkServeProject is one project's options, working directory and state.
@@ -380,10 +403,21 @@ func newCheckServeProjects(base *subcommandOpts, directory string) *checkServePr
 
 func (s *checkServeProjects) close() {
   s.discovery.clear()
+  s.checked = nil
   for key, project := range s.projects {
     project.state.close()
     delete(s.projects, key)
   }
+}
+
+// turnTo has the project of the previous cycle rest before project is checked.
+// Each project of a workspace would otherwise keep the types of its last check
+// until its own next edit, however many projects the process serves (#3640).
+func (s *checkServeProjects) turnTo(project *checkServeProject) {
+  if s.checked != nil && s.checked != project {
+    s.checked.state.rest()
+  }
+  s.checked = project
 }
 
 // checkServeProjectKey keeps argument boundaries even for empty strings and
@@ -489,6 +523,9 @@ func (s *checkServeProjects) handle(line string, encoder *json.Encoder) (writeEr
     if project, ok := s.projects[key]; ok {
       project.state.close()
       delete(s.projects, key)
+      if s.checked == project {
+        s.checked = nil
+      }
       if len(s.projects) == 0 {
         s.discovery.clear()
       }
@@ -509,6 +546,11 @@ func (s *checkServeProjects) handle(line string, encoder *json.Encoder) (writeEr
   // different lease or an earlier generation used that spelling.
   if len(req.Project) != 0 || project.directory != s.current {
     if err := s.enter(project.directory); err != nil {
+      if len(req.Candidates) == 0 && !req.Lookups {
+        // The client reports each change once, and nothing took this report.
+        // The Program it was meant for must not answer again.
+        state.apply(serveCheckRequest{Invalidate: true})
+      }
       response.Stderr = fmt.Sprintf(
         "@ttsc/lint check-serve: cwd: %v\n",
         err,
@@ -524,6 +566,7 @@ func (s *checkServeProjects) handle(line string, encoder *json.Encoder) (writeEr
     response = serveCheckResponse{AnswersLookups: true, Lookups: state.lookups()}
     return
   }
+  s.turnTo(project)
   response = state.cycle(project.opts, req)
   return
 }
@@ -563,7 +606,7 @@ func (s *residentCheckState) run(
   // no Program inputs. Only its index can stand, see workspaceOwnership.
   if s.program != nil {
     s.program.workspaceOwner, s.program.workspaceConfigs, s.program.workspaceInputs = "", nil, nil
-    s.program.workspaceUnknownRules = nil
+    s.program.workspaceUnknownRules, s.program.workspaceWarnings = nil, nil
   }
 
   engine, _, err := s.acquireEngine(&opts)
@@ -597,34 +640,22 @@ func (s *residentCheckState) run(
         process:            opts.process,
       },
     )
-    if err == nil && len(parseDiags) == 0 && prog != nil && s.retired != nil {
-      // The lent files keep their per-file diagnostics, as a generation that
-      // an update moves forward keeps them.
-      prog.incremental = s.retired.incremental
-    }
+    retired := s.retired
     s.retired = nil
-    if err != nil || len(parseDiags) > 0 || prog == nil {
+    if prog == nil {
       // The cached findings name files no Program holds any more.
       s.clearResidentLintState()
-    }
-    if err != nil {
-      fmt.Fprintf(&stderr, "@ttsc/lint: %v\n", err)
-      return s.response(2, stdout, stderr, false)
-    }
-    if len(parseDiags) > 0 {
-      shimdw.FormatASTDiagnosticsWithColorAndContext(
-        &stderr,
-        parseDiags,
-        opts.cwd,
-      )
-      if prog != nil {
-        prog.close()
+      if err != nil {
+        fmt.Fprintf(&stderr, "@ttsc/lint: %v\n", err)
+      } else {
+        shimdw.FormatASTDiagnosticsWithColorAndContext(&stderr, parseDiags, opts.cwd)
       }
       return s.response(2, stdout, stderr, false)
     }
-    if prog == nil {
-      fmt.Fprintln(&stderr, "@ttsc/lint: Program load returned nil")
-      return s.response(2, stdout, stderr, false)
+    if retired != nil {
+      // The lent files keep their per-file diagnostics, as a generation that
+      // an update moves forward keeps them.
+      prog.incremental = retired.incremental
     }
     prog.retainIncremental = true
     s.program = prog
@@ -664,6 +695,7 @@ func (s *residentCheckState) run(
     )
   }
   warnUnknownRules(&stderr, unknown)
+  writeWorkspaceWarnings(&stderr, s.program.workspaceWarnings)
   status := 0
   if count := shimdw.FormatMixedDiagnostics(
     &stderr,
@@ -711,7 +743,7 @@ func (s *residentCheckState) response(
 // lookups says where the compiler looks for what the resident Program left
 // unresolved, or nothing without a Program.
 func (s *residentCheckState) lookups() *shimcompiler.UnresolvedLookups {
-  if s.program == nil || s.program.tsProgram == nil {
+  if s.program == nil {
     return nil
   }
   found := shimcompiler.UnresolvedLookupsOf(s.program.tsProgram, s.program.compilerHostFS())

@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { runExternalEmitProvenance } from "../../../../../packages/ttsc/src/compiler/internal/build/runExternalEmitProvenance";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -22,7 +23,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * @evidence contracts/testing.md#behavioral-verification Runs the production adapter over written sources, response files, links and an executable identity; owners, refusal reasons, arguments, status and streams are the observed results.
  * @evidence contracts/testing.md#independent-expectations Each row changes one authored premise, so the refusal it must cause is known without the adapter. A mode change leaves the executable the same file with the same bytes, and a directory link names one physical source, so both keep their proof.
  * @evidence contracts/testing.md#distinguishing-cases The same emit is proven when nothing relevant moved and refused when one premise did. Response files change before, during and after the run; refusals before the run leave the producer's arguments alone, and later ones do not.
- * @evidence contracts/testing.md#execution-ownership The option query and the producer are supplied, so no process starts. TestProject owns the files, and every row is collected before AggregateError reports failures.
+ * @evidence contracts/testing.md#execution-ownership The option query and the producer are supplied, so no process starts. TestProject owns the files, and every row runs before TestFailureLedger reports the failures.
  */
 export function test_external_emit_provenance_refuses_what_moved_or_cannot_be_read(): void {
   const base = fs.realpathSync.native(
@@ -53,6 +54,9 @@ export function test_external_emit_provenance_refuses_what_moved_or_cannot_be_re
 
     /** The whole command, `-p <config>` by default. */
     args?: (root: string) => string[];
+
+    /** The selected executable, `compiler.mjs` by default. */
+    binary?: string;
 
     /** Options shown beside or instead of the default layout. */
     shown?: Record<string, unknown>;
@@ -126,7 +130,25 @@ export function test_external_emit_provenance_refuses_what_moved_or_cannot_be_re
         fs.writeFileSync(path.join(root, "compiler.mjs"), "// another\n");
       },
     },
+    {
+      name: "executable-place",
+      proof:
+        /^Selected executable changed across emission: .*physical path .*src.* to .*other/,
+      asked: true,
+      binary: "linked/main.ts",
+      emit: (root) => {
+        write(root);
+        link(root, "other");
+      },
+    },
     { name: "response", proof: "owned", asked: true, args: response },
+    {
+      name: "response-nothing-listed",
+      proof: /reported no source selection/,
+      asked: true,
+      args: response,
+      sources: [],
+    },
     {
       name: "response-before",
       proof: /^Compiler response file changed during inspection/,
@@ -198,6 +220,14 @@ export function test_external_emit_provenance_refuses_what_moved_or_cannot_be_re
         ),
     },
     {
+      name: "marker-absent",
+      proof: /is not a separate regular output file/,
+      asked: true,
+      sources: ["src/package.json"],
+      output: "dist/package.json",
+      emit: () => {},
+    },
+    {
       name: "nothing-listed",
       proof: /reported no source selection/,
       asked: true,
@@ -239,6 +269,12 @@ export function test_external_emit_provenance_refuses_what_moved_or_cannot_be_re
       proof: /supported selected configuration directory/,
       asked: false,
       args: () => ["--strict", "true"],
+    },
+    {
+      name: "inline-project",
+      proof: /Unsupported or incomplete compiler inspection option: --project=/,
+      asked: false,
+      args: (root) => ["--project=" + path.join(root, "tsconfig.json")],
     },
     {
       name: "reset-project",
@@ -319,9 +355,9 @@ export function test_external_emit_provenance_refuses_what_moved_or_cannot_be_re
     },
   ];
 
-  const failures: Error[] = [];
+  const ledger = new TestFailureLedger();
   for (const row of rows)
-    try {
+    ledger.row(row.name, () => {
       const root = path.join(base, row.name);
       for (const folder of ["src", "other", "dist"])
         fs.mkdirSync(path.join(root, folder), { recursive: true });
@@ -348,7 +384,7 @@ export function test_external_emit_provenance_refuses_what_moved_or_cannot_be_re
       const runs: (readonly string[])[] = [];
       const result = runExternalEmitProvenance({
         args,
-        binary: path.join(root, "compiler.mjs"),
+        binary: path.join(root, row.binary ?? "compiler.mjs"),
         cwd: root,
         env: {},
         writes: row.writes,
@@ -426,9 +462,6 @@ export function test_external_emit_provenance_refuses_what_moved_or_cannot_be_re
         );
         assert.equal(result.emittedSourceProofFailures, undefined);
       }
-    } catch (error) {
-      failures.push(new Error(row.name, { cause: error }));
-    }
-  if (failures.length !== 0)
-    throw new AggregateError(failures, "premises of an external emit");
+    });
+  ledger.throwIfFailed("premises of an external emit");
 }

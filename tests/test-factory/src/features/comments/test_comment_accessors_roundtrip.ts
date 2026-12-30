@@ -2,13 +2,11 @@ import { TestValidator } from "@nestia/e2e";
 
 import factory, {
   SyntaxKind,
-  addSyntheticLeadingComment,
   getSyntheticLeadingComments,
   getSyntheticTrailingComments,
   setSyntheticLeadingComments,
   setSyntheticTrailingComments,
 } from "../../../../../packages/factory/src/index";
-import { print, ref } from "../../internal/helpers";
 
 /**
  * Verifies get / set accessors round-trip and clear synthesized comments.

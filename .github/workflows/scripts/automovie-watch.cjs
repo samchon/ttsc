@@ -197,7 +197,7 @@ function verifyInstallation() {
 }
 
 function gitObject(directory, revision) {
-  return cp.execFileSync("git", ["-C", directory, "rev-parse", revision], { encoding: "utf8" }).trim();
+  return cp.execFileSync("git", ["--no-optional-locks", "-C", directory, "rev-parse", revision], { encoding: "utf8" }).trim();
 }
 
 function readJson(file) {
@@ -440,7 +440,7 @@ function classify(text) {
   const marker = /\[ttsc\] watch build (complete|failed)$/.exec(text);
   if (marker) return { kind: "marker", status: marker[1] };
   if (text.startsWith("[ttsc] watch error on ")) return { kind: "watchError" };
-  const unavailable = /^\[ttsc\] project-input watch unavailable on (.+); changes under this root are not being observed$/.exec(text);
+  const unavailable = /^\[ttsc\] project-input watch unavailable on (.+); changes under this root are found late or with the next build$/.exec(text);
   if (unavailable) return { kind: "unavailable", root: unavailable[1] };
   if (!text.startsWith("[ttsc:debug] ")) return { kind: "output" };
   const body = text.slice("[ttsc:debug] ".length);

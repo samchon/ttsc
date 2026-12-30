@@ -1,23 +1,14 @@
-import path from "node:path";
-
-import { isClockProbePath } from "../../clock/isClockProbePath";
+import type { TrackerEventFilters } from "../TrackerEventFilters";
 import type { TtscProjectMutationTracker } from "../TtscProjectMutationTracker";
-import { recordProjectChange } from "../recordProjectChange";
-import { recordProjectMutation } from "../recordProjectMutation";
+import { recordTrackerEvent } from "../recordTrackerEvent";
 import type { WatchBrokerSink } from "./WatchBrokerSink";
 
 /**
  * The sink a tracker's brokered watches report to: what each message of the
  * isolated watch process means to a generation's tracker.
  *
- * - An event is classified by the tracker's own filters. With the exact-input
- *   trackers' shared classifier, it alone decides between a mutation, a content
- *   change, and no recorded change; uncertain native aliases can independently
- *   withdraw the tracker's verification authority. With the project-directory
- *   tracker's filters, a named event records membership when admitted and
- *   structural, or content for an admitted non-rename event. Rejected
- *   membership can still withdraw authority through the owner filter. Events
- *   without that filter are mutations.
+ * - An event leaves the witness that the tracker's own filters give it
+ *   (`recordTrackerEvent`).
  * - An event the child could not place is a membership change of unknown kind.
  * - A failed watch fails the tracker, so its silence is never read as proof.
  * - A gap leaves the tracker hearing everything after it, so it is marked
@@ -33,8 +24,8 @@ import type { WatchBrokerSink } from "./WatchBrokerSink";
  *   Owner filters classify events; failed, gap and partial drain messages update
  *   different authority fields rather than pretending they are mutations.
  * @evidence contracts/common.md#clear-and-simple-design
- *   One sink adapts the broker protocol to tracker state and delegates exact
- *   input classification wholesale, keeping backend policies equivalent.
+ *   One sink adapts the broker protocol to tracker state, and
+ *   `recordTrackerEvent` decides what an event means.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts
  *   Unattributed events remain structural witnesses and failed coverage remains failed;
  *   the adapter neither suppresses events nor patches a foreign watcher.
@@ -53,60 +44,11 @@ import type { WatchBrokerSink } from "./WatchBrokerSink";
  */
 export function brokeredTrackerSink(
   tracker: TtscProjectMutationTracker,
-  filters: {
-    /** Whether a named `change` can add one unknown program path. */
-    changeAddsMembership?: (location: string, filename: string) => boolean;
-
-    /**
-     * The exact-input trackers' event decision. When present it is the only
-     * filter applied.
-     */
-    classify?: (
-      location: string,
-      filename: string | null,
-      eventType: string,
-    ) => "change" | "mutation" | undefined;
-
-    /** Whether a named event can change compiler-consumed content. */
-    content?: (location: string, filename: string) => boolean;
-
-    /**
-     * Whether a named event can be a program membership change, for the
-     * project-directory tracker, which watches whole directories and so has to
-     * narrow what it hears.
-     */
-    membership?: (location: string, filename: string) => boolean;
-  } = {},
+  filters: TrackerEventFilters = {},
 ): WatchBrokerSink {
   return {
     event(directory, filename, eventType) {
-      const changed =
-        filename === null ? directory : path.join(directory, filename);
-      if (isClockProbePath(changed)) return;
-      if (filters.classify !== undefined) {
-        const verdict = filters.classify(directory, filename, eventType);
-        if (verdict === "mutation") recordProjectMutation(tracker, changed);
-        else if (verdict === "change") recordProjectChange(tracker, changed);
-        return;
-      }
-      if (filename !== null && filters.membership !== undefined) {
-        if (
-          filters.membership(directory, filename) &&
-          (eventType === "rename" ||
-            filters.changeAddsMembership?.(directory, filename) === true)
-        ) {
-          recordProjectMutation(tracker, changed);
-          return;
-        }
-        if (
-          eventType !== "rename" &&
-          filters.content?.(directory, filename) === true
-        ) {
-          recordProjectChange(tracker, changed);
-        }
-        return;
-      }
-      recordProjectMutation(tracker, changed);
+      recordTrackerEvent(tracker, filters, directory, filename, eventType);
     },
     failed() {
       tracker.failed = true;

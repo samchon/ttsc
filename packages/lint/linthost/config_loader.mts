@@ -11,10 +11,12 @@ const evaluation = { exports: {} };
   "%CONFIG_EVALUATION%";
 })(evaluation, createRequire(configUrl));
 
-// The export is for a caller that runs this file in its own process.
+// The export is for a caller that runs this file in its own process. The last
+// argument tells that ttsx compiles what the config loads.
 export default evaluation.exports.runLintConfigLoader(
   configUrl,
   "%CONFIG_ROOT%",
   ["%CONFIG_CHAIN%"],
   "%CONFIG_OUTPUT%",
+  true,
 );

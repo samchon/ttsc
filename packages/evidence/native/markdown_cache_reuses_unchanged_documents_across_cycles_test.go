@@ -34,12 +34,13 @@ func TestMarkdownCacheReusesUnchangedDocumentsAcrossCycles(t *testing.T) {
   specPath := filepath.Join(root, "docs", "spec.md")
   otherPath := filepath.Join(root, "docs", "other.md")
   base := resolvePopulationBase(root, "")
-  base.inputs = evidenceInputReader{host: reader}
+  inputs := evidenceInputReader{host: reader}
   specAddr := base.addressOf("docs/spec.md")
   otherAddr := base.addressOf("docs/other.md")
 
-  // Cycle 1: cold parse.
-  firstCapture := &markdownCapture{}
+  // Cycle 1: cold parse with one shared markdownInventoryCache across cycles.
+  sharedCache := newMarkdownInventoryCache()
+  firstCapture := &markdownCapture{inputs: inputs, cache: sharedCache}
   specFirst, err := firstCapture.read(specAddr, specPath)
   if err != nil {
     t.Fatalf("cycle 1 spec read failed: %v", err)
@@ -50,7 +51,7 @@ func TestMarkdownCacheReusesUnchangedDocumentsAcrossCycles(t *testing.T) {
   }
 
   // Cycle 2: fresh capture, unchanged bytes -> cache hit while ReadFile still runs.
-  secondCapture := &markdownCapture{}
+  secondCapture := &markdownCapture{inputs: inputs, cache: sharedCache}
   specSecond, err := secondCapture.read(specAddr, specPath)
   if err != nil {
     t.Fatalf("cycle 2 spec read failed: %v", err)
@@ -71,7 +72,7 @@ func TestMarkdownCacheReusesUnchangedDocumentsAcrossCycles(t *testing.T) {
 
   // Cycle 3: same-length edit on docs/spec.md must invalidate only spec.md.
   reader.edit("docs/spec.md", "## Bravo Rule {#bravo}\nOriginal body.\n")
-  thirdCapture := &markdownCapture{}
+  thirdCapture := &markdownCapture{inputs: inputs, cache: sharedCache}
   specThird, err := thirdCapture.read(specAddr, specPath)
   if err != nil {
     t.Fatalf("cycle 3 spec read failed: %v", err)
@@ -97,9 +98,9 @@ func TestMarkdownCacheReusesUnchangedDocumentsAcrossCycles(t *testing.T) {
   }
 
   // Distinct display/address for equal bytes must not collide.
-  altBase := populationBase{Absolute: filepath.Join(root, "docs"), Display: "../shared", inputs: base.inputs}
+  altBase := populationBase{Absolute: filepath.Join(root, "docs"), Display: "../shared"}
   altAddr := altBase.addressOf("other.md")
-  altCapture := &markdownCapture{}
+  altCapture := &markdownCapture{inputs: inputs, cache: sharedCache}
   altInventory, err := altCapture.read(altAddr, otherPath)
   if err != nil {
     t.Fatalf("alternate address read failed: %v", err)

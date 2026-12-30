@@ -1,66 +1,72 @@
-// unicorn/no-instanceof-builtins: `x instanceof Array` (and the other
-// built-in container constructors) is broken across realms and for
-// user-defined subclasses. The cross-realm hazard is well known —
-// `Array` in an iframe is a different constructor than the host
-// `Array`, so a cross-realm value fails the check despite being an
-// array; the subclass hazard is subtler — `instanceof` walks the
-// prototype chain, so a `MyError extends Error` still passes
-// `x instanceof Error` and obscures the actual type. No primitive is an
-// instance of its wrapper, so `x instanceof String` is false for a string.
+// unicorn/no-instanceof-builtins: `x instanceof Array` fails for an array of
+// another realm, as one from an iframe or a `vm` context, and no primitive is
+// an instance of its wrapper, so `x instanceof String` is false for a text.
+// `Array.isArray(x)` and `typeof x` answer both.
 //
-// AST-only: visit each `BinaryExpression` whose operator token is
-// `instanceof`. The right-hand operand must be a bare identifier whose
-// text appears in the built-in allowlist. Property-access or computed
-// right-hand operands are out of scope because they cannot be matched
-// syntactically against the global names.
-// https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-instanceof-builtins.md
+// The rule reads each `instanceof` whose right operand is one name. The default
+// strategy `loose` takes `Array`, `Function` and the wrappers of the
+// primitives, the names that have such an answer. The strategy `strict` adds
+// the other built-in constructors. A name counts while the file declares no
+// value of that name itself; upstream reads the text alone.
+// https://github.com/sindresorhus/eslint-plugin-unicorn/blob/v64.0.0/docs/rules/no-instanceof-builtins.md
 package linthost
 
-import shimast "github.com/microsoft/typescript-go/shim/ast"
+import (
+  "encoding/json"
+  "errors"
+  "slices"
 
-var unicornNoInstanceofBuiltinsNames = map[string]struct{}{
-  "Array":          {},
-  "Error":          {},
-  "EvalError":      {},
-  "RangeError":     {},
-  "ReferenceError": {},
-  "SyntaxError":    {},
-  "TypeError":      {},
-  "URIError":       {},
-  "AggregateError": {},
-  "Map":            {},
-  "Set":            {},
-  "WeakMap":        {},
-  "WeakSet":        {},
-  "Date":           {},
-  "RegExp":         {},
-  "Promise":        {},
-  "Function":       {},
-  "String":         {},
-  "Number":         {},
-  "Boolean":        {},
-  "BigInt":         {},
-  "Symbol":         {},
+  shimast "github.com/microsoft/typescript-go/shim/ast"
+)
+
+var unicornNoInstanceofBuiltinsLoose = []string{"Array", "Function", "String", "Number", "Boolean", "BigInt", "Symbol"}
+
+var unicornNoInstanceofBuiltinsStrict = []string{
+  "Error", "EvalError", "RangeError", "ReferenceError", "SyntaxError", "TypeError", "URIError", "AggregateError", "SuppressedError",
+  "Map", "Set", "WeakMap", "WeakRef", "WeakSet",
+  "ArrayBuffer", "SharedArrayBuffer", "DataView",
+  "Int8Array", "Uint8Array", "Uint8ClampedArray", "Int16Array", "Uint16Array", "Int32Array", "Uint32Array",
+  "Float16Array", "Float32Array", "Float64Array", "BigInt64Array", "BigUint64Array",
+  "Object", "RegExp", "Date", "Promise", "Proxy", "FinalizationRegistry",
 }
 
-type unicornNoInstanceofBuiltins struct{}
+type unicornNoInstanceofBuiltins struct{ optionsRule }
+
+var unicornNoInstanceofBuiltinsOptionsCache = newRuleOptionsCache(func(raw json.RawMessage) (isStrict bool, err error) {
+  err = readRuleObject(raw, map[string]func(json.RawMessage) error{
+    "strategy": func(value json.RawMessage) error {
+      var strategy string
+      if textOption(&strategy)(value) != nil || strategy != "loose" && strategy != "strict" {
+        return errors.New(`"loose" or "strict"`)
+      }
+      isStrict = strategy == "strict"
+      return nil
+    },
+  })
+  return isStrict, err
+})
 
 func (unicornNoInstanceofBuiltins) Name() string { return "unicorn/no-instanceof-builtins" }
+func (unicornNoInstanceofBuiltins) ValidateOptions(raw json.RawMessage) error {
+  _, err := unicornNoInstanceofBuiltinsOptionsCache.get(raw)
+  return err
+}
 func (unicornNoInstanceofBuiltins) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindBinaryExpression}
 }
 func (unicornNoInstanceofBuiltins) Check(ctx *Context, node *shimast.Node) {
-  bin := node.AsBinaryExpression()
-  if bin == nil || bin.OperatorToken == nil || bin.Right == nil {
+  binary := node.AsBinaryExpression()
+  if binary.OperatorToken.Kind != shimast.KindInstanceOfKeyword {
     return
   }
-  if bin.OperatorToken.Kind != shimast.KindInstanceOfKeyword {
+  constructor := stripParens(binary.Right)
+  name := identifierText(constructor)
+  isStrict, err := unicornNoInstanceofBuiltinsOptionsCache.getForContext(ctx)
+  if err != nil || !slices.Contains(unicornNoInstanceofBuiltinsLoose, name) && !(isStrict && slices.Contains(unicornNoInstanceofBuiltinsStrict, name)) ||
+    !namesGlobal(ctx, constructor) {
     return
   }
-  if globalNameIn(ctx, bin.Right, unicornNoInstanceofBuiltinsNames) == "" {
-    return
-  }
-  ctx.Report(node, "Don't use `instanceof <Builtin>` — it breaks across realms and for subclasses. Use a type predicate or duck-typing instead.")
+  ctx.Report(node, "Avoid using `instanceof` for type checking as it can lead to unreliable results.")
 }
 
 func init() {

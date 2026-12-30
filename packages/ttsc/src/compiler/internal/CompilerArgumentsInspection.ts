@@ -3,6 +3,7 @@ import { TextDecoder } from "node:util";
 
 import { readCompilerOptionOccurrence } from "../../flags/readCompilerOptionOccurrence";
 import { digestFile } from "../../internal/digestFile";
+import { statMetadataStamp } from "../../internal/statMetadataStamp";
 import { resolveCompilerArgumentPath } from "./resolveCompilerArgumentPath";
 
 /**
@@ -133,9 +134,7 @@ export namespace CompilerArgumentsInspection {
     const before = fs.statSync(source, { bigint: true });
     if (!before.isFile())
       throw new Error("Observed compiler input is not a regular file.");
-    const fullSignature = (stat: fs.BigIntStats) =>
-      [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(":");
-    const identity = JSON.stringify([physical, fullSignature(before)]);
+    const identity = JSON.stringify([physical, statMetadataStamp(before)]);
     const settled =
       kind === "executable" &&
       before.ctimeNs > 0n &&
@@ -147,14 +146,14 @@ export namespace CompilerArgumentsInspection {
     const hash = kept ?? digest(source);
     const after = fs.statSync(source, { bigint: true });
     if (
-      fullSignature(before) !== fullSignature(after) ||
+      statMetadataStamp(before) !== statMetadataStamp(after) ||
       fs.realpathSync.native(source) !== physical
     )
       throw new Error("Compiler input changed during observation.");
     if (settled) settledExecutable = { hash, identity };
     const signature =
       kind === "source"
-        ? fullSignature(after)
+        ? statMetadataStamp(after)
         : [after.dev, after.ino, after.size, after.mtimeNs].join(":");
     return JSON.stringify([physical, signature, hash]);
   }

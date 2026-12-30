@@ -13,6 +13,7 @@ import (
 // backticks or tildes and a string literal. A configured name that is no tag name is
 // ignored, so the built-in one applies. A configured name wins over a built-in
 // one that would rename it back, and names that lead in a circle change nothing.
+// The option `sortTags` is accepted and moves no tag.
 //
 //  1. Write synonyms, canonical tags and lookalikes, with a synonym beside
 //     each lookalike.
@@ -80,6 +81,12 @@ func TestFormatJsdocRenamesOnlyTags(t *testing.T) {
     {
       name: "canonical tags",
       src:  "/**\n * @param name The name.\n * @returns The greeting.\n * @description Builds a greeting.\n */\nexport function greet(name: string): string { return name; }\n",
+    },
+    {
+      name:    "sortTags",
+      options: `{"sortTags":true}`,
+      src:     "/**\n * @see c\n * @return b\n * @param a\n */\nexport const x = 1;\n",
+      want:    "/**\n * @see c\n * @returns b\n * @param a\n */\nexport const x = 1;\n",
     },
     {name: "address", src: address},
     {name: "address beside a tag", src: "/** @return number */\n" + address, want: "/** @returns number */\n" + address},

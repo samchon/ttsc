@@ -1,14 +1,12 @@
 /**
  * Shared helpers for tests that exercise the `TtscCompiler` JavaScript API
  * directly (as opposed to spawning the `ttsc` CLI). Provides a thin subclass
- * that injects the shared keyed plugin cache for ordinary scenarios, plus
- * project scaffolding utilities for common fixture shapes (basic CJS project,
- * dotted source directory, source plugin, compiler plugin, etc.).
+ * that injects the shared keyed plugin cache for ordinary scenarios, plus a
+ * basic project and the descriptors of one shared compiler plugin.
  */
 import { TestProject } from "@ttsc/testing";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 
 import { resolveTsgo } from "../../../../../../packages/ttsc/lib/compiler/internal/resolveTsgo.js";
@@ -109,95 +107,18 @@ function writeBasicProject(
   );
 }
 
-function createDottedSourceProject() {
-  const root = TestProject.tmpdir("ttsc-compiler-api-");
-  fs.mkdirSync(path.join(root, "..src"), { recursive: true });
-  fs.writeFileSync(
-    path.join(root, "..src", "main.ts"),
-    'export const value: string = "dotted-source";\n',
-    "utf8",
-  );
-  fs.writeFileSync(
-    path.join(root, "tsconfig.json"),
-    JSON.stringify(
-      {
-        compilerOptions: {
-          target: "ES2022",
-          module: "commonjs",
-          strict: true,
-          rootDir: "..src",
-          outDir: "dist",
-        },
-        files: ["..src/main.ts"],
-      },
-      null,
-      2,
-    ),
-    "utf8",
-  );
-  return root;
-}
-
-function writeSourcePlugin(root: string) {
-  fs.writeFileSync(
-    path.join(root, "plugin.cjs"),
-    'module.exports = { name: "prepare-fixture", source: "./plugin-go" };\n',
-    "utf8",
-  );
-  fs.mkdirSync(path.join(root, "plugin-go"), { recursive: true });
-  fs.writeFileSync(
-    path.join(root, "plugin-go", "go.mod"),
-    "module example.com/preparefixture\n\ngo 1.26\n",
-    "utf8",
-  );
-  fs.writeFileSync(
-    path.join(root, "plugin-go", "main.go"),
-    "package main\n\nfunc main() {}\n",
-    "utf8",
-  );
-}
-
-function writePackageSourcePlugin(root: string, packageName: string) {
-  const packageRoot = path.join(root, "node_modules", packageName);
-  writeProjectDependency(root, packageName);
-  fs.mkdirSync(packageRoot, { recursive: true });
-  fs.writeFileSync(
-    path.join(packageRoot, "package.json"),
-    JSON.stringify({
-      main: "index.cjs",
-      name: packageName,
-      ttsc: {
-        plugin: {
-          transform: packageName,
-        },
-      },
-      version: "0.0.0",
-    }),
-    "utf8",
-  );
-  fs.writeFileSync(
-    path.join(packageRoot, "index.cjs"),
-    `module.exports = {
-      name: ${JSON.stringify(packageName)},
-      source: ${JSON.stringify(path.join(packageRoot, "plugin-go"))}
-    };\n`,
-    "utf8",
-  );
-  writeMinimalGoPlugin(packageRoot);
-}
-
 /**
  * Install a project-owned package descriptor for the immutable shared backend.
  *
  * These package-discovery cases vary manifest placement and project source, not
- * backend bytes. Source mutation and provenance cases keep private modules.
+ * backend bytes.
  *
  * @evidence contracts/common.md#principled-implementation The manifest and descriptor remain inside each consumer package, while their source points to the same immutable authored backend used by configured-plugin cases; discovery ownership changes without changing backend behavior.
  * @evidence contracts/common.md#clear-and-simple-design One helper owns dependency/manifest/descriptor materialization and delegates backend lifetime to getSharedCompilerPluginSource instead of rewriting an identical Go module per consumer.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts This shares fixture preparation only; the real loader resolves the project package and builds/executes the authored Go backend, with no substituted product result or changed assertion.
- * @evidence contracts/common.md#meaningful-documentation Native prose identifies immutable inputs and the private-source exceptions, separating those grounds from acknowledgment tags.
+ * @evidence contracts/common.md#meaningful-documentation Native prose identifies the immutable inputs, separating that ground from acknowledgment tags.
  * @evidence contracts/performance.md#efficient-algorithms Consumer preparation writes three fixed-size metadata files rather than the backend module again; the initial shared source writer owns the fixed Go source materialization.
- * @evidence contracts/performance.md#reuse-equivalent-work Package-discovery and configured-plugin consumers share identical backend bytes and build settings; their project inputs remain distinct runtime inputs, and mutation/provenance callers use writeCompilerPlugin instead.
+ * @evidence contracts/performance.md#reuse-equivalent-work Package-discovery and configured-plugin consumers share identical backend bytes and build settings; their project inputs remain distinct runtime inputs.
  * @evidence contracts/performance.md#bound-retention-and-release-resources One shared source directory is retained for this runner process and owned by TestProject cleanup; each consumer retains only its registered project package files and synchronous command result.
  */
 function writePackageCompilerPlugin(root: string, packageName: string) {
@@ -242,36 +163,12 @@ function writeProjectDependency(root: string, packageName: string) {
   );
 }
 
-function writeMinimalGoPlugin(root: string) {
-  fs.mkdirSync(path.join(root, "plugin-go"), { recursive: true });
-  fs.writeFileSync(
-    path.join(root, "plugin-go", "go.mod"),
-    "module example.com/packagepreparefixture\n\ngo 1.26\n",
-    "utf8",
-  );
-  fs.writeFileSync(
-    path.join(root, "plugin-go", "main.go"),
-    "package main\n\nfunc main() {}\n",
-    "utf8",
-  );
-}
-
-function writeCompilerPlugin(root: string) {
-  fs.writeFileSync(
-    path.join(root, "plugin.cjs"),
-    'module.exports = { name: "compile-fixture", source: "./plugin-go" };\n',
-    "utf8",
-  );
-  writeCompilerPluginBackend(path.join(root, "plugin-go"));
-}
-
 let sharedCompilerPluginSource: string | undefined;
 
 /**
  * Materialize the process-owned immutable compiler producer once.
  *
  * These consumers vary project inputs and descriptor options, not Go source.
- * Mutation, source-path and cold-build cases keep writeCompilerPlugin instead.
  * TestProject owns the shared source until all this process's consumers
  * finish.
  */
@@ -422,12 +319,6 @@ function writeCompilerPluginBackend(pluginRoot: string) {
   );
 }
 
-function expectArrayValue<T>(values: readonly T[], index: number): T {
-  const value = values[index];
-  assert.ok(value, `Expected array value at index ${index}`);
-  return value;
-}
-
 function expectRecordValue(
   values: Record<string, string>,
   key: string,
@@ -440,23 +331,10 @@ function expectRecordValue(
 export {
   TtscCompiler,
   assert,
-  createDottedSourceProject,
-  createProject,
-  expectArrayValue,
   expectRecordValue,
   fs,
-  os,
   path,
-  resolveTsgo,
   tsgo,
-  ttscPackageRoot,
-  writeBasicProject,
-  writeCompilerPlugin,
-  writeCompilerPluginBackend,
   writeSharedCompilerPlugin,
-  writeMinimalGoPlugin,
   writePackageCompilerPlugin,
-  writePackageSourcePlugin,
-  writeProjectDependency,
-  writeSourcePlugin,
 };

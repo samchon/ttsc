@@ -1,5 +1,6 @@
 import type { Expression } from "../expressions/Expression";
 import type { ModifierLike } from "../names/ModifierLike";
+import type { ImportAttributes } from "./ImportAttributes";
 import type { ImportClause } from "./ImportClause";
 
 /**
@@ -28,4 +29,7 @@ export interface ImportDeclaration {
 
   /** The module specifier (the `from` target). */
   moduleSpecifier: Expression;
+
+  /** The attributes behind the module specifier, if any. */
+  attributes?: ImportAttributes;
 }

@@ -15,6 +15,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 1. Pause a plugin-free build at its source and project-input publications.
  * 2. Assert each checkpoint blocks the next phase and reject before compilation.
  * 3. Contrast synchronous completion, promise refusal and rejected publication.
+ *    The descriptors, of which there are none, are reported before the
+ *    sources.
  *
  * @evidence contracts/testing.md#behavioral-verification Real runBuild.async, resolveExecutionContext and prepareBuildExecution calls distinguish awaited source/project handoffs from premature phase advancement; rejection stops before the native compile dispatcher.
  * @evidence contracts/testing.md#independent-expectations Authored deferred promises determine completion authority; the empty project independently requires empty plugin roots and an empty dependency population rooted at its physical directory.
@@ -89,6 +91,8 @@ export async function test_watch_input_publication_waits_before_build_preparatio
     const syncEvents: string[] = [];
     const execution = BuildExecution.resolveExecutionContext({
       ...options,
+      onDescriptorInputs: (files) =>
+        syncEvents.push(`${files.length} descriptor files`),
       onWatchInputs: () => syncEvents.push("source"),
     });
     assert.equal(execution.pluginSetupFailure, undefined);
@@ -99,7 +103,8 @@ export async function test_watch_input_publication_waits_before_build_preparatio
       process.hrtime.bigint(),
     );
     assert.equal(prepared.result, undefined);
-    assert.deepEqual(syncEvents, ["source", "project"]);
+    // A build without plugins ends what the watch followed for an earlier one.
+    assert.deepEqual(syncEvents, ["0 descriptor files", "source", "project"]);
     assert.throws(
       () =>
         BuildExecution.prepareBuildExecution(

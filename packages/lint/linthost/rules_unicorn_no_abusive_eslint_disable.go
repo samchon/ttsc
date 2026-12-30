@@ -14,20 +14,13 @@ import (
   shimast "github.com/microsoft/typescript-go/shim/ast"
 )
 
-// unicornNoAbusiveEslintDisableRule is the rule that a directive without a
-// rule list does not suppress.
-const unicornNoAbusiveEslintDisableRule = "unicorn/no-abusive-eslint-disable"
-
 type unicornNoAbusiveEslintDisable struct{}
 
-func (unicornNoAbusiveEslintDisable) Name() string { return unicornNoAbusiveEslintDisableRule }
+func (unicornNoAbusiveEslintDisable) Name() string { return ruleOfBareDirectives }
 func (unicornNoAbusiveEslintDisable) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindSourceFile}
 }
 func (unicornNoAbusiveEslintDisable) Check(ctx *Context, node *shimast.Node) {
-  if ctx.File == nil {
-    return
-  }
   src := ctx.File.Text()
   forEachFileComment(ctx, func(_ shimast.Kind, start, end int) {
     directive, ok := parseLintDirectiveComment(src[start:end])

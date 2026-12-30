@@ -1,6 +1,8 @@
 package linthost
 
 import (
+  "path"
+  "slices"
   "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
@@ -8,7 +10,12 @@ import (
 
 // onlyExportComponents enforces React Fast Refresh's module boundary rule:
 // files that export React components should not also export non-components.
-// Ported from eslint-plugin-react-refresh's only-export-components rule.
+// Ported from the only-export-components rule of eslint-plugin-react-refresh
+// 0.5.8 (MIT).
+// https://github.com/ArnaudBarre/eslint-plugin-react-refresh
+//
+// Upstream also reports a namespace of types alone. The compiler emits nothing
+// for one, so it stands beside a component here.
 type onlyExportComponents struct{ optionsRule }
 
 type onlyExportComponentsOptions struct {
@@ -59,14 +66,7 @@ func (onlyExportComponents) Visits() []shimast.Kind {
 var onlyExportComponentsOptionsCache = newJSONOptionsCache[onlyExportComponentsOptions](nil)
 
 func (onlyExportComponents) Check(ctx *Context, node *shimast.Node) {
-  if ctx.File == nil || node == nil || node.Kind != shimast.KindSourceFile {
-    return
-  }
-
-  options, err := onlyExportComponentsOptionsCache.getForContext(ctx)
-  if err != nil {
-    return
-  }
+  options, _ := onlyExportComponentsOptionsCache.getForContext(ctx)
   if !shouldScanReactRefreshFile(string(ctx.File.FileName()), options.CheckJS) {
     return
   }
@@ -111,48 +111,54 @@ func shouldScanReactRefreshFile(fileName string, checkJS bool) bool {
     strings.Contains(fileName, ".stories.") {
     return false
   }
-  return strings.HasSuffix(fileName, ".tsx") ||
-    strings.HasSuffix(fileName, ".jsx") ||
-    (checkJS && strings.HasSuffix(fileName, ".js"))
+  // The compiler reads an extension in any case, `App.TSX` like `App.tsx`.
+  extension := strings.ToLower(path.Ext(fileName))
+  return extension == ".tsx" || extension == ".jsx" || reactRefreshRequiresReactImport(fileName, checkJS)
 }
 
 func reactRefreshRequiresReactImport(fileName string, checkJS bool) bool {
-  return checkJS && strings.HasSuffix(fileName, ".js")
+  return checkJS && strings.ToLower(path.Ext(fileName)) == ".js"
 }
 
 func (s *reactRefreshScan) handleStatement(stmt *shimast.Node) {
-  if stmt == nil {
+  exported := hasModifier(stmt, shimast.KindExportKeyword)
+  if exported && hasModifier(stmt, shimast.KindDeclareKeyword) {
+    // An ambient declaration exports nothing at run time.
     return
   }
   switch stmt.Kind {
   case shimast.KindImportDeclaration:
-    decl := stmt.AsImportDeclaration()
-    s.reactIsInScope = s.reactIsInScope ||
-      decl != nil && stringLiteralText(decl.ModuleSpecifier) == "react"
+    s.reactIsInScope = s.reactIsInScope || stringLiteralText(stmt.ModuleSpecifier()) == "react"
 
   case shimast.KindExportDeclaration:
     s.handleExportDeclaration(stmt)
 
   case shimast.KindExportAssignment:
-    assignment := stmt.AsExportAssignment()
-    if assignment == nil || assignment.IsExportEquals || assignment.Expression == nil {
-      return
+    if assignment := stmt.AsExportAssignment(); !assignment.IsExportEquals {
+      s.hasExports = true
+      s.handleDefaultExportExpression(assignment.Expression, stmt)
     }
-    s.hasExports = true
-    s.handleDefaultExportExpression(assignment.Expression, stmt)
 
   case shimast.KindVariableStatement:
-    if hasModifier(stmt, shimast.KindExportKeyword) {
+    if exported {
       s.hasExports = true
-      s.handleVariableStatement(stmt)
-      return
     }
-    s.collectLocalVariableComponents(stmt)
+    for _, declaration := range variableDeclarations(stmt) {
+      if exported {
+        s.handleExportVariable(declaration)
+      } else if s.isLocalComponent(declaration) {
+        s.localComponents = append(s.localComponents, declaration.Name())
+      }
+    }
 
   case shimast.KindFunctionDeclaration:
-    if hasModifier(stmt, shimast.KindExportKeyword) {
+    if stmt.Body() == nil {
+      // An overload has no code of its own.
+      return
+    }
+    if exported {
       s.hasExports = true
-      s.handleFunctionDeclaration(stmt)
+      s.handleExportFunction(stmt, stmt)
       return
     }
     if isReactRefreshComponentName(identifierText(stmt.Name())) {
@@ -160,23 +166,47 @@ func (s *reactRefreshScan) handleStatement(stmt *shimast.Node) {
     }
 
   case shimast.KindClassDeclaration:
-    if hasModifier(stmt, shimast.KindExportKeyword) {
+    if exported {
       s.hasExports = true
-      s.handleClassDeclaration(stmt)
+      s.handleExportClass(stmt)
     }
 
   case shimast.KindEnumDeclaration:
-    // An enum is a value at runtime, and never a component.
-    if hasModifier(stmt, shimast.KindExportKeyword) && !hasModifier(stmt, shimast.KindDeclareKeyword) {
+    // An enum is a value at run time, and never a component.
+    if exported {
+      s.hasExports = true
+      s.nonComponentExports = append(s.nonComponentExports, stmt.Name())
+    }
+
+  case shimast.KindModuleDeclaration:
+    if exported && namespaceHoldsCode(stmt) {
       s.hasExports = true
       s.nonComponentExports = append(s.nonComponentExports, stmt.Name())
     }
   }
 }
 
+// namespaceHoldsCode reports whether a namespace is an object at run time. One
+// of types and of names for the inside is not, as the compiler's
+// GetModuleInstanceState decides.
+func namespaceHoldsCode(namespace *shimast.Node) bool {
+  block, _ := moduleBlockOf(namespace)
+  return block != nil && slices.ContainsFunc(block.Statements.Nodes, func(stmt *shimast.Node) bool {
+    switch stmt.Kind {
+    case shimast.KindInterfaceDeclaration, shimast.KindTypeAliasDeclaration:
+      return false
+    case shimast.KindImportEqualsDeclaration:
+      return hasModifier(stmt, shimast.KindExportKeyword)
+    case shimast.KindModuleDeclaration:
+      return namespaceHoldsCode(stmt)
+    }
+    return true
+  })
+}
+
 func (s *reactRefreshScan) handleExportDeclaration(node *shimast.Node) {
   decl := node.AsExportDeclaration()
-  if decl == nil || decl.IsTypeOnly {
+  if decl.IsTypeOnly {
     return
   }
   s.hasExports = true
@@ -187,121 +217,108 @@ func (s *reactRefreshScan) handleExportDeclaration(node *shimast.Node) {
   if decl.ExportClause.Kind != shimast.KindNamedExports {
     return
   }
-  named := decl.ExportClause.AsNamedExports()
-  if named == nil || named.Elements == nil {
-    return
-  }
-  for _, el := range named.Elements.Nodes {
-    spec := el.AsExportSpecifier()
-    if spec == nil || spec.IsTypeOnly {
-      continue
-    }
-    exported := spec.Name()
-    if identifierText(exported) == "default" && spec.PropertyName != nil {
-      exported = spec.PropertyName
-    }
-    s.handleExportIdentifier(exported, nil)
-  }
-}
-
-func (s *reactRefreshScan) handleVariableStatement(node *shimast.Node) {
-  stmt := node.AsVariableStatement()
-  if stmt == nil || stmt.DeclarationList == nil {
-    return
-  }
-  list := stmt.DeclarationList.AsVariableDeclarationList()
-  if list == nil || list.Declarations == nil {
-    return
-  }
-  for _, declNode := range list.Declarations.Nodes {
-    decl := declNode.AsVariableDeclaration()
-    if decl == nil {
-      continue
-    }
-    if decl.Initializer == nil {
-      s.nonComponentExports = append(s.nonComponentExports, decl.Name())
-      continue
-    }
-    s.handleExportIdentifier(decl.Name(), decl.Initializer)
-  }
-}
-
-func (s *reactRefreshScan) collectLocalVariableComponents(node *shimast.Node) {
-  stmt := node.AsVariableStatement()
-  if stmt == nil || stmt.DeclarationList == nil {
-    return
-  }
-  list := stmt.DeclarationList.AsVariableDeclarationList()
-  if list == nil || list.Declarations == nil {
-    return
-  }
-  for _, declNode := range list.Declarations.Nodes {
-    decl := declNode.AsVariableDeclaration()
-    if decl == nil || decl.Initializer == nil || !isReactRefreshComponentName(identifierText(decl.Name())) {
-      continue
-    }
-    if s.isExpressionReactComponent(decl.Initializer) != reactComponentExpressionNo {
-      s.localComponents = append(s.localComponents, decl.Name())
+  for _, element := range decl.ExportClause.Elements() {
+    if !element.IsTypeOnly() {
+      s.handleExportSpecifier(element, decl.ModuleSpecifier == nil)
     }
   }
 }
 
-func (s *reactRefreshScan) handleFunctionDeclaration(node *shimast.Node) {
-  name := node.Name()
+// handleExportSpecifier judges one name of an export list. isLocal tells that
+// the list has no source, so that the file itself declares the name: a class or
+// a variable then goes by what it is, and everything else by its name.
+func (s *reactRefreshScan) handleExportSpecifier(specifier *shimast.Node, isLocal bool) {
+  exported, local := specifier.Name(), specifier.PropertyName()
+  if local == nil {
+    local = exported
+  }
+  if identifierText(exported) == "default" {
+    exported = local
+  }
+  if isLocal {
+    if binding := lexicalScopesOf(s.ctx, specifier).bindingOf(local); binding != nil {
+      switch binding.declaration.Kind {
+      case shimast.KindClassDeclaration:
+        s.handleExportClass(binding.declaration)
+        return
+      case shimast.KindVariableDeclaration:
+        s.handleExportIdentifier(exported, binding.declaration.Initializer())
+        return
+      }
+    }
+  }
+  s.handleExportIdentifier(exported, nil)
+}
+
+func (s *reactRefreshScan) handleExportVariable(declaration *shimast.Node) {
+  if declaration.Initializer() == nil {
+    s.nonComponentExports = append(s.nonComponentExports, declaration.Name())
+    return
+  }
+  s.handleExportIdentifier(declaration.Name(), declaration.Initializer())
+}
+
+// isLocalComponent reports whether a variable that is not exported where it
+// stands holds a component.
+func (s *reactRefreshScan) isLocalComponent(declaration *shimast.Node) bool {
+  return declaration.Initializer() != nil &&
+    isReactRefreshComponentName(identifierText(declaration.Name())) &&
+    s.isExpressionReactComponent(declaration.Initializer()) != reactComponentExpressionNo
+}
+
+// handleExportFunction judges the function that exportNode exports.
+func (s *reactRefreshScan) handleExportFunction(function, exportNode *shimast.Node) {
+  if function.Name() == nil {
+    s.ctx.Report(exportNode, reactRefreshAnonymousMessage)
+    return
+  }
+  s.handleExportIdentifier(function.Name(), nil)
+}
+
+func (s *reactRefreshScan) handleExportClass(class *shimast.Node) {
+  name := class.Name()
   if name == nil {
-    s.ctx.Report(node, reactRefreshAnonymousMessage)
+    s.ctx.Report(class, reactRefreshAnonymousMessage)
     return
   }
-  s.handleExportIdentifier(name, nil)
-}
-
-func (s *reactRefreshScan) handleClassDeclaration(node *shimast.Node) {
-  name := node.Name()
-  if name == nil {
-    s.ctx.Report(node, reactRefreshAnonymousMessage)
-    return
-  }
-  if isReactRefreshComponentName(identifierText(name)) && classHasRenderMethod(node) {
+  if isReactRefreshComponentName(identifierText(name)) && classExtendsAnother(class) && classHasRenderMethod(class) {
     s.hasReactExport = true
     return
   }
   s.nonComponentExports = append(s.nonComponentExports, name)
 }
 
-func (s *reactRefreshScan) handleDefaultExportExpression(expr *shimast.Node, exportNode *shimast.Node) {
-  expr = skipReactRefreshTSWrapper(expr)
-  if expr == nil {
-    return
-  }
+func (s *reactRefreshScan) handleDefaultExportExpression(expr, exportNode *shimast.Node) {
+  expr = reactRefreshValue(expr)
   switch expr.Kind {
   case shimast.KindIdentifier:
     s.handleExportIdentifier(expr, nil)
-  case shimast.KindCallExpression:
-    switch result := s.isCallExpressionReactComponent(expr); result {
-    case reactComponentExpressionNo:
-      s.nonComponentExports = append(s.nonComponentExports, expr)
-    case reactComponentExpressionNeedName:
-      s.ctx.Report(exportNode, reactRefreshAnonymousMessage)
-    default:
-      s.hasReactExport = true
-    }
+    return
+  case shimast.KindFunctionExpression:
+    s.handleExportFunction(expr, exportNode)
+    return
   case shimast.KindArrowFunction:
     s.ctx.Report(exportNode, reactRefreshAnonymousMessage)
-  case shimast.KindFunctionDeclaration, shimast.KindFunctionExpression:
-    name := expr.Name()
-    if name == nil {
+    return
+  case shimast.KindCallExpression:
+    switch s.isCallExpressionReactComponent(expr) {
+    case reactComponentExpressionYes:
+      s.hasReactExport = true
+      return
+    case reactComponentExpressionNeedName:
       s.ctx.Report(exportNode, reactRefreshAnonymousMessage)
       return
     }
-    s.handleExportIdentifier(name, nil)
-  case shimast.KindClassDeclaration:
-    s.handleClassDeclaration(expr)
-  default:
-    s.nonComponentExports = append(s.nonComponentExports, expr)
   }
+  if s.options.AllowConstantExport && isReactRefreshConstantExpression(expr) {
+    return
+  }
+  s.nonComponentExports = append(s.nonComponentExports, expr)
 }
 
-func (s *reactRefreshScan) handleExportIdentifier(nameNode *shimast.Node, init *shimast.Node) {
+// handleExportIdentifier judges one exported name. Without a known value, which
+// init is nil for, the name alone decides.
+func (s *reactRefreshScan) handleExportIdentifier(nameNode, init *shimast.Node) {
   name := identifierText(nameNode)
   if name == "" {
     s.nonComponentExports = append(s.nonComponentExports, nameNode)
@@ -310,24 +327,19 @@ func (s *reactRefreshScan) handleExportIdentifier(nameNode *shimast.Node, init *
   if s.allowedExportNames[name] {
     return
   }
-  if init == nil {
-    if isReactRefreshComponentName(name) {
-      s.hasReactExport = true
+  isComponent := isReactRefreshComponentName(name)
+  if init != nil {
+    init = reactRefreshValue(init)
+    if s.options.AllowConstantExport && isReactRefreshConstantExpression(init) {
       return
     }
-    s.nonComponentExports = append(s.nonComponentExports, nameNode)
-    return
+    if isCreateContextCall(init) {
+      s.reactContextExports = append(s.reactContextExports, nameNode)
+      return
+    }
+    isComponent = isComponent && s.isExpressionReactComponent(init) != reactComponentExpressionNo
   }
-
-  init = skipReactRefreshTSWrapper(init)
-  if s.options.AllowConstantExport && isReactRefreshConstantExpression(init) {
-    return
-  }
-  if isCreateContextCall(init) {
-    s.reactContextExports = append(s.reactContextExports, nameNode)
-    return
-  }
-  if isReactRefreshComponentName(name) && s.isExpressionReactComponent(init) != reactComponentExpressionNo {
+  if isComponent {
     s.hasReactExport = true
     return
   }
@@ -379,51 +391,31 @@ func isReactRefreshComponentName(name string) bool {
   return true
 }
 
-func skipReactRefreshTSWrapper(node *shimast.Node) *shimast.Node {
-  for node != nil {
-    switch node.Kind {
-    case shimast.KindParenthesizedExpression,
-      shimast.KindAsExpression,
-      shimast.KindSatisfiesExpression,
-      shimast.KindNonNullExpression,
-      shimast.KindTypeAssertionExpression:
-      next := node.Expression()
-      if next == nil {
-        return node
-      }
-      node = next
-    default:
-      return node
-    }
+// reactRefreshValue returns the expression below its parentheses and below what
+// only the type checker reads, such as `a as B`, `a!` or `a<B>`.
+func reactRefreshValue(node *shimast.Node) *shimast.Node {
+  node = unwrapReferenceExpression(node)
+  for node.Kind == shimast.KindExpressionWithTypeArguments {
+    node = unwrapReferenceExpression(node.Expression())
   }
-  return nil
+  return node
 }
 
 func (s *reactRefreshScan) isExpressionReactComponent(node *shimast.Node) reactComponentExpressionResult {
-  node = skipReactRefreshTSWrapper(node)
-  if node == nil {
-    return reactComponentExpressionNo
-  }
+  node = reactRefreshValue(node)
   switch node.Kind {
   case shimast.KindIdentifier:
-    if isReactRefreshComponentName(identifierText(node)) {
-      return reactComponentExpressionYes
-    }
-  case shimast.KindArrowFunction:
-    return reactComponentExpressionNeedName
-  case shimast.KindFunctionExpression:
-    name := identifierText(node.Name())
-    if name == "" {
-      return reactComponentExpressionNeedName
-    }
-    if isReactRefreshComponentName(name) {
-      return reactComponentExpressionYes
-    }
-  case shimast.KindConditionalExpression:
-    expr := node.AsConditionalExpression()
-    if expr == nil {
+    return namedReactComponent(node)
+  case shimast.KindPropertyAccessExpression:
+    return namedReactComponent(node.Name())
+  case shimast.KindArrowFunction, shimast.KindFunctionExpression:
+    // React hands a component its props and at most a ref.
+    if len(node.Parameters()) > 2 {
       return reactComponentExpressionNo
     }
+    return functionReactComponent(node)
+  case shimast.KindConditionalExpression:
+    expr := node.AsConditionalExpression()
     left := s.isExpressionReactComponent(expr.WhenTrue)
     right := s.isExpressionReactComponent(expr.WhenFalse)
     if left == reactComponentExpressionNo || right == reactComponentExpressionNo {
@@ -443,6 +435,22 @@ func (s *reactRefreshScan) isExpressionReactComponent(node *shimast.Node) reactC
   return reactComponentExpressionNo
 }
 
+// namedReactComponent judges a value by the name it is read under.
+func namedReactComponent(name *shimast.Node) reactComponentExpressionResult {
+  if isReactRefreshComponentName(identifierText(name)) {
+    return reactComponentExpressionYes
+  }
+  return reactComponentExpressionNo
+}
+
+// functionReactComponent judges a function expression by its own name.
+func functionReactComponent(function *shimast.Node) reactComponentExpressionResult {
+  if function.Kind == shimast.KindArrowFunction || function.Name() == nil {
+    return reactComponentExpressionNeedName
+  }
+  return namedReactComponent(function.Name())
+}
+
 func (s *reactRefreshScan) isCallExpressionReactComponent(node *shimast.Node) reactComponentExpressionResult {
   hoc := s.hocName(node)
   if !s.validHOCs[hoc] {
@@ -451,139 +459,93 @@ func (s *reactRefreshScan) isCallExpressionReactComponent(node *shimast.Node) re
   if hoc != "memo" && hoc != "forwardRef" {
     return reactComponentExpressionYes
   }
-  call := node.AsCallExpression()
-  if call == nil || call.Arguments == nil || len(call.Arguments.Nodes) == 0 {
+  arguments := node.Arguments()
+  if len(arguments) == 0 {
     return reactComponentExpressionNo
   }
-  arg := skipReactRefreshTSWrapper(call.Arguments.Nodes[0])
-  if arg == nil {
-    return reactComponentExpressionNo
-  }
-  switch arg.Kind {
+  component := reactRefreshValue(arguments[0])
+  switch component.Kind {
   case shimast.KindIdentifier:
-    if isReactRefreshComponentName(identifierText(arg)) {
-      return reactComponentExpressionYes
-    }
-  case shimast.KindFunctionExpression:
-    name := identifierText(arg.Name())
-    if name == "" {
-      return reactComponentExpressionNeedName
-    }
-    if isReactRefreshComponentName(name) {
-      return reactComponentExpressionYes
-    }
-  case shimast.KindArrowFunction:
-    return reactComponentExpressionNeedName
+    return namedReactComponent(component)
+  case shimast.KindArrowFunction, shimast.KindFunctionExpression:
+    return functionReactComponent(component)
   case shimast.KindCallExpression:
-    return s.isCallExpressionReactComponent(arg)
+    return s.isCallExpressionReactComponent(component)
   }
   return reactComponentExpressionNo
 }
 
+// hocName returns the name of the wrapper that a call or a tagged template
+// applies, also through further calls, as in `connect(a)(B)`. Of a member, as
+// in `styled.b`, the object gives the name unless the property names a wrapper.
 func (s *reactRefreshScan) hocName(node *shimast.Node) string {
-  node = skipReactRefreshTSWrapper(node)
-  if node == nil {
-    return ""
-  }
   var callee *shimast.Node
-  switch node.Kind {
-  case shimast.KindCallExpression:
-    call := node.AsCallExpression()
-    if call != nil {
-      callee = call.Expression
-    }
-  case shimast.KindTaggedTemplateExpression:
-    tagged := node.AsTaggedTemplateExpression()
-    if tagged != nil {
-      callee = tagged.Tag
-    }
-  default:
-    return ""
+  if node.Kind == shimast.KindTaggedTemplateExpression {
+    callee = node.AsTaggedTemplateExpression().Tag
+  } else {
+    callee = node.Expression()
   }
-  return s.calleeHOCName(callee)
-}
-
-func (s *reactRefreshScan) calleeHOCName(node *shimast.Node) string {
-  node = skipReactRefreshTSWrapper(node)
-  if node == nil {
-    return ""
-  }
-  switch node.Kind {
-  case shimast.KindIdentifier:
-    return identifierText(node)
+  callee = reactRefreshValue(callee)
+  switch callee.Kind {
   case shimast.KindCallExpression:
-    return s.hocName(node)
+    return s.hocName(callee)
   case shimast.KindPropertyAccessExpression:
-    access := node.AsPropertyAccessExpression()
-    if access == nil {
-      return ""
-    }
-    property := identifierText(access.Name())
-    if s.validHOCs[property] {
+    if property := identifierText(callee.Name()); s.validHOCs[property] {
       return property
     }
-    object := identifierText(access.Expression)
-    if s.validHOCs[object] {
-      return object
+    object := reactRefreshValue(callee.Expression())
+    if object.Kind == shimast.KindCallExpression {
+      return s.hocName(object)
     }
-    if access.Expression != nil && access.Expression.Kind == shimast.KindCallExpression {
-      return s.hocName(access.Expression)
-    }
+    return identifierText(object)
   }
-  return ""
+  return identifierText(callee)
 }
 
+// isReactRefreshConstantExpression reports whether an expression without
+// wrappers is a literal, a template or the result of an operator. `&&`, `||`,
+// `??` and the comma hand on the value of an operand, and an assignment or an
+// update writes, so none of these counts.
 func isReactRefreshConstantExpression(node *shimast.Node) bool {
-  node = skipReactRefreshTSWrapper(node)
-  if node == nil {
-    return false
-  }
   switch node.Kind {
   case shimast.KindStringLiteral,
     shimast.KindNumericLiteral,
     shimast.KindBigIntLiteral,
+    shimast.KindRegularExpressionLiteral,
     shimast.KindNoSubstitutionTemplateLiteral,
+    shimast.KindTemplateExpression,
     shimast.KindTrueKeyword,
     shimast.KindFalseKeyword,
     shimast.KindNullKeyword,
-    shimast.KindPrefixUnaryExpression,
-    shimast.KindTemplateExpression,
-    shimast.KindBinaryExpression:
+    shimast.KindTypeOfExpression,
+    shimast.KindVoidExpression,
+    shimast.KindDeleteExpression:
     return true
+  case shimast.KindPrefixUnaryExpression:
+    return updateOperand(node) == nil
+  case shimast.KindBinaryExpression:
+    return isCalculatingOperator(node.AsBinaryExpression().OperatorToken.Kind)
   }
   return false
 }
 
+// isCreateContextCall reports whether an expression without wrappers calls
+// `createContext`, also as a member.
 func isCreateContextCall(node *shimast.Node) bool {
-  node = skipReactRefreshTSWrapper(node)
-  if node == nil || node.Kind != shimast.KindCallExpression {
+  if node.Kind != shimast.KindCallExpression {
     return false
   }
-  call := node.AsCallExpression()
-  if call == nil {
-    return false
-  }
-  callee := skipReactRefreshTSWrapper(call.Expression)
-  if callee != nil && callee.Kind == shimast.KindPropertyAccessExpression {
+  callee := reactRefreshValue(node.Expression())
+  if callee.Kind == shimast.KindPropertyAccessExpression {
     callee = callee.Name()
   }
   return identifierText(callee) == "createContext"
 }
 
-func classHasRenderMethod(node *shimast.Node) bool {
-  class := node.AsClassDeclaration()
-  if class == nil || class.Members == nil {
-    return false
-  }
-  for _, member := range class.Members.Nodes {
-    if member == nil || member.Kind != shimast.KindMethodDeclaration {
-      continue
-    }
-    if identifierText(member.Name()) == "render" {
-      return true
-    }
-  }
-  return false
+func classHasRenderMethod(class *shimast.Node) bool {
+  return slices.ContainsFunc(classMembers(class), func(member *shimast.Node) bool {
+    return member.Kind == shimast.KindMethodDeclaration && identifierText(member.Name()) == "render"
+  })
 }
 
 func init() {

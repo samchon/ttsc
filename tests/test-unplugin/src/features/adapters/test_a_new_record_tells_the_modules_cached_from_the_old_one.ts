@@ -261,7 +261,10 @@ export async function test_a_new_record_tells_the_modules_cached_from_the_old_on
       "a matcher that cannot answer",
     );
 
-    const environment = { ...without, environmentInputs: { MODE: "other" } };
+    const environment = {
+      ...without,
+      environmentInputs: { MODE: "0".repeat(64) },
+    };
     assert.deepEqual(await tell(without, environment), modules);
     assert.deepEqual(await tell({ ...without, told: true }, environment), []);
 

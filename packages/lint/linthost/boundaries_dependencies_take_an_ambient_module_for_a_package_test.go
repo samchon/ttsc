@@ -14,7 +14,7 @@ import "testing"
 //  3. Require only the file under a policy on the element, and only the package
 //     under a policy on external sources.
 //
-// @evidence contracts/testing.md#behavioral-verification The rule runs with the checker of a real Program and returns its findings.
+// @evidence contracts/testing.md#behavioral-verification The rule runs over a real Program and returns its findings.
 // @evidence contracts/testing.md#independent-expectations TypeScript documents an ambient module as the description of code that lies elsewhere, and the folder of each file decides its element.
 // @evidence contracts/testing.md#distinguishing-cases Both imports resolve to a declaration in the same folder, one by an ambient module and one by a file, and each policy reports exactly one.
 // @evidence contracts/testing.md#execution-ownership runBoundaryRuleProgram loads the authored files into a Program in the lint Go process.
@@ -27,14 +27,16 @@ void [sale, price];
     {`"policies":[{"from":"app","disallow":"types"}]`, `"../types/price"`},
     {`"checkAllOrigins":true,"policies":[{"from":"app","disallow":{"to":{"origin":"external","source":"legacy-shop"}}}]`, `"legacy-shop"`},
   } {
-    findings := runBoundaryRuleProgram(t, "boundaries/dependencies", "src/app/main.ts", source, `{
-      "elements":[{"type":"app","pattern":"src/app/**"},{"type":"types","pattern":"src/types/**"}],
-      "default":"allow",
-      `+scenario.policies+`
-    }`, map[string]string{
-      "src/types/shop.d.ts": `declare module "legacy-shop" { export const sale: number; }`,
-      "src/types/price.ts":  "export const price = 1;",
-    }, map[string]any{"module": "ESNext", "moduleResolution": "Bundler"})
-    assertBoundaryFindingTexts(t, source, findings, scenario.want)
+    t.Run(scenario.want, func(t *testing.T) {
+      findings := runBoundaryRuleProgram(t, "boundaries/dependencies", "src/app/main.ts", source, `{
+        "elements":[{"type":"app","pattern":"src/app/**"},{"type":"types","pattern":"src/types/**"}],
+        "default":"allow",
+        `+scenario.policies+`
+      }`, map[string]string{
+        "src/types/shop.d.ts": `declare module "legacy-shop" { export const sale: number; }`,
+        "src/types/price.ts":  "export const price = 1;",
+      }, map[string]any{"module": "ESNext", "moduleResolution": "Bundler"})
+      assertBoundaryFindingTexts(t, source, findings, scenario.want)
+    })
   }
 }

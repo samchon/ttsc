@@ -1,47 +1,52 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { setFlagsFromString } from "node:v8";
-import { runInNewContext } from "node:vm";
+import { isMainThread } from "node:worker_threads";
 
 import { SourceImports } from "../../../../../packages/ttsc/src/compiler/internal/input/SourceImports";
+import { detachText } from "../../../../../packages/ttsc/src/internal/detachText";
 import { InstalledNames } from "../../../../../packages/ttsc/src/launcher/internal/watch/InstalledNames";
-import { SilentImportScan } from "../../../../../packages/ttsc/src/launcher/internal/watch/SilentImportScan";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { runCoverageCase } from "../../../../utils/src/internal/runCoverageCase";
+import { countCalls } from "../../internal/countCalls";
 
 /**
  * Verifies the names a watch keeps of its sources and of installed declarations
  * do not keep the texts they were read from.
  *
  * What a match takes from a text refers into it, so one kept name held its
- * whole file in memory for as long as the watch ran.
+ * whole file in memory for as long as the watch ran. A path the runtime joined
+ * refers to every folder it was joined of (samchon/ttsc#2903).
  *
- * 1. Write one large text for each form of name that is kept.
- * 2. Read all of them, keep the names and collect garbage: the heap grew by less
- *    than half of one text.
- * 3. Read a source with many relative imports: each located name takes less than
- *    twice its characters, since a path the runtime joined refers to every
- *    folder it was joined of (samchon/ttsc#2903).
- * 4. Scan a checked source with 1,000 imports. Stop checking it and require all
- *    names, then resume checking and require the original retention limit again
- *    (samchon/ttsc#2895, samchon/ttsc#3069).
+ * 1. Copy a part, and require the copy to come from bytes of its own.
+ * 2. Read each form of name that is kept, and require every kept name to be what
+ *    the copy returned. Names read without a copy have to fail the same check.
+ * 3. Count the copies the readers make on their own.
  *
- * @evidence contracts/testing.md#behavioral-verification The production readers take real files, and the heap of the engine is measured while their answers are held.
- * @evidence contracts/testing.md#independent-expectations The names are written out by hand, and the limits follow from the size of one text and from the length of one path.
- * @evidence contracts/testing.md#distinguishing-cases A binding, an import for effects, a relative one, both references, a JSX runtime and installed names of three lengths each have a text of their own, so any one that stays exceeds the limit.
- * @evidence contracts/testing.md#execution-ownership In-process over one test-owned folder; nothing else runs between the two measurements, and nothing is started.
+ * @evidence contracts/testing.md#behavioral-verification The production readers take real files. A copy that marks its result shows which kept text it made.
+ * @evidence contracts/testing.md#independent-expectations The names are written out by hand, and each kept one owes one copy.
+ * @evidence contracts/testing.md#distinguishing-cases A binding, an import for effects, a relative one, both references, a JSX runtime and installed names of three lengths are separate kept names. The same check refuses the names of a reader that copies nothing.
+ * @evidence contracts/testing.md#execution-ownership A fresh worker counts the copies over one test-owned folder; nothing is started, and no verdict depends on the memory of the process.
  */
-export function test_names_read_from_a_text_do_not_keep_the_text(): void {
+export async function test_names_read_from_a_text_do_not_keep_the_text(): Promise<void> {
+  if (isMainThread) return runCoverageCase(import.meta.url);
   const root = TestProject.tmpdir("ttsc-kept-names-");
-  const filler = `${"x".repeat(127)}\n`.repeat(SIZE / 128);
   const write = (location: string, text: string): string => {
     const file = path.join(root, location);
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, `${text}\n${filler}`);
+    fs.writeFileSync(file, `${text}\n`);
     return file;
   };
 
   // 1.
+  assert.equal(detachText("a-näme"), "a-näme");
+  assert.equal(
+    detachText("part", () => Buffer.from("its bytes")),
+    "its bytes",
+    "the copy still refers to the text",
+  );
+
+  // 2.
   const sources = [
     'import a from "@scope/a-bound-package";',
     'import "@scope/a-package-for-effects";',
@@ -50,114 +55,64 @@ export function test_names_read_from_a_text_do_not_keep_the_text(): void {
     '/// <reference path="./a/referenced/file.d.ts" />',
     "/** @jsxImportSource @scope/a-jsx-runtime */",
   ].map((text, index) => write(`source-${index}.ts`, text));
-  // The engine lowers short and long names in different ways.
   const installed = new Map(
     INSTALLED.map((name, index) => [
       `member-${index}`,
       write(`node_modules/dep/${index}.d.ts`, `export * from "${name}";`),
     ]),
   );
-
-  // 2.
-  setFlagsFromString("--expose-gc");
-  const collect = runInNewContext("gc") as () => void;
-  const used = (): number => {
-    // The engine keeps the text of the last match until the next one.
-    /./.exec(".");
-    collect();
-    return process.memoryUsage().heapUsed;
+  /** Every name the readers keep, in the order of the files. */
+  const kept = (detach?: (part: string) => string): string[] => {
+    const names = new InstalledNames(detach);
+    names.among(["@scope/an-absent-package"], installed, () => "1");
+    return [
+      ...sources.flatMap((file) => {
+        const { bindings, directives, effects, jsx, references } =
+          SourceImports.read(file, undefined, detach);
+        return [
+          ...bindings,
+          ...effects,
+          ...(directives ?? []).map(({ name }) => name),
+          ...references,
+          ...(jsx?.standard ?? []),
+          ...(jsx?.dev ?? []),
+        ];
+      }),
+      ...[...names["texts"].values()].flatMap((text) => [...text.names]),
+    ];
   };
-  const ask = (names: InstalledNames): string[] => [
-    ...names.among(
-      [...INSTALLED, "@scope/an-absent-package"],
-      installed,
-      () => "1",
-    ),
+  const expected = [
+    "@scope/a-bound-package",
+    "@scope/a-package-for-effects",
+    path.join(root, "a/relative/module"),
+    "a-referenced-package",
+    "a-referenced-package",
+    path.join(root, "a/referenced/file.d.ts"),
+    path.join(root, "a/referenced/file.d.ts"),
+    "@scope/a-jsx-runtime/jsx-runtime",
+    "@scope/a-jsx-runtime/jsx-runtime",
+    "@scope/a-jsx-runtime/jsx-dev-runtime",
+    ...INSTALLED,
   ];
-  // Initialize the readers before measuring the objects each answer retains.
-  ask(new InstalledNames());
-  sources.forEach((file) => SourceImports.read(file));
-  const before = used();
-  const names = new InstalledNames();
-  const asked = ask(names);
-  const kept = sources.map((file) => SourceImports.read(file));
-  const grown = used() - before;
-  assert.ok(grown < SIZE / 2, `${grown} bytes stayed from source texts`);
-
-  // The names were still held when the heap was measured.
-  assert.deepEqual(asked, INSTALLED);
-  assert.deepEqual(
-    kept.flatMap(({ bindings, effects, references }) => [
-      ...bindings,
-      ...effects,
-      ...references,
-    ]),
-    [
-      "@scope/a-bound-package",
-      "@scope/a-package-for-effects",
-      path.join(root, "a/relative/module"),
-      "a-referenced-package",
-      path.join(root, "a/referenced/file.d.ts"),
-      "@scope/a-jsx-runtime/jsx-runtime",
-    ],
-  );
-  assert.deepEqual(ask(names), INSTALLED);
-
-  // 3.
-  const folder = path.join(root, "a-folder-of-its-own/".repeat(5));
-  const located = Array.from({ length: COUNT }, (_, index) => `at-${index}`);
-  fs.mkdirSync(folder, { recursive: true });
-  const importer = path.join(folder, "importer.ts");
-  fs.writeFileSync(
-    importer,
-    located.map((name) => `import "./${name}";\n`).join(""),
-  );
-  const length = path.join(folder, `at-${COUNT}`).length;
-  SourceImports.read(importer);
-  const start = used();
-  const { effects } = SourceImports.read(importer);
-  const each = (used() - start) / COUNT;
-  assert.ok(each < length * 2, `${each} bytes for ${length} characters`);
-  assert.deepEqual(
-    effects,
-    located.map((name) => path.join(folder, name)),
-  );
-
-  // 4.
-  const few = located.slice(0, 1_000);
-  const checked = path.join(folder, "checked.ts");
-  fs.writeFileSync(
-    checked,
-    few.map((name) => `import { a } from "./${name}";\n`).join(""),
-  );
-  const files = new Map([["checked", checked]]);
-  const scanned = (scan: SilentImportScan, unchecked: boolean): string =>
-    scan.read(
-      files,
-      () => "1",
-      () => unchecked,
+  const judge = (names: readonly string[]): void =>
+    assert.deepEqual(
+      names,
+      expected.map((name) => name + COPIED),
+      "a kept name refers to its text",
     );
-  const expected = few.map((name) => path.join(folder, name)).sort();
-  const warm = new SilentImportScan();
-  scanned(warm, false);
-  scanned(warm, true);
-  scanned(warm, false);
-  const scan = new SilentImportScan();
-  const empty = used();
-  assert.equal(scanned(scan, false), "");
-  const left = used() - empty;
-  assert.ok(
-    left < (few.length * length) / 2,
-    `${left} bytes stayed of ${few.length} imports`,
+  judge(kept((part) => part + COPIED));
+  assert.throws(
+    () => judge(kept((part) => part)),
+    /a kept name refers to its text/,
   );
-  assert.deepEqual(scanned(scan, true).split("\n"), expected);
-  assert.equal(scanned(scan, false), "");
-  const resumed = used() - empty;
-  assert.ok(
-    resumed < (few.length * length) / 2,
-    `${resumed} bytes stayed after checking resumed`,
-  );
-  assert.deepEqual(scanned(scan, true).split("\n"), expected);
+
+  // 3. A directive and a JSX runtime are each kept twice as one copy.
+  let read: string[] = [];
+  const copies = await countCalls("/detachText.ts", "detachText", () => {
+    read = kept();
+  });
+  assert.deepEqual(read, expected);
+  assert.equal(copies, expected.length - 3, "names kept without a copy");
 }
 
 /** What installed declarations import: a short, a middle and a long name. */
@@ -167,8 +122,5 @@ const INSTALLED = [
   "@a-scope-with-a-long-name/a-package-whose-name-is-longer-than-one-word",
 ];
 
-/** Length of one text. */
-const SIZE = 1 << 20;
-
-/** Relative imports of one source, enough to outweigh what else the heap holds. */
-const COUNT = 5_000;
+/** What the marking copy adds to a name. */
+const COPIED = "#copied";

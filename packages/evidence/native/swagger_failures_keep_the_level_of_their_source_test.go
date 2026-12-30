@@ -41,8 +41,7 @@ func TestSwaggerFailuresKeepTheLevelOfTheirSource(t *testing.T) {
       {"type":"swagger","file":"weak.json","severity":"warning"}
     ]}]}`)
     resolveGraphSeverities(&config, rule.SeverityError)
-    config.bridge, config.memory = bridge, memory
-    _, problems := loadSwaggerInventories(project.root, config)
+    _, problems := loadSwaggerInventories(project.root, config, evidenceSession{inputs: project.inputReader(), bridge: bridge, memory: memory})
     return problems
   }
   each := func(format string) string {
@@ -104,9 +103,9 @@ func TestSwaggerFailuresKeepTheLevelOfTheirSource(t *testing.T) {
   }
 
   const first, second = "https://first-user:first-password@one.invalid/schema?token=first-token", "https://second-user:second-password@two.invalid/schema?token=second-token"
-  config := swaggerCacheConfig(t, first, second)
-  config.bridge = ending("", "cannot fetch "+first+" nor "+second, errors.New("exit status 1"))
-  _, problems := loadSwaggerInventories(written.root, config)
+  _, problems := loadSwaggerInventories(written.root, swaggerCacheConfig(t, first, second), evidenceSession{
+    bridge: ending("", "cannot fetch "+first+" nor "+second, errors.New("exit status 1")),
+  })
   if len(problems) != 1 {
     t.Fatalf("want one diagnostic for the failed process, got %+v", problems)
   }

@@ -5,8 +5,8 @@ import (
   "testing"
 )
 
-// TestBehavioralWitnessAuditRejectsInvalidNonCanonicalCandidate checks every
-// candidate, including one that would lose canonical lexical selection.
+// TestBehavioralWitnessAuditRejectsInvalidNonCanonicalCandidate verifies the
+// audit judges every candidate, also one that the canonical order passes over.
 //
 //  1. Accept the authored valid Alpha record alone.
 //  2. Add later records with wrong identity, empty route, unsupported kind or invalid source addresses and require rejection.
@@ -25,11 +25,11 @@ func TestBehavioralWitnessAuditRejectsInvalidNonCanonicalCandidate(t *testing.T)
   }
   _, err := auditBehavioralWitnesses(public, candidates)
   if err == nil || !strings.Contains(err.Error(), "fixture/other") {
-    t.Fatalf("invalid non-canonical candidate was not rejected: %v", err)
+    t.Errorf("invalid non-canonical candidate was not rejected: %v", err)
   }
   valid := candidates["fixture/rule"][0]
   if _, err := auditBehavioralWitnesses(public, map[string][]behavioralWitness{"fixture/rule": {valid}}); err != nil {
-    t.Fatalf("valid canonical candidate rejected: %v", err)
+    t.Errorf("valid canonical candidate rejected: %v", err)
   }
   for _, mutate := range []func(*behavioralWitness){
     func(w *behavioralWitness) { w.Route = "" },
@@ -43,7 +43,7 @@ func TestBehavioralWitnessAuditRejectsInvalidNonCanonicalCandidate(t *testing.T)
     invalid.Route = "TestZulu"
     mutate(&invalid)
     if _, err := auditBehavioralWitnesses(public, map[string][]behavioralWitness{"fixture/rule": {valid, invalid}}); err == nil || !strings.Contains(err.Error(), "invalid witness records") {
-      t.Fatalf("invalid candidate accepted: %+v %v", invalid, err)
+      t.Errorf("invalid candidate accepted: %+v %v", invalid, err)
     }
   }
 }

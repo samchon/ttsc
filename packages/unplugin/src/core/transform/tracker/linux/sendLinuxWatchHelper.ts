@@ -40,7 +40,7 @@ export function sendLinuxWatchHelper(
   },
 ): boolean {
   const input = helper.child.stdin;
-  if (input === null || input.destroyed || !input.writable) return false;
+  if (!input || input.destroyed || !input.writable) return false;
   try {
     input.write(`${JSON.stringify(request)}\n`);
     return true;

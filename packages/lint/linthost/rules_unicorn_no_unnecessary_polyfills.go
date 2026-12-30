@@ -28,6 +28,7 @@ package linthost
 
 import (
   "encoding/json"
+  "errors"
   "fmt"
   "path/filepath"
   "strings"
@@ -55,42 +56,35 @@ func (unicornNoUnnecessaryPolyfills) Visits() []shimast.Kind {
 func (unicornNoUnnecessaryPolyfills) ReadsExternalState() bool { return true }
 
 type unicornNoUnnecessaryPolyfillsOptions struct {
-  Targets json.RawMessage `json:"targets"`
+  Targets json.RawMessage
 }
 
-var unicornNoUnnecessaryPolyfillsOptionsCache = newRuleOptionsCache(unicornNoUnnecessaryPolyfillsDecodeOptions)
+var unicornNoUnnecessaryPolyfillsOptionsCache = newRuleOptionsCache(func(raw json.RawMessage) (options unicornNoUnnecessaryPolyfillsOptions, err error) {
+  if err := readRuleObjectInAnyCase(optionsUnlessNull(raw), map[string]func(json.RawMessage) error{
+    "targets": func(raw json.RawMessage) error {
+      switch raw[0] {
+      case '"', '[', '{':
+        options.Targets = raw
+        return nil
+      }
+      return errors.New("a Browserslist query string, an array of queries, or a targets object")
+    },
+  }); err != nil {
+    refused := err.(*ruleOptionError)
+    switch {
+    case refused.unknown:
+      return options, fmt.Errorf("unicorn/no-unnecessary-polyfills options may contain only `targets`: json: unknown field %q", refused.name)
+    case refused.name == "":
+      return options, errors.New("unicorn/no-unnecessary-polyfills options must be an object")
+    }
+    return options, fmt.Errorf("unicorn/no-unnecessary-polyfills `targets` must be %w", refused.cause)
+  }
+  return options, nil
+})
 
 func (unicornNoUnnecessaryPolyfills) ValidateOptions(raw json.RawMessage) error {
   _, err := unicornNoUnnecessaryPolyfillsOptionsCache.get(raw)
   return err
-}
-
-// unicornNoUnnecessaryPolyfillsDecodeOptions enforces the upstream JSON
-// schema: one object whose only property is `targets`, itself a string,
-// array, or object.
-func unicornNoUnnecessaryPolyfillsDecodeOptions(raw json.RawMessage) (unicornNoUnnecessaryPolyfillsOptions, error) {
-  options := unicornNoUnnecessaryPolyfillsOptions{}
-  trimmed := strings.TrimSpace(string(raw))
-  if trimmed == "" || trimmed == "null" {
-    return options, nil
-  }
-  if trimmed[0] != '{' {
-    return options, fmt.Errorf("unicorn/no-unnecessary-polyfills options must be an object")
-  }
-  if err := decodeStrictJSON(raw, &options); err != nil {
-    return options, fmt.Errorf(
-      "unicorn/no-unnecessary-polyfills options may contain only `targets`: %w", err)
-  }
-  targets := strings.TrimSpace(string(options.Targets))
-  if targets == "" {
-    return options, nil
-  }
-  switch targets[0] {
-  case '"', '[', '{':
-    return options, nil
-  }
-  return options, fmt.Errorf(
-    "unicorn/no-unnecessary-polyfills `targets` must be a Browserslist query string, an array of queries, or a targets object")
 }
 
 func (unicornNoUnnecessaryPolyfills) Check(ctx *Context, node *shimast.Node) {
@@ -198,15 +192,7 @@ func unicornNoUnnecessaryPolyfillsSpecifier(node *shimast.Node) *shimast.Node {
     }
     // isStaticRequire: a plain, non-optional `require` call with exactly one
     // string-literal argument.
-    if !readsRequire(call.Expression) || call.QuestionDotToken != nil {
-      return nil
-    }
-    if len(call.Arguments.Nodes) != 1 {
-      return nil
-    }
-    if argument := call.Arguments.Nodes[0]; argument != nil && argument.Kind == shimast.KindStringLiteral {
-      return argument
-    }
+    return staticRequireStringLiteral(node)
   }
   return nil
 }
@@ -263,8 +249,7 @@ func unicornNoUnnecessaryPolyfillsFiles(ctx *Context, inputs ruleInputs) *browse
 func unicornNoUnnecessaryPolyfillsResolveSet(opts browserslistOpts, options unicornNoUnnecessaryPolyfillsOptions) (map[string]struct{}, bool) {
   var targets interface{}
   rawTargets := strings.TrimSpace(string(options.Targets))
-  switch {
-  case rawTargets == "" || rawTargets == "null" || rawTargets == `""`:
+  if rawTargets == "" || rawTargets == "null" || rawTargets == `""` {
     // Upstream asks whether the option is truthy, so an empty text is none.
     config, found, err := browserslistLoadConfig(opts)
     if err != nil {
@@ -284,28 +269,22 @@ func unicornNoUnnecessaryPolyfillsResolveSet(opts browserslistOpts, options unic
       }
       targets = engines
     }
-  case rawTargets[0] == '{':
-    parsed, err := browserslistParseOrderedJSON(options.Targets)
-    if err != nil {
-      return nil, false
-    }
+  } else {
+    // Decoding the options already refused what is not JSON.
+    parsed, _ := browserslistParseOrderedJSON(options.Targets)
     targets = parsed
-  default:
-    var queries []string
-    if rawTargets[0] == '"' {
-      var query string
-      if err := json.Unmarshal(options.Targets, &query); err != nil {
+    if _, isObject := parsed.(*browserslistOrderedObject); !isObject {
+      // Browserslist throws on a list that holds anything but texts.
+      queries, valid := browserslistQueryList(parsed)
+      if !valid {
         return nil, false
       }
-      queries = []string{query}
-    } else if err := json.Unmarshal(options.Targets, &queries); err != nil {
-      return nil, false
+      resolved, err := browserslistResolve(queries, true, opts)
+      if err != nil {
+        return nil, false
+      }
+      targets = unicornNoUnnecessaryPolyfillsBrowserList(resolved)
     }
-    resolved, err := browserslistResolve(queries, true, opts)
-    if err != nil {
-      return nil, false
-    }
-    targets = unicornNoUnnecessaryPolyfillsBrowserList(resolved)
   }
 
   // core-js-compat resolves a `browsers` query itself, from the current

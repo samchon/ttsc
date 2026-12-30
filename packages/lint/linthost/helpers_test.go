@@ -203,24 +203,6 @@ func findingRules(findings []*Finding) []string {
   return names
 }
 
-// requireNoAmbientInstall skips the case when a `node_modules` above the
-// fixture already installs `pkg`.
-//
-// The negative resolutions assert that a project answers with nothing, and the
-// walk they exercise climbs to the filesystem root by design, exactly as Node's
-// does. A stray install above the system temp directory would answer for the
-// project the case deliberately left empty, and the failure would read as a
-// defect in the resolution rather than as pollution outside the tree. The probe
-// anchors one level above `root`, so it inspects the ambient ancestry only and
-// never the fixture.
-func requireNoAmbientInstall(t *testing.T, root, pkg string) {
-  t.Helper()
-  probe := filepath.Join(filepath.Dir(root), "ambient-probe-anchor")
-  if found := nodePackageManifestFrom(probe, pkg); found != "" {
-    t.Skipf("an ambient %s install at %s answers above the fixture", pkg, found)
-  }
-}
-
 // seedProjectTtsc materializes the `ttsc` install a project-anchored launcher
 // resolution walks to, under `root`'s node_modules, and returns the launcher
 // path it should produce. Only the manifest and `lib/launcher/ttsx.js` matter;
@@ -431,14 +413,18 @@ func seedLintRules(t *testing.T, root string, rules map[string]string) {
   seedLintConfig(t, root, map[string]any{"rules": rules})
 }
 
+// The assertions below report a difference and return, so that a table goes on
+// with its other rows. Only a failed setup ends a test.
+
 func assertFileText(t *testing.T, file string, expected string) {
   t.Helper()
   got, err := os.ReadFile(file)
   if err != nil {
-    t.Fatalf("ReadFile(%s): %v", file, err)
+    t.Errorf("ReadFile(%s): %v", file, err)
+    return
   }
   if string(got) != expected {
-    t.Fatalf("%s text mismatch:\nwant %q\ngot  %q", file, expected, string(got))
+    t.Errorf("%s text mismatch:\nwant %q\ngot  %q", file, expected, string(got))
   }
 }
 
@@ -465,13 +451,7 @@ func lintTestFileURI(t *testing.T, file string) string {
 // 3. Compare the rewritten source exactly.
 func assertFixSnapshot(t *testing.T, ruleName, source, expected string) {
   t.Helper()
-  got, fixed := runFixSnapshot(t, ruleName, source)
-  if fixed == 0 {
-    t.Fatalf("%s: expected at least one applied fix", ruleName)
-  }
-  if got != expected {
-    t.Fatalf("%s fixed source mismatch:\nwant %q\ngot  %q", ruleName, expected, got)
-  }
+  assertFixSnapshotFile(t, ruleName, "main.ts", source, expected)
 }
 
 // assertFixSnapshotFile is assertFixSnapshot with a caller-selected source
@@ -482,10 +462,11 @@ func assertFixSnapshotFile(t *testing.T, ruleName, fileName, source, expected st
   t.Helper()
   got, fixed := runFixSnapshotFile(t, ruleName, fileName, source)
   if fixed == 0 {
-    t.Fatalf("%s: expected at least one applied fix", ruleName)
+    t.Errorf("%s: expected at least one applied fix in %q", ruleName, source)
+    return
   }
   if got != expected {
-    t.Fatalf("%s fixed source mismatch for %s:\nwant %q\ngot  %q", ruleName, fileName, expected, got)
+    t.Errorf("%s fixed source mismatch for %s:\nwant %q\ngot  %q", ruleName, fileName, expected, got)
   }
 }
 
@@ -494,10 +475,10 @@ func assertNoFixSnapshot(t *testing.T, ruleName, source string) {
   t.Helper()
   got, fixed := runFixSnapshot(t, ruleName, source)
   if fixed != 0 {
-    t.Fatalf("%s: expected no applied fixes, got %d", ruleName, fixed)
+    t.Errorf("%s: expected no applied fixes in %q, got %d", ruleName, source, fixed)
   }
   if got != source {
-    t.Fatalf("%s source should remain unchanged:\nwant %q\ngot  %q", ruleName, source, got)
+    t.Errorf("%s source should remain unchanged:\nwant %q\ngot  %q", ruleName, source, got)
   }
 }
 
@@ -520,43 +501,48 @@ func assertSuggestionSnapshot(t *testing.T, ruleName, source, title, expected st
   t.Helper()
   _, _, findings := runRuleFindingsSnapshot(t, ruleName, source, nil)
   if len(findings) != 1 {
-    t.Fatalf("%s: findings = %d, want 1 (%+v)", ruleName, len(findings), findings)
+    t.Errorf("%s: findings of %q = %d, want 1 (%+v)", ruleName, source, len(findings), findings)
+    return
   }
   finding := findings[0]
   if len(finding.Fix) != 0 {
-    t.Fatalf("%s: automatic fix must stay withheld, got %+v", ruleName, finding.Fix)
-  }
-  if len(finding.Suggestions) != 1 {
-    t.Fatalf(
-      "%s: suggestions = %d, want 1 (%+v)",
-      ruleName,
-      len(finding.Suggestions),
-      finding.Suggestions,
-    )
-  }
-  suggestion := finding.Suggestions[0]
-  if suggestion.Title != title {
-    t.Fatalf("%s: suggestion title:\nwant %q\ngot  %q", ruleName, title, suggestion.Title)
+    t.Errorf("%s: automatic fix must stay withheld for %q, got %+v", ruleName, source, finding.Fix)
   }
   if unchanged, applied := applyFindingFixesToText(source, findings); applied != 0 || unchanged != source {
-    t.Fatalf(
-      "%s: automatic pass must change nothing: applied=%d got %q",
+    t.Errorf(
+      "%s: automatic pass must change nothing in %q: applied=%d got %q",
       ruleName,
+      source,
       applied,
       unchanged,
     )
   }
+  if len(finding.Suggestions) != 1 {
+    t.Errorf(
+      "%s: suggestions of %q = %d, want 1 (%+v)",
+      ruleName,
+      source,
+      len(finding.Suggestions),
+      finding.Suggestions,
+    )
+    return
+  }
+  suggestion := finding.Suggestions[0]
+  if suggestion.Title != title {
+    t.Errorf("%s: suggestion title of %q:\nwant %q\ngot  %q", ruleName, source, title, suggestion.Title)
+  }
   got, applied := applyFindingFixesToText(source, []*Finding{{Fix: suggestion.Edits}})
   if applied != len(suggestion.Edits) {
-    t.Fatalf(
-      "%s: applied %d of %d suggestion edits",
+    t.Errorf(
+      "%s: applied %d of %d suggestion edits to %q",
       ruleName,
       applied,
       len(suggestion.Edits),
+      source,
     )
   }
   if got != expected {
-    t.Fatalf("%s suggested source mismatch:\nwant %q\ngot  %q", ruleName, expected, got)
+    t.Errorf("%s suggested source mismatch:\nwant %q\ngot  %q", ruleName, expected, got)
   }
 }
 
@@ -576,25 +562,28 @@ func assertReportOnlySnapshot(t *testing.T, ruleName, source string) {
   t.Helper()
   _, _, findings := runRuleFindingsSnapshot(t, ruleName, source, nil)
   if len(findings) == 0 {
-    t.Fatalf("%s: expected at least one finding", ruleName)
+    t.Errorf("%s: expected at least one finding in %q", ruleName, source)
+    return
   }
   for index, finding := range findings {
     if len(finding.Fix) != 0 {
-      t.Fatalf("%s: finding %d carries a fix: %+v", ruleName, index, finding.Fix)
+      t.Errorf("%s: finding %d carries a fix: %+v in %q", ruleName, index, finding.Fix, source)
     }
     if len(finding.Suggestions) != 0 {
-      t.Fatalf(
-        "%s: finding %d carries a suggestion: %+v",
+      t.Errorf(
+        "%s: finding %d carries a suggestion: %+v in %q",
         ruleName,
         index,
         finding.Suggestions,
+        source,
       )
     }
   }
   if unchanged, applied := applyFindingFixesToText(source, findings); applied != 0 || unchanged != source {
-    t.Fatalf(
-      "%s: automatic pass must change nothing: applied=%d got %q",
+    t.Errorf(
+      "%s: automatic pass must change nothing in %q: applied=%d got %q",
       ruleName,
+      source,
       applied,
       unchanged,
     )
@@ -610,7 +599,7 @@ func assertRuleSkipsSource(t *testing.T, ruleName, source string) {
   t.Helper()
   _, _, findings := runRuleFindingsSnapshot(t, ruleName, source, nil)
   if len(findings) != 0 {
-    t.Fatalf("%s: expected zero findings, got %d (%+v)", ruleName, len(findings), findings)
+    t.Errorf("%s: expected zero findings, got %d (%+v) in %q", ruleName, len(findings), findings, source)
   }
 }
 
@@ -626,19 +615,22 @@ func assertRuleFindingRanges(t *testing.T, ruleName, source string, markers ...s
   t.Helper()
   _, _, findings := runRuleFindingsSnapshot(t, ruleName, source, nil)
   if len(findings) != len(markers) {
-    t.Fatalf("%s: want %d findings, got %d (%+v)", ruleName, len(markers), len(findings), findings)
+    t.Errorf("%s: want %d findings in %q, got %d (%+v)", ruleName, len(markers), source, len(findings), findings)
+    return
   }
   for index, marker := range markers {
     start := strings.Index(source, marker)
     if start < 0 {
-      t.Fatalf("%s: marker %q missing from source", ruleName, marker)
+      t.Errorf("%s: marker %q missing from source", ruleName, marker)
+      continue
     }
     if strings.Contains(source[start+1:], marker) {
-      t.Fatalf("%s: marker %q occurs more than once in source", ruleName, marker)
+      t.Errorf("%s: marker %q occurs more than once in source", ruleName, marker)
+      continue
     }
     finding := findings[index]
     if finding.Pos != start || finding.End != start+len(marker) {
-      t.Fatalf(
+      t.Errorf(
         "%s: finding %d range: want [%d,%d) %q, got [%d,%d)",
         ruleName,
         index,
@@ -660,17 +652,27 @@ func assertRuleFindingRanges(t *testing.T, ruleName, source string, markers ...s
 // `NewEngineWithResolver`; the shared findings loader selects the resolver.
 func assertFixSnapshotWithOptions(t *testing.T, ruleName, source, optsJSON, expected string) {
   t.Helper()
+  fixSnapshotWithOptions(t, ruleName, source, optsJSON, expected)
+}
+
+// fixSnapshotWithOptions reports a missing or different fix and returns the
+// rewritten source, or false when no fix was applied.
+func fixSnapshotWithOptions(t *testing.T, ruleName, source, optsJSON, expected string) (string, bool) {
+  t.Helper()
   _, _, findings := runRuleFindingsSnapshot(t, ruleName, source, json.RawMessage(optsJSON))
   if len(findings) == 0 {
-    t.Fatalf("%s: expected at least one finding", ruleName)
+    t.Errorf("%s: expected at least one finding in %q", ruleName, source)
+    return source, false
   }
   got, fixed := applySnapshotFixes(source, findings)
   if fixed == 0 {
-    t.Fatalf("%s: expected at least one applied fix", ruleName)
+    t.Errorf("%s: expected at least one applied fix in %q", ruleName, source)
+    return source, false
   }
   if got != expected {
-    t.Fatalf("%s fixed source mismatch:\nwant %q\ngot  %q", ruleName, expected, got)
+    t.Errorf("%s fixed source mismatch:\nwant %q\ngot  %q", ruleName, expected, got)
   }
+  return got, true
 }
 
 // applySnapshotFixes applies the findings' fixes to source. A leading byte
@@ -694,19 +696,12 @@ func applySnapshotFixes(source string, findings []*Finding) (string, int) {
 // the real applied output, not on the oracle literal.
 func assertFixCRLFConsistentWithOptions(t *testing.T, ruleName, source, optsJSON, expected string) {
   t.Helper()
-  _, _, findings := runRuleFindingsSnapshot(t, ruleName, source, json.RawMessage(optsJSON))
-  if len(findings) == 0 {
-    t.Fatalf("%s: expected at least one finding", ruleName)
-  }
-  got, fixed := applySnapshotFixes(source, findings)
-  if fixed == 0 {
-    t.Fatalf("%s: expected at least one applied fix", ruleName)
-  }
-  if got != expected {
-    t.Fatalf("%s fixed source mismatch:\nwant %q\ngot  %q", ruleName, expected, got)
+  got, applied := fixSnapshotWithOptions(t, ruleName, source, optsJSON, expected)
+  if !applied {
+    return
   }
   if lf, crlf := strings.Count(got, "\n"), strings.Count(got, "\r\n"); lf != crlf {
-    t.Fatalf("%s: output has lone LFs (%d LF, %d CRLF): %q", ruleName, lf, crlf, got)
+    t.Errorf("%s: output has lone LFs (%d LF, %d CRLF): %q", ruleName, lf, crlf, got)
   }
 }
 
@@ -719,7 +714,7 @@ func assertRuleSkipsSourceWithOptions(t *testing.T, ruleName, source, optsJSON s
   t.Helper()
   _, _, findings := runRuleFindingsSnapshot(t, ruleName, source, json.RawMessage(optsJSON))
   if len(findings) != 0 {
-    t.Fatalf("%s: expected zero findings, got %d (%+v)", ruleName, len(findings), findings)
+    t.Errorf("%s: expected zero findings, got %d (%+v) in %q with %s", ruleName, len(findings), findings, source, optsJSON)
   }
 }
 
@@ -738,7 +733,8 @@ func runFixSnapshotFile(t *testing.T, ruleName, fileName, source string) (string
     nil,
   )
   if len(findings) == 0 {
-    t.Fatalf("%s: expected at least one finding", ruleName)
+    t.Errorf("%s: expected at least one finding in %q", ruleName, source)
+    return source, 0
   }
   return applySnapshotFixes(source, findings)
 }
@@ -879,7 +875,7 @@ func newRuleSnapshotEngine(ruleName string, options json.RawMessage) (*Engine, e
   if unknown := engine.UnknownRules(); len(unknown) != 0 {
     return nil, fmt.Errorf("unknown snapshot rule identities: %v", unknown)
   }
-  if severity, enabled := engine.EnabledRules()[ruleName]; !enabled || severity != SeverityError {
+  if severity, enabled := engine.enabled[ruleName]; !enabled || severity != SeverityError {
     return nil, fmt.Errorf("snapshot file rule %q did not bind at error severity", ruleName)
   }
   return engine, nil

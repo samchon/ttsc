@@ -15,9 +15,10 @@ import "testing"
  *
  *  1. Materialize the baseline and the withdrawn source.
  *  2. Compare the class unit's own digest.
- *  3. Assert they are equal and that only the member's mark changed.
+ *  3. Assert they are equal, that neither digest is empty, and that only the
+ *     member's mark changed.
  *
- * @evidence contracts/testing.md#behavioral-verification parseTypeScriptInventory retrieves Sale and Sale.prototype.price before/after withdrawal; class/member digests must stay equal, with only Hidden changing from empty to @internal.
+ * @evidence contracts/testing.md#behavioral-verification parseTypeScriptInventory retrieves Sale and Sale.prototype.price before/after withdrawal; class/member digests must stay equal, be present and differ from each other, with only Hidden changing from empty to @internal.
  * @evidence contracts/testing.md#independent-expectations Documentation is excluded from declaration content digests while the withdrawal marker remains a separate semantic contribution.
  * @evidence contracts/testing.md#distinguishing-cases Both units must exist and both text digests remain stable; this certifies the premise of the withdrawal-expiry case, not the aggregate scope's hash calculation.
  * @evidence contracts/testing.md#execution-ownership TestWithdrawingAParameterPropertyLeavesTheClassTextUnchanged is a selectable native Go unit entry exercising the owning operations named in its behavioral answer in-process. Its direct fixture values and local comparisons require no installed artifact or product process.
@@ -50,6 +51,10 @@ func TestWithdrawingAParameterPropertyLeavesTheClassTextUnchanged(t *testing.T) 
       baseMember,
       hiddenMember,
     )
+  }
+  // Two digests of nothing are equal, and so are two digests of one text.
+  if baseClass == "" || baseMember == "" || baseClass == baseMember {
+    t.Fatalf("each unit must digest its own text, got %q and %q", baseClass, baseMember)
   }
   if baseTag != "" || hiddenTag != "@internal" {
     t.Fatalf("only the mark may change, got %q then %q", baseTag, hiddenTag)

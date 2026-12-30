@@ -17,7 +17,8 @@ import (
 //  2. Require the enabled rules of each.
 //  3. Load blocks that set options, one alone and many together.
 //  4. Require the exact fields each rule receives, and no payload for a rule
-//     that is switched off.
+//     that is switched off. A `format/*` entry in `rules` is dropped without a
+//     warning.
 //
 // @evidence contracts/testing.md#behavioral-verification Every case loads a whole configuration through the entry the command uses and reads the rules and options it hands to the engine.
 // @evidence contracts/testing.md#independent-expectations Option names and values are written by hand from Prettier's option names and each rule's documented options.
@@ -90,6 +91,7 @@ func TestFormatBlockPropagatesPrettierOptionsToRule(t *testing.T) {
         "format/trailing-comma":         `{"mode":"es5"}`,
         "format/bracket-spacing":        `{"spacing":false}`,
         "format/print-width":            `{"printWidth":100,"tabWidth":4,"useTabs":true,"endOfLine":"crlf","trailingComma":"es5","bracketSpacing":false}`,
+        "format/statement-split":        `{"printWidth":100,"tabWidth":4,"useTabs":true,"endOfLine":"crlf"}`,
         "format/indent":                 `{"tabWidth":4,"useTabs":true,"endOfLine":"crlf"}`,
         "format/whitespace":             `{"endOfLine":"crlf"}`,
         "format/brace-continuation":     `{"endOfLine":"crlf"}`,
@@ -118,6 +120,9 @@ func TestFormatBlockPropagatesPrettierOptionsToRule(t *testing.T) {
     },
   } {
     resolver := load(c.config)
+    if unknown := NewEngineWithResolver(resolver).UnknownRules(); len(unknown) != 0 {
+      t.Errorf("%s: the commands warn of %q", c.name, unknown)
+    }
     for rule, fields := range c.want {
       var want, got map[string]any
       if err := json.Unmarshal([]byte(fields), &want); err != nil {

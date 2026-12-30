@@ -18,5 +18,5 @@ import "testing"
  * @evidence contracts/testing.md#execution-ownership TestDocumentedAcceptsEmptyFiles is a Go unit entry in the native test process; runDocumentedRule parses an empty string with the TypeScript parser and calls the documented rule directly, with no consumer install or product host.
  */
 func TestDocumentedAcceptsEmptyFiles(t *testing.T) {
-  assertSilent(t, runDocumentedRule(t, "src/blank.ts", "", ""))
+  assertNoProblems(t, runDocumentedRule(t, "src/blank.ts", "", ""))
 }

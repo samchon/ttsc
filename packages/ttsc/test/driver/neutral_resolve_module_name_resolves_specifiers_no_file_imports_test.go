@@ -11,8 +11,8 @@ import (
 )
 
 // TestNeutralResolveModuleNameResolvesSpecifiersNoFileImports Verifies the
-// version-neutral ResolveModuleName and SourceFileForResolvedModule helpers
-// resolve specifiers no file of the Program imported, on both compiler targets.
+// ResolveModuleName and SourceFileForResolvedModule helpers resolve specifiers
+// no file of the Program imported.
 //
 // A plugin can need the target of a specifier no file wrote, such as a package
 // its transform introduces or a specifier the checker printed. The Program's
@@ -28,7 +28,7 @@ import (
 // @evidence contracts/testing.md#behavioral-verification Loads a real Program via driver.LoadProgram and exercises shimcompiler.ResolveModuleName and shimcompiler.SourceFileForResolvedModule against real temporary project files, asserting resolved filenames, Program source-file identity and unresolved status.
 // @evidence contracts/testing.md#independent-expectations Expected target filenames and Program membership follow from the authored tsconfig files list, paths mapping and NodeNext exports map, independent of the shim implementation.
 // @evidence contracts/testing.md#distinguishing-cases Covers a loaded unimported sibling, an unloaded sibling on disk, an unloaded package with exports conditions, a paths-mapped bare specifier pointing at a loaded file, and an absent specifier that must stay unresolved.
-// @evidence contracts/testing.md#execution-ownership Go test discovers this unit directly under packages/ttsc/test/driver on both 7.0 and 7.1 targets; it loads one temporary project in process and closes the Program without installing a consumer or spawning a host.
+// @evidence contracts/testing.md#execution-ownership Go test discovers this unit directly under packages/ttsc/test/driver; it loads one temporary project in process and closes the Program without installing a consumer or spawning a host.
 func TestNeutralResolveModuleNameResolvesSpecifiersNoFileImports(t *testing.T) {
   root, err := filepath.EvalSymlinks(t.TempDir())
   if err != nil {

@@ -59,6 +59,13 @@ func TestFormatStatementSplitGivesEachStatementALine(t *testing.T) {
     {name: "empty statements", src: "const a = 1;;;\n"},
     {name: "comment between", src: "const a = 1; /*c*/ const b = 2;\n"},
     {name: "block of a case", src: "switch (x) {\n  case 2: {\n    break;\n  }\n}\n"},
+    {
+      name: "block and a statement of a case",
+      src:  "switch (x) {\n  case 2: {\n    f();\n  } g();\n}\n",
+      want: "switch (x) {\n  case 2:\n    {\n    f();\n  }\n    g();\n}\n",
+    },
+    // format/indent leaves the lines of such a body, so the brace stays too.
+    {name: "block and a statement of a case in a body without braces", src: "if (a)\n  switch (x) {\n    case 2: {\n      f();\n    }\n      g();\n  }\n"},
     {name: "guard", options: `{"tabWidth":2}`, src: "// guard\n;(bar as Baz).qux()\n"},
   })
   const off = `{"semi":false}`

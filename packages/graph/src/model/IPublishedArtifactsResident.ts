@@ -7,7 +7,7 @@ import type { IPublishedArtifacts } from "./IPublishedArtifacts";
  * session releases this proof on replacement or resolver shutdown.
  *
  * @evidence contracts/common.md#principled-implementation The publication inputs remain separate from the exact discovery generation's opaque validity query.
- * @evidence contracts/common.md#clear-and-simple-design Only discovery ownership differs from the synchronous publication data shape.
+ * @evidence contracts/common.md#clear-and-simple-design Besides the owner of the discovery, it adds only what decides a later question: the sources that can add to the set and the publishers to open again.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts The original SDK authority supplies currentness rather than a consumer-reconstructed watch list.
  * @evidence contracts/common.md#meaningful-documentation Native prose identifies asynchronous proof identity and release ownership.
  * @evidenceExclude contracts/performance.md#efficient-algorithms This data shape selects no computation strategy.
@@ -37,4 +37,12 @@ export interface IPublishedArtifactsResident extends Omit<
     /** File time from which a source may be newer than the one asked about. */
     since: number;
   };
+
+  /**
+   * Binaries of the publishers that could not read their configuration.
+   *
+   * Such a publisher knows the verb and answers it once the configuration is
+   * repaired, so its resident sidecar may be opened again.
+   */
+  broken: readonly string[];
 }

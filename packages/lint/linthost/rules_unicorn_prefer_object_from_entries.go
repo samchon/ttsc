@@ -83,7 +83,7 @@ func unicornAddsOneProperty(ctx *Context, reducer *shimast.Node) bool {
   }
   reads := false
   walkDescendants(property, func(node *shimast.Node) {
-    reads = reads || isValueReference(node) && identifierText(node) == object
+    reads = reads || identifierText(node) == object && namesValue(node)
   })
   return !reads
 }

@@ -12,6 +12,7 @@ import {
   deliverWatchEvent,
   recordWatchers,
 } from "../../../../utils/src/RecordedWatchers";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { nextFilesystemTick } from "../../../../utils/src/internal/nextFilesystemTick";
 
@@ -107,7 +108,7 @@ export async function test_watch_topology_baselines_plugin_inputs_from_the_loads
     entry.digest = "0".repeat(64);
     fs.writeFileSync(file, PluginCacheRecord.encode(file, entry));
   };
-  const failures: unknown[] = [];
+  const ledger = new TestFailureLedger();
   const verify = async (
     name: string,
     run: (session: {
@@ -143,12 +144,12 @@ export async function test_watch_topology_baselines_plugin_inputs_from_the_loads
       topology.refresh(false);
       await run({ topology, changes, watchers });
     } catch (cause) {
-      failures.push(new Error(name, { cause }));
+      ledger.add(new Error(name, { cause }));
     } finally {
       topology.close();
     }
     if (!watchers.every((watcher) => !watcher.active))
-      failures.push(new Error(`${name}: a watcher stayed open`));
+      ledger.add(new Error(`${name}: a watcher stayed open`));
   };
   const pluginChanges = (changes: readonly WatchInputChange[]) =>
     changes.filter((change) => change.kind === "plugin");
@@ -202,8 +203,7 @@ export async function test_watch_topology_baselines_plugin_inputs_from_the_loads
     },
   );
 
-  if (failures.length !== 0)
-    throw new AggregateError(failures, "watch plugin baseline matrix failed");
+  ledger.throwIfFailed("watch plugin baseline matrix failed");
 }
 
 function listFiles(directory: string): string[] {

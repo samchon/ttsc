@@ -41,14 +41,19 @@ func TestGlobMatchingHandlesWildcardsAndDescendants(t *testing.T) {
     {"docs/*-*.md", "docs/a-b-c.md", true},
     {"docs/*-*.md", "docs/abc.md", false},
     {"src/**/*.ts", `src\nested\item.ts`, true},
+    {"src/**/*.ts", "././src/a.ts", true},
+    {"src/a*", "src/a", true},
+    {"src/파일*.ts", "src/파일1.ts", true},
+    {"src/파일*.ts", "src/파이1.ts", false},
   }
   for _, tc := range matchCases {
     compiled, err := compileGlob(tc.pattern)
     if err != nil {
-      t.Fatalf("compileGlob(%q): %v", tc.pattern, err)
+      t.Errorf("compileGlob(%q): %v", tc.pattern, err)
+      continue
     }
     if got := matchGlobSegments(compiled.Segments, splitProjectPath(tc.path)); got != tc.want {
-      t.Fatalf("matchGlobSegments(%q, %q) = %v, want %v", tc.pattern, tc.path, got, tc.want)
+      t.Errorf("matchGlobSegments(%q, %q) = %v, want %v", tc.pattern, tc.path, got, tc.want)
     }
   }
 
@@ -65,14 +70,17 @@ func TestGlobMatchingHandlesWildcardsAndDescendants(t *testing.T) {
     {"src/*/index.ts", "src/sub", true},
     {"src/*/index.ts", "src/sub/too-deep", false},
     {"src/exact/file.ts", "src/other", false},
+    {"src/*.ts", "src/a.ts/deep", false},
+    {"src/*.ts", "", true},
   }
   for _, tc := range belowCases {
     compiled, err := compileGlob(tc.pattern)
     if err != nil {
-      t.Fatalf("compileGlob(%q): %v", tc.pattern, err)
+      t.Errorf("compileGlob(%q): %v", tc.pattern, err)
+      continue
     }
     if got := couldMatchGlobBelow(compiled.Segments, splitProjectPath(tc.prefix)); got != tc.want {
-      t.Fatalf("couldMatchGlobBelow(%q, %q) = %v, want %v", tc.pattern, tc.prefix, got, tc.want)
+      t.Errorf("couldMatchGlobBelow(%q, %q) = %v, want %v", tc.pattern, tc.prefix, got, tc.want)
     }
   }
 
@@ -81,12 +89,12 @@ func TestGlobMatchingHandlesWildcardsAndDescendants(t *testing.T) {
     t.Fatalf("unexpected compile error: %v", err)
   }
   if !compiled.matches(`src\app\main.ts`) {
-    t.Fatal("expected normalized source path to match include glob")
+    t.Error("expected normalized source path to match include glob")
   }
   if compiled.matches("src/app/main.spec.ts") {
-    t.Fatal("expected excluded spec path not to match")
+    t.Error("expected excluded spec path not to match")
   }
   if !compiled.couldMatchDescendant("src/app") || compiled.couldMatchDescendant("dist/app") {
-    t.Fatal("unexpected descendant pruning result for compiled globSet")
+    t.Error("unexpected descendant pruning result for compiled globSet")
   }
 }

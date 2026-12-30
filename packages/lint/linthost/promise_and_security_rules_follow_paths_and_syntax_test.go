@@ -100,9 +100,11 @@ func TestPromiseAndSecurityRulesFollowPathsAndSyntax(t *testing.T) {
     {"promise/always-return", "p.then(() => { a(); }); p.then(function () { if (a) return 1; }); p.then(() => { switch (a) { default: if (b) break; return 1; } });", []string{"() => { a(); }", "function () { if (a) return 1; }", "() => { switch (a) { default: if (b) break; return 1; } }"}},
     {"promise/always-return", "p.then(() => { try { a(); } catch { return 1; } }); p.then(() => { try { return 1; } finally { a(); } });", []string{"() => { try { a(); } catch { return 1; } }"}},
     {"promise/always-return", "p.then(() => { a: { return 1; } }); p.then(() => { switch (a) { case 1: return 1; default: throw b; } }); p.then(() => { return; }); p.then(() => a()); p.then(a); p.catch(() => { a(); }); p.then(a, () => { b(); });", nil},
+    {"promise/always-return", "p.then(() => { switch (a) { case 1: break; default: process.exit(); } }); p.then(() => { switch (a) { case 1: return 1; default: process.exit(); } }); p.then(() => { try { a(); } finally { process.exit(); } });", []string{"() => { switch (a) { case 1: break; default: process.exit(); } }"}},
     {"promise/always-return", "p.then(() => { process.exit(); }); p.then(() => { if (a) { process.abort(); } else { return 1; } }); p.then(() => { while (true) { a(); } });", nil},
     {"promise/always-return", "p.then(() => { if (a) { process.exit(); } }); p.then(() => { process.on('a', b); }); p.then(() => { a(() => { process.exit(); }); });", []string{"() => { if (a) { process.exit(); } }", "() => { process.on('a', b); }", "() => { a(() => { process.exit(); }); }"}},
     {"promise/always-return", "p.then((x) => { globalThis.a = x; }); void p.then((x) => { globalThis['a'].b = x; }).catch(c); (p.then((x) => { globalThis.a = x; }), c);", nil},
+    {"promise/always-return", "async () => { await p.then((x) => { globalThis.a = x; }); (c, p.then((x) => { globalThis.b = x; })); q(p.then((x) => { globalThis.c = x; })); p.then((x) => { globalThis.d == x; }); };", []string{"(x) => { globalThis.c = x; }", "(x) => { globalThis.d == x; }"}},
     {"promise/always-return", "q = p.then((x) => { globalThis.a = x; }); p.then((x) => { globalThis.b = x; }).then(d); p.then((x) => { a = x; });", []string{"(x) => { globalThis.a = x; }", "(x) => { globalThis.b = x; }", "(x) => { a = x; }"}},
     {"promise/always-return", "import process from 'node:process'; p.then(() => { process.exit(); }); function f(process, globalThis) { p.then(() => { process.exit(); }); p.then((x) => { globalThis.a = x; }); }", []string{"() => { process.exit(); }", "(x) => { globalThis.a = x; }"}},
 
@@ -113,6 +115,9 @@ func TestPromiseAndSecurityRulesFollowPathsAndSyntax(t *testing.T) {
     {"promise/no-nesting", "p.then((x) => q(x).then((y) => c(x, y))); p.then((x) => { const z = d(x); return q(x).then(() => z); }); p.finally(() => { q.then(b); }); p.then(() => q.finally(b)); f(() => q.then(b)); p.then(a).then(b);", nil},
     {"promise/no-nesting", "f((o) => p.then((x) => q.then((y) => c(o, y))));", []string{"q.then((y) => c(o, y))"}},
     {"promise/no-nesting", "p.then((x) => q.then((y) => r(x).then((z) => c(x, z))));", []string{"r(x).then((z) => c(x, z))"}},
+    // A type that names the value keeps the callback where it stands, too.
+    {"promise/no-nesting", "p.then((x) => q.then((y) => y as typeof x)); p.then((x) => q.then((y) => y as typeof x.z));", nil},
+    {"promise/no-nesting", "p.then((x) => q.then((y) => y as typeof z.x));", []string{"q.then((y) => y as typeof z.x)"}},
 
     {"promise/no-callback-in-promise", "p.then(() => { cb(); callback(1); }); p.catch(() => next()); p.then((xs) => { xs.forEach((x) => done(x)); }); p.then(cb); p.catch(next);", []string{"cb()", "callback(1)", "next()", "done(x)", "cb", "next"}},
     {"promise/no-callback-in-promise", "p.finally(() => done()); p.then(() => { setTimeout(() => cb(), 1); process.nextTick(function () { cb(); }); }); cb(); q(cb); p.then(a); p.then(() => other());", nil},
@@ -131,10 +136,10 @@ func TestPromiseAndSecurityRulesFollowPathsAndSyntax(t *testing.T) {
     {"promise/catch-or-return", "p['then'](a); p.then(a)['catch'](b); p.then(a)[b]();", []string{"p['then'](a);"}},
     {"promise/always-return", "p['then'](() => { a(); }); p.then((x) => { globalThis.a = x; })['catch'](c);", []string{"() => { a(); }"}},
 
-    {"security/detect-unsafe-regex", `/(a+)+b/; /(?:a*?)+/; /([+]+)+/; new RegExp("(x+)+");`, []string{"/(a+)+b/", "/(?:a*?)+/", "/([+]+)+/", `new RegExp("(x+)+")`}},
+    {"security/detect-unsafe-regex", `/(a+)+b/; /(?:a*?)+/; /([+]+)+/; new RegExp("(x+)+"); RegExp("(y+)+");`, []string{"/(a+)+b/", "/(?:a*?)+/", "/([+]+)+/", `new RegExp("(x+)+")`, `RegExp("(y+)+")`}},
     {"security/detect-unsafe-regex", `/(a\+)+b/; /[+)+]/; /[\]+)+]/; /(a+)b+/; /\(a+\)+/;`, nil},
     {"security/detect-unsafe-regex", `/(a+b)*/; /(a*|b)+/; /((a+))+/; /(a{2,})+/; /(a+){2,}/; /(?<n>a+)*/; /[[a]b](c+)+/v;`, []string{"/(a+b)*/", "/(a*|b)+/", "/((a+))+/", "/(a{2,})+/", "/(a+){2,}/", "/(?<n>a+)*/", "/[[a]b](c+)+/v"}},
-    {"security/detect-unsafe-regex", `/^\d+(\.\d+)?$/; /(a+){2,5}/; /(a{2,5})+/; /(ab)+c+/; /(a{,}b)+/; /(a+)(b)+/; /a+)+/; /[[(]a+)+]/v; new RegExp(x); RegExp("(x+)+");`, nil},
+    {"security/detect-unsafe-regex", `/^\d+(\.\d+)?$/; /(a+){2,5}/; /(a{2,5})+/; /(ab)+c+/; /(a{,}b)+/; /(a+)(b)+/; /a+)+/; /[[(]a+)+]/v; new RegExp(x); RegExp(x); a.RegExp("(x+)+");`, nil},
 
     {"security/detect-bidi-characters", "a('\u061c'); // \u200e\nb`\u200f\u2069`; c('\u05d0');", []string{"\u061c", "\u200e", "\u200f", "\u2069"}},
 
@@ -150,9 +155,12 @@ func TestPromiseAndSecurityRulesFollowPathsAndSyntax(t *testing.T) {
     {"security/detect-child-process", "require('child_process'); f(require('node:child_process')); require('fs'); const a = require('child_process'); b = require('child_process'); require('child_process').spawn(c); const d = require('child_process') as any;", []string{"require('child_process')", "require('node:child_process')"}},
     {"security/detect-child-process", "import a, { exec as b, execSync as c } from 'child_process'; import * as d from 'node:child_process'; import e = require('child_process'); a.exec(x); b(x); d.exec(x); e.exec(x); d['exec'](x); c(x); a.spawn(x); a.exec('ls'); a.exec();", []string{"a.exec(x)", "b(x)", "d.exec(x)", "e.exec(x)", "d['exec'](x)"}},
     {"security/detect-child-process", "const { exec, exec: a, ...b } = require('child_process'); const c = require('child_process').exec; const d = b; exec(x); a(x); b.exec(x); c(x); d.exec(x);", []string{"exec(x)", "a(x)", "b.exec(x)", "c(x)", "d.exec(x)"}},
+    // No import and no require names the module here.
+    {"security/detect-child-process", "process.getBuiltinModule('child_process').exec(x); const { exec } = process.getBuiltinModule('child_process'); exec(x);", nil},
     {"security/detect-child-process", "import a from 'child_process'; function f(a, exec) { a.exec(x); exec(x); } const { [b]: c } = a; c(x); const [d] = a; d.exec(x); const e = e; e.exec(x); g.exec(x); /a/.exec(x);", nil},
 
     {"security/detect-eval-with-expression", "eval(a); eval('b'); eval(); c.eval(a); eval(`b${1}`); eval(`b${a}`);", []string{"eval(a)", "eval(`b${a}`)"}},
+    {"security/detect-eval-with-expression", "import { sep, posix } from 'path'; import * as path from 'path'; eval(sep); eval(posix.sep); eval(path); eval(path.sep.length); eval([1]); eval(() => 1);", []string{"eval(path)", "eval(path.sep.length)", "eval([1])", "eval(() => 1)"}},
     {"security/detect-new-buffer", "new Buffer(a); new Buffer('b'); new Buffer(); new Other(a); Buffer(a);", []string{"new Buffer(a)"}},
     {"security/detect-non-literal-require", "require(a); require('b'); require(); require('b' + a); require('b' + 'c'); c.require(a);", []string{"require(a)", "require('b' + a)"}},
 

@@ -1,34 +1,21 @@
-// unicorn/numeric-separators-style: ES2021 numeric separators (`_`)
-// only help readability when the grouping itself is conventional —
-// thousands for decimal (`1_000_000`) and four-digit groups for hex /
-// binary / octal (`0xFFFF_FFFF`). Off-by-one groupings (`1_2345`) read
-// worse than the unseparated form. The rule fires when any literal
-// already uses `_` but its groups don't match the canonical pattern.
+// unicorn/numeric-separators-style: `_` makes a long number readable when its
+// groups are the ones a reader expects, and misleads when they are not, as in
+// `1_2345`.
 //
-// AST-only: visit `KindNumericLiteral`, read the raw source via
-// `nodeText` so the underscores survive parser normalization, pick the
-// canonical group size from the prefix (`0x`/`0X` → 4, `0b`/`0B` → 4,
-// `0o`/`0O` → 4, anything else → 3), and reject any literal that
-// contains an underscore but whose integer portion fails the
-// canonical-grouping regex.
-//
-// Conservative MVP: only the integer portion is checked. Floats and
-// scientific notation that contain `_` follow the decimal grouping
-// rule applied to the leading integer digits.
-//
-// https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/numeric-separators-style.md
+// The rule writes each numeric and bigint literal with groups of one length and
+// reports the literal that differs, also one without any `_`. A decimal number
+// has groups of three from five digits on, a binary and an octal one groups of
+// four, and a hexadecimal one groups of two, the bytes. The digits of an
+// integer and of an exponent group from the right, those of a fraction from the
+// left. A number that starts with a zero before another digit, as `0777`, may
+// hold no separator. A literal that is no number, as `1e`, has no groups.
+// https://github.com/sindresorhus/eslint-plugin-unicorn/blob/v64.0.0/docs/rules/numeric-separators-style.md
 package linthost
 
 import (
-  "regexp"
   "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
-)
-
-var (
-  unicornNumericSeparatorsDecimal = regexp.MustCompile(`^[0-9]{1,3}(_[0-9]{3})*$`)
-  unicornNumericSeparatorsRadix4  = regexp.MustCompile(`^[0-9A-Fa-f]{1,4}(_[0-9A-Fa-f]{4})*$`)
 )
 
 type unicornNumericSeparatorsStyle struct{}
@@ -38,36 +25,77 @@ func (unicornNumericSeparatorsStyle) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindNumericLiteral, shimast.KindBigIntLiteral}
 }
 func (unicornNumericSeparatorsStyle) Check(ctx *Context, node *shimast.Node) {
-  source := strings.TrimSpace(nodeText(ctx.File, node))
-  if source == "" || !strings.Contains(source, "_") {
-    return
+  if source := nodeText(ctx.File, node); !touchesSyntaxError(ctx.File, node) && unicornNumberInStyle(source) != source {
+    ctx.Report(node, "Invalid group length in numeric value.")
   }
-  // Strip a trailing BigInt `n` so the digit-grouping regex doesn't see it.
-  source = strings.TrimSuffix(source, "n")
+}
 
-  // Pick the integer portion and the canonical grouping pattern based
-  // on prefix; floats fall through to the decimal rule applied to the
-  // leading integer digits before the `.` or `e`/`E`.
-  integer := source
-  pattern := unicornNumericSeparatorsDecimal
-  if len(source) >= 2 && source[0] == '0' {
-    switch source[1] {
-    case 'x', 'X', 'b', 'B', 'o', 'O':
-      integer = source[2:]
-      pattern = unicornNumericSeparatorsRadix4
+// unicornNumberInStyle returns the literal in the style of its kind.
+func unicornNumberInStyle(source string) string {
+  digits := strings.ReplaceAll(source, "_", "")
+  groups, prefix := unicornDigitGroups{minimumDigits: 5, groupLength: 3}, ""
+  if len(digits) > 1 && digits[0] == '0' {
+    switch digits[1] {
+    case 'b', 'B', 'o', 'O':
+      groups, prefix = unicornDigitGroups{groupLength: 4}, digits[:2]
+    case 'x', 'X':
+      groups, prefix = unicornDigitGroups{groupLength: 2}, digits[:2]
+    case '0', '1', '2', '3', '4', '5', '6', '7', '8', '9':
+      return source
     }
   }
-  if pattern == unicornNumericSeparatorsDecimal {
-    if dot := strings.IndexAny(integer, ".eE"); dot >= 0 {
-      integer = integer[:dot]
+  digits = digits[len(prefix):]
+  if whole, isBigInt := strings.CutSuffix(digits, "n"); isBigInt {
+    return prefix + groups.join(whole) + "n"
+  }
+  if prefix != "" {
+    return prefix + groups.join(digits)
+  }
+  mantissa, mark, power := digits, "", ""
+  if at := strings.IndexAny(digits, "eE"); at >= 0 {
+    sign := at + 1
+    if digits[sign] == '+' || digits[sign] == '-' {
+      sign++
     }
+    mantissa, mark, power = digits[:at], digits[at:sign], digits[sign:]
   }
-  if !strings.Contains(integer, "_") {
-    return
+  integer, fraction, hasPoint := strings.Cut(mantissa, ".")
+  styled := groups.join(integer)
+  if hasPoint {
+    styled += "." + groups.joinFraction(fraction)
   }
-  if !pattern.MatchString(integer) {
-    ctx.Report(node, "Use canonical separator grouping for numeric literals (3 digits for decimal, 4 for hex).")
+  return styled + mark + groups.join(power)
+}
+
+// unicornDigitGroups is the style of one kind of number.
+type unicornDigitGroups struct {
+  minimumDigits int
+  groupLength   int
+}
+
+// join separates digits into groups that end at the right.
+func (groups unicornDigitGroups) join(digits string) string {
+  return groups.split(digits, len(digits)%groups.groupLength)
+}
+
+// joinFraction separates digits into groups that start at the left.
+func (groups unicornDigitGroups) joinFraction(digits string) string {
+  return groups.split(digits, 0)
+}
+
+// split separates digits into groups behind a first one of the given length.
+func (groups unicornDigitGroups) split(digits string, first int) string {
+  if len(digits) < groups.minimumDigits {
+    return digits
   }
+  var parts []string
+  if first > 0 {
+    parts = append(parts, digits[:first])
+  }
+  for start := first; start < len(digits); start += groups.groupLength {
+    parts = append(parts, digits[start:min(start+groups.groupLength, len(digits))])
+  }
+  return strings.Join(parts, "_")
 }
 
 func init() {

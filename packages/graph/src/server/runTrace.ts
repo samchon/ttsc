@@ -1,14 +1,18 @@
 import { TtscGraphMemory } from "../model/TtscGraphMemory";
+import { TtscGraphOrder } from "../model/TtscGraphOrder";
 import { TtscGraphReadonly } from "../model/TtscGraphReadonly";
 import { ITtscGraphEdge } from "../structures/ITtscGraphEdge";
 import { ITtscGraphEvidence } from "../structures/ITtscGraphEvidence";
 import { ITtscGraphNode as NodeShape } from "../structures/ITtscGraphNode";
 import { ITtscGraphTrace } from "../structures/ITtscGraphTrace";
+import type { TtscGraphEdgeKind } from "../structures/TtscGraphEdgeKind";
+import { edgeRoles } from "./edgeRoles";
 import { isDeclarationFile, isExternalNode, isTestPath } from "./pathPolicy";
 import { compareEvidence } from "./referenceOrder";
 import { resolveGraphHandle } from "./resolveHandle";
 import { IRunnerOutput, resultNext } from "./resultNext";
 import { edgeEvidenceOf, signatureOf } from "./runDetails";
+import { boundLimit } from "./serverMetrics";
 
 type ITtscGraphNode = TtscGraphReadonly<NodeShape>;
 
@@ -19,7 +23,6 @@ const DEFAULT_MAX_NODES = 12;
 const DEFAULT_PATH_DEPTH = 12;
 const MAX_HOPS_PER_NODE = 2;
 const MAX_STEPS = 12;
-const DISPATCH_KINDS = new Set<string>(["overrides", "implements"]);
 // A declaration whose kind is a type surface never carries a body, and an
 // external leaf carries one the graph deliberately does not hold.
 const BODYLESS_KINDS = new Set<string>(["interface", "type"]);
@@ -56,10 +59,12 @@ export function runTrace(
   const focus = props.focus ?? "all";
   const complete = props.complete === true;
   const dispatch = new Map<string, IDispatchSelection>();
-  const maxDepth = complete ? Infinity : bound(props.maxDepth, DEFAULT_DEPTH);
+  const maxDepth = complete
+    ? Infinity
+    : boundLimit(props.maxDepth, DEFAULT_DEPTH, 1);
   const maxNodes = complete
     ? Infinity
-    : bound(props.maxNodes, DEFAULT_MAX_NODES);
+    : boundLimit(props.maxNodes, DEFAULT_MAX_NODES, 1);
   const maxHops = complete ? Infinity : maxNodes * MAX_HOPS_PER_NODE;
   const reverse = direction === "reverse" || direction === "impact";
   const includeExternal = props.includeExternal === true;
@@ -140,10 +145,10 @@ export function runTrace(
     }
     const pathDepth = complete
       ? Infinity
-      : bound(props.maxDepth, DEFAULT_PATH_DEPTH);
+      : boundLimit(props.maxDepth, DEFAULT_PATH_DEPTH, 1);
     const search = findPath(
       graph,
-      start.node.id,
+      start.node,
       target.node.id,
       pathDepth,
       focus,
@@ -386,8 +391,8 @@ function eligibleTraceEndpoint(
 ): ITraceEndpoint | undefined {
   if (!traversable(edge.kind, focus)) return undefined;
   const otherId = reverse ? edge.from : edge.to;
-  const other = graph.node(otherId);
-  if (other === undefined || other.kind === "file") return undefined;
+  const other = graph.node(otherId)!;
+  if (other.kind === "file") return undefined;
   if (!includeExternal && isExternalNode(other)) return undefined;
   return { otherId, other };
 }
@@ -437,9 +442,8 @@ function junctionsBetween(
   for (const [id, fromStart] of startTouches) {
     const fromTarget = targetTouches.get(id);
     if (fromTarget === undefined) continue;
-    const node = graph.node(id);
-    if (node === undefined || node.kind === "file" || isExternalNode(node))
-      continue;
+    const node = graph.node(id)!;
+    if (node.kind === "file" || isExternalNode(node)) continue;
     out.push({
       id: node.id,
       name: node.qualifiedName ?? node.name,
@@ -455,7 +459,10 @@ function junctionsBetween(
   // A shared leaf helper is noise; a shared emitter, store, or registry is the
   // seam. What both ends hold onto rather than merely call is the thing standing
   // between them, so state comes first.
-  out.sort((a, b) => junctionRank(b) - junctionRank(a));
+  out.sort(
+    (a, b) =>
+      junctionRank(b) - junctionRank(a) || TtscGraphOrder.text(a.id, b.id),
+  );
   return out.slice(0, MAX_JUNCTIONS);
 }
 
@@ -553,7 +560,7 @@ interface IPathSearch {
 }
 
 /**
- * The shortest dependency path from `startId` to `targetId` over real (non-
+ * The shortest dependency path from `start` to `targetId` over real (non-
  * structural) forward edges, breadth-first, within `maxDepth` hops.
  *
  * When no path is found, the walk reports whether the bound stopped it. A
@@ -565,7 +572,7 @@ interface IPathSearch {
  */
 function findPath(
   graph: TtscGraphMemory,
-  startId: string,
+  start: ITtscGraphNode,
   targetId: string,
   maxDepth: number,
   focus: ITtscGraphTrace.IRequest["focus"],
@@ -573,11 +580,10 @@ function findPath(
   complete: boolean,
   dispatch: Map<string, IDispatchSelection>,
 ): IPathSearch {
-  const startNode = graph.node(startId);
-  if (startNode === undefined) return { bounded: false, withheld: false };
+  const startId = start.id;
   if (startId === targetId)
     return {
-      found: { path: [startNode], hops: [] },
+      found: { path: [start], hops: [] },
       bounded: false,
       withheld: false,
     };
@@ -652,28 +658,21 @@ function findPath(
           const ids: string[] = [otherId];
           let cur = otherId;
           while (cur !== startId) {
-            const p = parent.get(cur);
-            if (p === undefined) break;
-            ids.push(p.via);
-            cur = p.via;
+            cur = parent.get(cur)!.via;
+            ids.push(cur);
           }
-          ids.reverse();
-          const path: ITtscGraphNode[] = [];
-          for (const nid of ids) {
-            const n = graph.node(nid);
-            if (n !== undefined) path.push(n);
-          }
+          const path = ids.reverse().map((nid) => graph.node(nid)!);
           const hops: ITtscGraphTrace.IHop[] = [];
           for (let i = 1; i < path.length; i++) {
             const node = path[i]!;
-            const parentEdge = parent.get(node.id);
+            const parentEdge = parent.get(node.id)!;
             const hop: ITtscGraphTrace.IHop = {
               from: path[i - 1]!.id,
               to: node.id,
-              kind: parentEdge?.kind ?? "calls",
+              kind: parentEdge.kind,
               depth: i,
             };
-            if (parentEdge?.evidence !== undefined)
+            if (parentEdge.evidence !== undefined)
               hop.evidence = { ...parentEdge.evidence };
             hops.push(hop);
           }
@@ -739,8 +738,7 @@ function orderedEdges(
 }
 
 function impactEndpointRank(graph: TtscGraphMemory, id: string): number {
-  const node = graph.node(id);
-  if (node === undefined) return 9;
+  const node = graph.node(id)!;
   if (isTestPath(node.file)) return 0;
   if (node.exported) return 1;
   if (node.external || node.ignored) return 4;
@@ -748,8 +746,7 @@ function impactEndpointRank(graph: TtscGraphMemory, id: string): number {
 }
 
 function traceEndpointRank(graph: TtscGraphMemory, id: string): number {
-  const node = graph.node(id);
-  if (node === undefined) return 9;
+  const node = graph.node(id)!;
   if (isTestPath(node.file)) return 6;
   switch (node.kind) {
     case "function":
@@ -844,14 +841,13 @@ function dispatchEdges(
   // doing only where there is something to dispatch to.
   let relations: ITtscGraphEdge[] | undefined;
   for (const edge of graph.incoming(id)) {
-    if (DISPATCH_KINDS.has(edge.kind)) (relations ??= []).push(edge);
+    if (edgeRoles[edge.kind].implementation) (relations ??= []).push(edge);
   }
   if (relations === undefined) {
     dispatch.set(id, NO_DISPATCH);
     return NO_DISPATCH;
   }
-  const declaration = graph.node(id);
-  if (declaration === undefined || hasDeclarationBody(graph, declaration)) {
+  if (hasDeclarationBody(graph, graph.node(id)!)) {
     dispatch.set(id, NO_DISPATCH);
     return NO_DISPATCH;
   }
@@ -865,12 +861,7 @@ function dispatchEdges(
   const dispatched = new Set<string>();
   for (const edge of relations) {
     if (dispatched.has(edge.from)) continue;
-    const implementation = graph.node(edge.from);
-    if (
-      implementation === undefined ||
-      !hasDeclarationBody(graph, implementation)
-    )
-      continue;
+    if (!hasDeclarationBody(graph, graph.node(edge.from)!)) continue;
     dispatched.add(edge.from);
     out.push({
       from: id,
@@ -920,7 +911,7 @@ function reverseDispatchEdges(
   const omitted: ITtscGraphEdge[] = [];
   const bases = new Set<string>();
   for (const edge of graph.outgoing(id)) {
-    if (!DISPATCH_KINDS.has(edge.kind) || bases.has(edge.to)) continue;
+    if (!edgeRoles[edge.kind].implementation || bases.has(edge.to)) continue;
     bases.add(edge.to);
     const fanout = dispatchEdges(graph, edge.to, focus, complete, dispatch);
     const match = fanout.byTarget?.get(id);
@@ -957,9 +948,9 @@ function reverseDispatchEdges(
  * @evidence contracts/common.md#clear-and-simple-design One shared predicate supplies the body decision to forward and reverse dispatch helpers.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Body presence is not guessed solely from a function-like name or a missing explicit declare keyword.
  * @evidence contracts/common.md#meaningful-documentation Native prose explains ambient and containing-type cases and distinguishes a possible body from execution proof.
- * @evidence contracts/performance.md#efficient-algorithms Kind and modifier checks are constant or modifier-count work, followed by indexed containing-owner traversal rather than a graph-wide scan.
- * @evidenceExclude contracts/performance.md#reuse-equivalent-work This shared declaration predicate coordinates no completed or in-flight work; trace and centrality own their producer reuse.
- * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The predicate borrows graph facts and acquires no handle, task or retained cache.
+ * @evidence contracts/performance.md#efficient-algorithms Kind and modifier checks are constant or modifier-count work; containing-owner traversal walks up to the first cached container in O(1) amortized work per member.
+ * @evidence contracts/performance.md#reuse-equivalent-work Container bodylessness is memoized in a WeakMap keyed by the frozen graph generation so sibling members of one class or namespace reuse the owner's verdict without re-walking its incoming edges.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Cached container verdicts live in a WeakMap keyed by TtscGraphMemory and are reclaimed automatically when the generation is released.
  * @evidenceExclude contracts/portability.md#os-neutral-implementation reads kind, modifier and ownership facts of in-memory nodes; no file, path or process.
  */
 export function hasDeclarationBody(
@@ -977,6 +968,11 @@ function hasBodylessModifier(node: ITtscGraphNode): boolean {
   return node.modifiers?.some((m) => BODYLESS_MODIFIERS.has(m)) === true;
 }
 
+const bodylessContainerCache = new WeakMap<
+  TtscGraphMemory,
+  Map<string, boolean>
+>();
+
 /**
  * Whether an owner up the `contains` tree makes this declaration bodyless: an
  * interface, a type alias, or an ambient container. A member writes no keyword
@@ -989,21 +985,34 @@ function inBodylessContainer(
   graph: TtscGraphMemory,
   node: ITtscGraphNode,
 ): boolean {
-  const seen = new Set<string>([node.id]);
-  let current: ITtscGraphNode | undefined = node;
-  while (current !== undefined) {
-    const container: ITtscGraphNode | undefined = containerOf(graph, current);
-    if (container === undefined || container.kind === "file") return false;
-    if (seen.has(container.id)) return false;
-    seen.add(container.id);
-    if (
-      BODYLESS_KINDS.has(container.kind) ||
-      container.modifiers?.includes("declare")
-    )
-      return true;
-    current = container;
+  const owner = containerOf(graph, node);
+  if (owner === undefined || owner.kind === "file") return false;
+  let cache = bodylessContainerCache.get(graph);
+  if (cache === undefined) {
+    cache = new Map<string, boolean>();
+    bodylessContainerCache.set(graph, cache);
   }
-  return false;
+  return isBodylessContainer(graph, owner, cache);
+}
+
+function isBodylessContainer(
+  graph: TtscGraphMemory,
+  owner: ITtscGraphNode,
+  cache: Map<string, boolean>,
+): boolean {
+  const cached = cache.get(owner.id);
+  if (cached !== undefined) return cached;
+  let result = false;
+  if (BODYLESS_KINDS.has(owner.kind) || owner.modifiers?.includes("declare")) {
+    result = true;
+  } else {
+    const parent = containerOf(graph, owner);
+    if (parent !== undefined && parent.kind !== "file") {
+      result = isBodylessContainer(graph, parent, cache);
+    }
+  }
+  cache.set(owner.id, result);
+  return result;
 }
 
 /** The declaration that owns this one, through the synthesized ownership tree. */
@@ -1011,37 +1020,19 @@ function containerOf(
   graph: TtscGraphMemory,
   node: ITtscGraphNode,
 ): ITtscGraphNode | undefined {
-  for (const edge of graph.incoming(node.id))
-    if (edge.kind === "contains") return graph.node(edge.from);
-  return undefined;
+  const edge = graph.incoming(node.id).find(({ kind }) => kind === "contains");
+  return edge && graph.node(edge.from);
 }
 
 /** An edge the trace should follow: a real dependency, not a structural edge. */
 function traversable(
-  kind: string,
+  kind: TtscGraphEdgeKind,
   focus: ITtscGraphTrace.IRequest["focus"],
 ): boolean {
-  if (kind === "contains" || kind === "exports") {
-    return false;
-  }
-  if (kind === "dispatches") return focus !== "types";
-  if (focus === "execution") {
-    return (
-      kind === "calls" ||
-      kind === "instantiates" ||
-      kind === "accesses" ||
-      kind === "renders"
-    );
-  }
-  if (focus === "types") {
-    return (
-      kind === "type_ref" ||
-      kind === "extends" ||
-      kind === "implements" ||
-      kind === "overrides"
-    );
-  }
-  return true;
+  const roles = edgeRoles[kind];
+  if (focus === "execution") return roles.execution === true;
+  if (focus === "types") return roles.type === true;
+  return roles.structure !== true;
 }
 
 function edgeKindRank(kind: string): number {
@@ -1069,9 +1060,4 @@ function edgeKindRank(kind: string): number {
     default:
       return 10;
   }
-}
-
-function bound(value: number | undefined, fallback: number): number {
-  const n = value === undefined || !Number.isFinite(value) ? fallback : value;
-  return Math.max(1, Math.floor(n));
 }

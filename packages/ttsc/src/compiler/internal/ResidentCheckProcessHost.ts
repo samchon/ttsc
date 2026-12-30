@@ -1,13 +1,14 @@
-import type { ChildProcess } from "node:child_process";
 import path from "node:path";
-import { type Interface, createInterface } from "node:readline";
 import { type MessagePort, parentPort } from "node:worker_threads";
 
 import { E2ETrace } from "../../internal/E2ETrace";
-import { HostProcessStart } from "./HostProcessStart";
+import { HostProcessStart } from "../../system/process/HostProcessStart";
+import { LineHost } from "../../system/process/LineHost";
+import { LineRequests } from "../../system/process/LineRequests";
+import type { StartHostProcess } from "../../system/process/StartHostProcess";
+import { StartedChild } from "../../system/process/StartedChild";
 import type { ResidentCheckProcessOptions } from "./ResidentCheckProcessOptions";
 import type { ResidentCheckProcessProtocol } from "./ResidentCheckProcessProtocol";
-import type { StartHostProcess } from "./StartHostProcess";
 import { parseHostWitnesses } from "./parseHostWitnesses";
 import { parseWorkspaceCheckConfigs } from "./parseWorkspaceCheckConfigs";
 
@@ -22,18 +23,12 @@ import { parseWorkspaceCheckConfigs } from "./parseWorkspaceCheckConfigs";
  *
  * The caller owns disposal. Requests have no deadline, and outstanding request
  * count and reply-line size are not capped; a slow live check remains pending.
- * This loop owns the child independently of launcher callbacks. Retirement
- * stops JSON-line assembly, drains raw output, and waits for actual close. A
- * one-second grace period starts after stdin finishes, followed by forced
- * termination and a one-second join deadline. Pending stdin writes have a
- * one-second flush deadline once the retiring call stack yields. An unjoined
- * deadline releases this client's pipes, request listeners, timers and
- * event-loop process reference while keeping joining failed; the client object
- * still holds its ChildProcess. It neither kills unrelated descendants nor
- * certifies their termination. A forced or unjoined process is not a graceful
- * shutdown. These delays are event-loop timer policies, not hard elapsed-time
- * bounds; synchronous blocking or callback starvation can postpone their
- * delivery.
+ * This loop owns the child independently of launcher callbacks. `LineHost`
+ * tells the cause of a loss and ends the child in its steps, one second each.
+ * An end it cannot prove keeps joining failed. It neither kills unrelated
+ * descendants nor certifies their termination. A forced or unjoined process is
+ * not a graceful shutdown. Synchronous blocking of this loop can postpone the
+ * steps.
  *
  * A plugin can name every Program file for every edit. The worker compares
  * those lists in the host's spelling and sends `programFilesHeld` for an equal
@@ -45,38 +40,29 @@ import { parseWorkspaceCheckConfigs } from "./parseWorkspaceCheckConfigs";
  * its final reply for that project.
  *
  * @evidence contracts/common.md#principled-implementation One positional reply consumes one queued cycle. Invalid framing or shape retires the stream. Conflicting hashes leave their input declared without reusable evidence.
- * @evidence contracts/common.md#clear-and-simple-design One client owns its child, line reader, FIFO and failure state; private parsing and settlement keep transport policy separate from the watch coordinator's fallback.
+ * @evidence contracts/common.md#clear-and-simple-design LineHost owns lines, loss and shutdown, and LineRequests the order of replies. What a check reply means and which end is an ordinary stop is decided here, apart from the watch coordinator's fallback.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Protocol validation uses the declared reply fields, and transport failure is rejection rather than a fabricated successful check or a consumer-specific recovery.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain FIFO ownership, retirement, caller disposal and the absence of request bounds, following the documentation skill.
  * @evidence contracts/portability.md#os-neutral-implementation Node spawns the supplied native executable with an argv array and pipe streams, without shell quoting; cwd and environment retain caller-provided native semantics.
- * @evidence contracts/performance.md#efficient-algorithms A head cursor consumes replies with amortized constant queue work and failure drains outstanding requests once. Writing and decoding visit line bytes. Full lists require validation and path resolution unless an ordered plugin comparison saves resolution. Markers visit no paths. Stderr decoding and concatenation scan the new chunk plus retained tail before truncation. Native spawn, check execution and shutdown completion remain delegated and event-loop scheduled.
+ * @evidence contracts/performance.md#efficient-algorithms Pairing a reply costs constant work on average, and parsing visits its bytes once. Full lists require validation and path resolution unless an ordered plugin comparison saves resolution. Markers visit no paths. Native spawn, check execution and shutdown completion remain delegated and event-loop scheduled.
  * @evidence contracts/performance.md#reuse-equivalent-work One child serves FIFO requests until retirement. Each request can update the Program. A host marker or an ordered match with the last plugin list for that project lets the client reuse its resolved array.
- * @evidence contracts/performance.md#bound-retention-and-release-resources Only plugin workers retain a comparison list per project until replacement, withdrawal, release or retirement. Each settled slot releases its request. Retirement clears the queue and drains output until actual close or the failed join deadline. That deadline releases transport handles and callbacks without certifying a join. Request count and line bytes have no fixed cap.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Only plugin workers retain a comparison list per project until replacement, withdrawal, release or retirement. A settled request is released. Retirement clears the queue and closes the LineHost, which releases the child's pipes and timers. Request count and line bytes have no fixed cap.
  */
 export class ResidentCheckProcessHost {
-  private readonly child: ChildProcess;
-  private readonly pending: (PendingRequest | undefined)[] = [];
-  private pendingHead = 0;
+  private readonly host: LineHost;
+  private readonly requests = new LineRequests<Asked, HostResult>();
   /** Last full lists by project, only for hosts that can repeat them. */
   private readonly listed?: Map<string, readonly string[]>;
-  private readonly reader: Interface;
-  private failure: Error | undefined;
-  private stderr = "";
-  private readonly exited: Promise<void>;
-  private closing = false;
-  private didClose = false;
-  private forced = false;
+  /** The end of the host. It settles only after the host was lost or disposed. */
+  private readonly retired: Promise<LineHost.Retired>;
+  private settleRetired!: (retired: Promise<LineHost.Retired>) => void;
   /** Whether a reply was still owed when the caller asked for the stop. */
   private stoppedBusy = false;
-  private flushDeadline: NodeJS.Timeout | undefined;
-  private terminationTimer: NodeJS.Timeout | undefined;
-  private terminationDeadline: NodeJS.Timeout | undefined;
-  private releaseTransport: (() => void) | undefined;
 
   public constructor(
     options: ResidentCheckProcessOptions,
     start: StartHostProcess,
-    private readonly grace: number = TERMINATION_GRACE_MS,
+    grace?: number,
     private readonly platform: NodeJS.Platform = process.platform,
   ) {
     if (options.programFilesUnchanged !== true) this.listed = new Map();
@@ -87,76 +73,25 @@ export class ResidentCheckProcessHost {
       options,
       "resident-check",
     );
-    this.child = start(options.binary, nativeArgs, {
-      cwd: options.cwd,
-      env: options.env,
-      windowsHide: true,
+    this.retired = new Promise((resolve) => (this.settleRetired = resolve));
+    // Disposal returns no promise, so nobody may be there for a failed join.
+    void this.retired.catch(() => undefined);
+    this.host = new LineHost({
+      child: StartedChild.start(() => {
+        const child = start(options.binary, nativeArgs, {
+          cwd: options.cwd,
+          env: options.env,
+          windowsHide: true,
+        });
+        E2ETrace.asynchronous(trace, child);
+        return child;
+      }),
+      failed: (error) => this.fail(error),
+      graceMs: grace,
+      line: (line) => this.read(line),
+      name: "ttsc: resident check host",
+      stderr: "tail",
     });
-    E2ETrace.asynchronous(trace, this.child);
-    let onChildClose: (() => void) | undefined;
-    this.exited = new Promise<void>((resolve, reject) => {
-      onChildClose = () => {
-        this.didClose = true;
-        clearTimeout(this.flushDeadline);
-        clearTimeout(this.terminationTimer);
-        clearTimeout(this.terminationDeadline);
-        this.releaseTransport = undefined;
-        this.reader?.close();
-        resolve();
-      };
-      this.child.once("close", onChildClose);
-      this.rejectExit = reject;
-    });
-    // Legacy dispose initiates retirement without returning a promise. Keep its
-    // rejected join observable to awaiters without an unhandled rejection.
-    void this.exited.catch(() => {});
-    const stdin = this.child.stdin;
-    const stdout = this.child.stdout;
-    if (stdin === null || stdout === null) {
-      this.child.kill();
-      throw new Error("ttsc: resident check host has no stdio pipes");
-    }
-    this.reader = createInterface({ input: stdout });
-    const onLine = (line: string) => this.onLine(line);
-    const onReaderClose = () => {
-      if (this.failure === undefined) this.fail(this.exitError());
-    };
-    const onStderr = (chunk: Buffer | string) => {
-      const text = typeof chunk === "string" ? chunk : chunk.toString("utf8");
-      this.stderr = (this.stderr + text).slice(-STDERR_TAIL_LIMIT);
-    };
-    const onError = (error: Error) => this.fail(error);
-    // Readline repeats an error of its input, which nobody else would hear.
-    this.reader.on("error", onError);
-    this.reader.on("line", onLine);
-    this.reader.on("close", onReaderClose);
-    this.child.stderr?.on("data", onStderr);
-    this.child.on("error", onError);
-    stdin.on("error", onError);
-    stdout.on("error", onError);
-    this.child.stderr?.on(
-      "error",
-      ResidentCheckProcessHost.ignoreTransportError,
-    );
-    this.releaseTransport = () => {
-      clearTimeout(this.flushDeadline);
-      clearTimeout(this.terminationTimer);
-      clearTimeout(this.terminationDeadline);
-      this.reader.off("line", onLine);
-      this.reader.off("close", onReaderClose);
-      this.reader.close();
-      if (onChildClose !== undefined) this.child.off("close", onChildClose);
-      this.child.off("error", onError);
-      this.child.on("error", ResidentCheckProcessHost.ignoreTransportError);
-      this.child.stderr?.off("data", onStderr);
-      for (const stream of [stdin, stdout, this.child.stderr]) {
-        stream?.off("error", onError);
-        stream?.off("error", ResidentCheckProcessHost.ignoreTransportError);
-        stream?.on("error", ResidentCheckProcessHost.ignoreTransportError);
-        stream?.destroy();
-      }
-      this.child.unref();
-    };
   }
 
   /**
@@ -168,13 +103,14 @@ export class ResidentCheckProcessHost {
    * for that cycle.
    *
    * The client serializes before crossing the worker boundary. A closed input
-   * retires the host and rejects its other pending calls.
+   * retires the host as soon as its cause is known, and every open call rejects
+   * with that cause.
    *
-   * @param line The serialized request.
+   * @param line The serialized request without a line end.
    * @param project What the client keeps the reply's file list under.
    * @param release Whether the reply ends that project's list.
    * @evidence contracts/common.md#principled-implementation The caller supplies one serialized line, and each successfully enqueued call keeps its own FIFO slot until a validated reply or shared retirement settles it.
-   * @evidence contracts/common.md#clear-and-simple-design Pre-write validation remains local; write failures use the same settlement and retirement operations as pipe and protocol failure.
+   * @evidence contracts/common.md#clear-and-simple-design The request takes its place and its line is written. A failed write arrives as the loss of the host, like every other one.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A closed pipe retires all pending requests rather than treating the host as healthy with one exceptional caller.
    * @evidence contracts/common.md#meaningful-documentation Separate paragraphs document serialized input, reply ordering, rejection scope and closed-input effects, applying the documentation skill.
    * @evidence contracts/portability.md#os-neutral-implementation JSON lines pass native change paths as data over Node's stdin stream, without constructing a shell command or converting native separators.
@@ -187,34 +123,9 @@ export class ResidentCheckProcessHost {
     project: string = "",
     release: boolean = false,
   ): Promise<HostResult> {
-    if (this.failure !== undefined) return Promise.reject(this.failure);
-    const stdin = this.child.stdin;
-    if (stdin === null || stdin.destroyed) {
-      const error = new Error("ttsc: resident check host stdin is closed");
-      this.fail(error);
-      return Promise.reject(error);
-    }
-    return new Promise<HostResult>((resolve, reject) => {
-      const pending: PendingRequest = {
-        project,
-        reject,
-        release,
-        resolve,
-        settled: false,
-      };
-      this.pending.push(pending);
-      try {
-        stdin.write(line, (error) => {
-          if (error === null || error === undefined || pending.settled) return;
-          this.settle(pending, error);
-          this.fail(error);
-        });
-      } catch (error) {
-        const reason = asError(error);
-        this.settle(pending, reason);
-        this.fail(reason);
-      }
-    });
+    const reply = this.requests.add({ project, release });
+    this.host.write(line);
+    return reply;
   }
 
   /**
@@ -230,18 +141,18 @@ export class ResidentCheckProcessHost {
    *
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Disposal ends the owner and produces no computation that another request may reuse.
    *
-   * @evidence contracts/performance.md#bound-retention-and-release-resources Disposal clears pending callbacks and requests stdin EOF while preserving output until actual close or a failed join timer. Failed join destroys/unrefs owned transport and removes request listeners without proving child/descendant termination; timer delivery depends on the event loop, and the client object can still retain its ChildProcess.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Disposal releases the pending requests at once and closes the LineHost, whose steps are limited in time and release the pipes also when no end is proven.
    */
   public dispose(): void {
-    if (this.failure === undefined)
-      this.stoppedBusy = this.pending.length > this.pendingHead;
+    if (this.requests.failure === undefined)
+      this.stoppedBusy = this.requests.size !== 0;
     this.fail(new Error("ttsc: resident check host disposed"));
   }
 
   /**
    * End the request stream and await the owned child's actual close event. A
-   * forced, signalled or nonzero exit rejects; repeated calls share
-   * retirement.
+   * forced, signalled or nonzero exit rejects, and so does a host that the
+   * system refused to start. Repeated calls share retirement.
    *
    * Two ends belong to an ordinary stop and succeed (samchon/ttsc#2311). A host
    * in the middle of a check cannot read the end of its input, so the forced
@@ -258,26 +169,28 @@ export class ResidentCheckProcessHost {
    * @evidence contracts/portability.md#os-neutral-implementation Native stdin EOF and child close events work through Node's process API; only the exit of a child that still owed a reply may come from forced signalling.
    * @evidence contracts/performance.md#efficient-algorithms Closing performs one retirement traversal and constant-time exit validation; no polling population grows over the lifetime.
    * @evidence contracts/performance.md#reuse-equivalent-work Repeated closes reuse the single actual-exit promise but never reuse an earlier process's exit as proof for another child.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources Actual close clears termination timers. A failed event-loop-scheduled join deadline destroys/unrefs transport and removes request listeners while retaining terminal failure; unref releases event-loop liveness, not the client object's ChildProcess reference or proof of physical child/descendant termination.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Both outcomes of the LineHost release its timers, listeners and pipes. An end that was not proven stays a failure.
    */
   public async close(): Promise<void> {
     this.dispose();
-    await this.exited;
+    const { code, error, forced, signal } = await this.retired;
     // A kill request can race with a natural exit. Actual zero-status close
     // remains graceful even when the request reached an already exiting child.
-    if (this.forced && this.child.signalCode === "SIGKILL") {
+    if (forced && signal === "SIGKILL") {
       if (this.stoppedBusy) return;
       throw new Error("ttsc: resident check host required forced termination");
     }
     if (
-      this.child.signalCode === "SIGINT" ||
-      this.child.signalCode === "SIGHUP" ||
-      (this.platform === "win32" &&
-        this.child.exitCode === STATUS_CONTROL_C_EXIT)
+      signal === "SIGINT" ||
+      signal === "SIGHUP" ||
+      (this.platform === "win32" && code === STATUS_CONTROL_C_EXIT)
     )
       return;
-    if (this.child.exitCode !== 0 || this.child.signalCode !== null)
-      throw this.exitError();
+    if (code === 0 && signal === null) return;
+    // A host that never started has no exit, but the system's error.
+    throw code === null && signal === null && error !== undefined
+      ? error
+      : this.host.reason();
   }
 
   /**
@@ -289,12 +202,12 @@ export class ResidentCheckProcessHost {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts An elapsed deadline rejects instead of treating a still-live process as retired.
    * @evidence contracts/common.md#meaningful-documentation Native prose distinguishes recovery's known failed exit from shutdown's graceful success requirement.
    * @evidence contracts/portability.md#os-neutral-implementation The actual close event, rather than a signal result or native PID spelling, establishes retirement on each platform.
-   * @evidence contracts/performance.md#efficient-algorithms This accessor returns the existing promise without adding a child listener or polling filesystem/process state; subscriber work belongs to the caller.
+   * @evidence contracts/performance.md#efficient-algorithms This accessor awaits the existing promise without adding a child listener or polling filesystem/process state; subscriber work belongs to the caller.
    * @evidence contracts/performance.md#reuse-equivalent-work Every waiter shares this child's terminal event; a replacement always owns a new promise.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Waiters share actual close or, after retirement begins, its event-loop-scheduled failed join deadline. Waiting alone starts no termination timer; a live unretired child can remain pending without a deadline, and an unjoined owner remains failure.
    */
-  public waitForExit(): Promise<void> {
-    return this.exited;
+  public async waitForExit(): Promise<void> {
+    await this.retired;
   }
 
   /**
@@ -308,7 +221,7 @@ export class ResidentCheckProcessHost {
    * @param start Start the host's process.
    * @evidence contracts/common.md#principled-implementation The receipt follows the host's actual close, and a port without a host has nothing to certify.
    * @evidence contracts/common.md#clear-and-simple-design One handler maps each command to the host's own operation; the thread entry only supplies its port and start operation.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts Joining and strict status are reported apart, and a host that cannot start fails the thread instead of answering.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Joining and strict status are reported apart. A host that the system refused to start gives its error to every request and to the receipt.
    * @evidence contracts/common.md#meaningful-documentation Native prose states when the port closes, with and without a host.
    * @evidence contracts/portability.md#os-neutral-implementation Messages carry the commands; the start operation and the host deal with the platform.
    * @evidence contracts/performance.md#efficient-algorithms Each command costs constant work beside the host's own.
@@ -356,32 +269,32 @@ export class ResidentCheckProcessHost {
     port.on("close", () => host?.dispose());
   }
 
-  private rejectExit: ((error: Error) => void) | undefined;
-
-  private onLine(line: string): void {
-    if (this.failure !== undefined || line.trim().length === 0) return;
-    const pending = this.pending[this.pendingHead];
-    if (pending === undefined) {
+  /**
+   * Give one line to the request it answers. A line that is no reply, or that
+   * nobody asked for, leaves no place certain and ends the host.
+   */
+  private read(line: string): void {
+    if (line.trim().length === 0) return;
+    const asked = this.requests.current;
+    if (asked === undefined) {
       this.fail(
         new Error("ttsc: resident check host sent an unsolicited reply"),
       );
       return;
     }
     const result = parseResidentCheckResult(line);
-    if (result === undefined) {
-      const error = new Error(
-        `ttsc: resident check host sent a malformed reply: ${echoLine(line)}`,
+    if (result === undefined)
+      this.fail(
+        new Error(
+          `ttsc: resident check host sent a malformed reply: ${echoLine(line)}`,
+        ),
       );
-      this.settle(pending, error);
-      this.fail(error);
-      return;
-    }
-    this.settle(pending, this.nameFilesOnce(pending, result));
+    else this.requests.answer(this.nameFilesOnce(asked, result));
   }
 
   /** Resolve a full list unless the worker can confirm the client's copy. */
   private nameFilesOnce(
-    { project, release }: PendingRequest,
+    { project, release }: Asked,
     result: HostResult,
   ): HostResult {
     // This is the owner's freshly decoded reply. A release has no
@@ -412,134 +325,25 @@ export class ResidentCheckProcessHost {
     };
   }
 
-  private settle(pending: PendingRequest, result: Error | HostResult): void {
-    if (pending.settled) return;
-    pending.settled = true;
-    if (this.pending[this.pendingHead] === pending) {
-      this.pending[this.pendingHead++] = undefined;
-      if (this.pendingHead * 2 >= this.pending.length) {
-        this.pending.splice(0, this.pendingHead);
-        this.pendingHead = 0;
-      }
-    }
-    if (result instanceof Error) pending.reject(result);
-    else pending.resolve(result);
-  }
-
   private fail(error: Error): void {
-    if (this.failure !== undefined) return;
-    this.failure = error;
+    if (!this.requests.retire(error)) return;
     this.listed?.clear();
-    const pending = this.pending.splice(0);
-    this.pendingHead = 0;
-    for (const request of pending) {
-      if (request !== undefined) this.settle(request, error);
-    }
-    // Retirement has already rejected every reply slot. Drain raw output rather
-    // than assembling unbounded JSON lines while shutdown timers are active.
-    this.reader.close();
-    this.child.stdout?.resume();
-    this.terminate();
-  }
-
-  private terminate(): void {
-    if (this.closing) return;
-    this.closing = true;
-    const stdin = this.child.stdin;
-    if (stdin !== null && !stdin.destroyed) {
-      try {
-        // EOF cannot reach the child until the owned writable pipe finishes.
-        // A blocked parent event loop must not spend the child's shutdown grace
-        // before that delivery can happen.
-        stdin.end(() => this.startTerminationGrace());
-        // Start delivery's own deadline after the caller gives Node control.
-        // This bounds an unread full pipe without charging synchronous caller
-        // work against either delivery or the child's later EOF grace.
-        queueMicrotask(() => {
-          if (this.didClose || this.terminationTimer !== undefined) return;
-          this.flushDeadline = setTimeout(
-            () => this.forceTerminationAndJoin(),
-            this.grace,
-          );
-        });
-        return;
-      } catch {
-        stdin.destroy();
-      }
-    }
-    this.startTerminationGrace();
-  }
-
-  private startTerminationGrace(): void {
-    clearTimeout(this.flushDeadline);
-    // Keep output readable until actual close: destroying inherited pipes would
-    // conceal a descendant that still owns them and falsely authorize reuse.
-    if (
-      this.didClose ||
-      this.terminationTimer !== undefined ||
-      this.terminationDeadline !== undefined
-    )
-      return;
-    this.terminationTimer = setTimeout(
-      () => this.forceTerminationAndJoin(),
-      this.grace,
-    );
-  }
-
-  private forceTerminationAndJoin(): void {
-    if (this.didClose || this.terminationDeadline !== undefined) return;
-    if (this.child.exitCode === null && this.child.signalCode === null) {
-      this.forced = true;
-      try {
-        this.child.kill("SIGKILL");
-      } catch {
-        // The deadline still requires actual close, even if kill fails.
-      }
-    }
-    this.terminationDeadline = setTimeout(() => {
-      this.rejectExit?.(
-        new Error("ttsc: resident check host did not close after termination"),
-      );
-      // Reject first: destroying inherited pipes can cause Node's close event,
-      // but releasing our handles cannot prove a graceful physical join.
-      this.releaseTransport?.();
-      this.releaseTransport = undefined;
-    }, this.grace);
-  }
-
-  private static ignoreTransportError(): void {}
-
-  private exitError(): Error {
-    const detail = this.stderr.trim();
-    if (detail.length !== 0) return new Error(detail);
-    const signal =
-      this.child.signalCode === null ? "" : `, signal ${this.child.signalCode}`;
-    return new Error(
-      `ttsc: resident check host exited (code ${
-        this.child.exitCode ?? "null"
-      }${signal})`,
-    );
+    this.settleRetired(this.host.close());
   }
 }
 
-const STDERR_TAIL_LIMIT = 64 * 1024;
-
 const REPLY_ECHO_LIMIT = 200;
-
-const TERMINATION_GRACE_MS = 1_000;
 
 type HostResult = Extract<
   ResidentCheckProcessProtocol.Reply,
   { kind: "result" }
 >["result"];
 
-type PendingRequest = {
+/** What a reply is read with. */
+interface Asked {
   project: string;
-  reject(reason: Error): void;
   release: boolean;
-  resolve(result: HostResult): void;
-  settled: boolean;
-};
+}
 
 function parseResidentCheckResult(line: string): HostResult | undefined {
   let value: unknown;

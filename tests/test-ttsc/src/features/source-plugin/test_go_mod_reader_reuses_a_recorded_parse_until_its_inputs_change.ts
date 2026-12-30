@@ -26,10 +26,13 @@ import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
  * 3. A manifest Go rejects throws and records nothing.
  * 4. Project replacement directories through a fresh reader map: the projection
  *    and the load's later read both answer from the record.
+ * 5. Name a GOENV file below a regular file, as `HOME=/dev/null` does. No such
+ *    file exists, so its parse is recorded like any other.
+ * 6. Read a module at the place of a regular file. It has no manifest.
  *
  * @evidence contracts/testing.md#behavioral-verification The production reader and projection run over a real record store on disk; the returned module path and directives and the Go commands they asked for are asserted.
  * @evidence contracts/testing.md#independent-expectations The authored module path and replace directives are the oracles for a parse, and the absence of a `mod` command is the oracle for a recorded one.
- * @evidence contracts/testing.md#distinguishing-cases Unchanged inputs reuse; an edited manifest, a GOFLAGS change, a GOENV file change, a rewritten tool and a store-less reader each parse; a rejected manifest records nothing; a projection's reader without the store would parse on the later read.
+ * @evidence contracts/testing.md#distinguishing-cases Unchanged inputs reuse; an edited manifest, a GOFLAGS change, a GOENV file change, a rewritten tool and a store-less reader each parse; a rejected manifest records nothing; a projection's reader without the store would parse on the later read. A settings file and a module below a regular file are absent, which POSIX reports with another code than an absent name.
  * @evidence contracts/testing.md#execution-ownership A unit that starts no process: `AuthoredGoTool` answers every Go command through the product's own launch owner. `test_go_commands_are_sent_exactly_and_their_failures_named` holds the malformed answers.
  */
 export function test_go_mod_reader_reuses_a_recorded_parse_until_its_inputs_change(): void {
@@ -156,4 +159,28 @@ export function test_go_mod_reader_reuses_a_recorded_parse_until_its_inputs_chan
   const later = load();
   assert.deepEqual(later.value, projected.value);
   assert.ok(!later.commands.includes("mod"), "the next load parses nothing");
+
+  const blocked = { ...baseEnv, GOENV: path.join(manifest, "go", "env") };
+  assert.equal(read(blocked).parsed, true, "another settings file");
+  assert.equal(
+    read(blocked).parsed,
+    false,
+    "a settings file below a regular file is absent",
+  );
+
+  const nowhere = go.record(() => ({
+    info: SourcePluginWorkspace.createGoModReader(
+      go.binary,
+      "plugin",
+      baseEnv,
+    ).read(manifest),
+    replaced: pluginModuleReplaceDirectories(manifest, baseEnv, go.binary),
+  }));
+  assert.deepEqual(nowhere, {
+    commands: [],
+    value: {
+      info: { modulePath: null, directives: [], replacements: [] },
+      replaced: [],
+    },
+  });
 }

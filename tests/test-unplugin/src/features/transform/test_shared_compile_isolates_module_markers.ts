@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
+import { ProcessIdentity } from "../../../../../packages/ttsc/src/system/process/ProcessIdentity";
 import { claimSharedCompile } from "../../../../../packages/unplugin/src/core/transform/session/claimSharedCompile";
-import { ProcessOwner } from "../../../../../packages/unplugin/src/core/transform/utils/ProcessOwner";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -88,7 +88,7 @@ export async function test_shared_compile_isolates_module_markers(): Promise<voi
   const reader = markers.find((name) => name.startsWith(manifest + "."));
   assert.ok(reader);
   assert.equal(reader.slice(0, reader.lastIndexOf(".")), manifest);
-  assert.equal(reader.split("_").at(-1), ProcessOwner.name());
+  assert.equal(reader.split("_").at(-1), ProcessIdentity.name());
 
   await adopt(second, next);
   await publish(next);

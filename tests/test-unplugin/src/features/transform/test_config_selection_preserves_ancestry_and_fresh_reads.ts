@@ -7,6 +7,7 @@ import { findDeclaredValue } from "../../../../../packages/unplugin/src/core/tsc
 import { readEffectiveTsconfigPaths } from "../../../../../packages/unplugin/src/core/tsconfig/readEffectiveTsconfigPaths";
 import { readEffectiveTsconfigTemplateFileSpecs } from "../../../../../packages/unplugin/src/core/tsconfig/readEffectiveTsconfigTemplateFileSpecs";
 import { readProjectMembershipPolicy } from "../../../../../packages/unplugin/src/core/tsconfig/readProjectMembershipPolicy";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -35,14 +36,9 @@ export async function test_config_selection_preserves_ancestry_and_fresh_reads()
   const root = TestProject.physicalPath(
     TestProject.tmpdir("ttsc-policy-context-"),
   );
-  const failures: Error[] = [];
-  const check = (name: string, operation: () => void): void => {
-    try {
-      operation();
-    } catch (cause) {
-      failures.push(new Error(name, { cause }));
-    }
-  };
+  const failures = new TestFailureLedger();
+  const check = (name: string, operation: () => void): void =>
+    failures.row(name, operation);
   const at = (name: string): string => path.join(root, name);
   const pattern = (name: string): string => at(name).replaceAll("\\", "/");
   const write = (name: string, value: unknown): void => {
@@ -91,12 +87,10 @@ export async function test_config_selection_preserves_ancestry_and_fresh_reads()
       null,
     );
     assert.deepEqual([...seen], [fs.realpathSync(at("base.json"))]);
-    assert.deepEqual(
+    assert.equal(
       findDeclaredValue(at("base.json"), () => null, new Set()),
-      {
-        baseDir: root,
-        value: null,
-      },
+      null,
+      "null clears a value and is none itself",
     );
   });
   check(
@@ -251,6 +245,5 @@ export async function test_config_selection_preserves_ancestry_and_fresh_reads()
       );
     },
   );
-  if (failures.length !== 0)
-    throw new AggregateError(failures, "config ancestry/freshness failed");
+  failures.throwIfFailed("config ancestry/freshness failed");
 }

@@ -2,7 +2,6 @@ package linthost
 
 import (
   "encoding/json"
-  "os"
   "path/filepath"
   "strings"
   "testing"
@@ -15,25 +14,19 @@ import (
 // file URI outside `--cwd` before reading that path, so malformed requests do
 // not touch arbitrary files just to discover they cannot be copied.
 //
-// 1. Seed a normal lint project.
-// 2. Create an unreadable file outside the project.
-// 3. Execute `ttsc.lint.fixAll` for that outside URI.
-// 4. Assert the error names the project-boundary rejection, not a read failure.
+//  1. Seed a normal lint project, and name a file outside of it that does not
+//     exist.
+//  2. Execute `ttsc.lint.fixAll` for that outside URI.
+//  3. Require the rejection by the project boundary, not a missing file.
 //
-// @evidence contracts/testing.md#behavioral-verification Fix-all rejects a mode-0000 target outside cwd with the authored workspace-boundary error. This observes the rejection response, not a count of filesystem reads.
-// @evidence contracts/testing.md#independent-expectations The authored outside URI and required outside-cwd error establish project-boundary rejection independently of platform-specific permission error text.
-// @evidence contracts/testing.md#distinguishing-cases The outside file has mode 0000, which can deny an unprivileged read; privileged runners and Windows, where the mode only sets the read-only attribute, may still read it. The test requires nonzero status and the outside-cwd message, without proving read denial or detecting an ignored earlier read.
-// @evidence contracts/testing.md#execution-ownership Calls run lsp-execute-command with fix-all in process on a URI for a mode 0000 file outside the project and inspects the captured stderr on every system; no editor or built host is started.
+// @evidence contracts/testing.md#behavioral-verification Fix-all rejects a target outside cwd with the authored workspace-boundary error, although no file stands there.
+// @evidence contracts/testing.md#independent-expectations The authored outside URI and required outside-cwd error establish project-boundary rejection independently of a platform's text for a missing file.
+// @evidence contracts/testing.md#distinguishing-cases The target is absent for every account and on every system, so a command that reads or looks up the file first ends with another error.
+// @evidence contracts/testing.md#execution-ownership Calls run lsp-execute-command with fix-all in process on a URI outside the project and inspects the captured stderr on every system; no editor or built host is started.
 func TestLSPExecuteCommandRejectsTargetOutsideCwdBeforeRead(t *testing.T) {
   root := seedLintProject(t, "var legacy = 1;\n")
   seedLintRules(t, root, map[string]string{"no-var": "error"})
-  outside := filepath.Join(t.TempDir(), "outside.ts")
-  writeFile(t, outside, "var outside = 1;\n")
-  if err := os.Chmod(outside, 0o000); err != nil {
-    t.Fatal(err)
-  }
-  t.Cleanup(func() { _ = os.Chmod(outside, 0o644) })
-  uri := lintTestFileURI(t, outside)
+  uri := lintTestFileURI(t, filepath.Join(t.TempDir(), "outside.ts"))
   argsJSON, err := json.Marshal([]string{uri})
   if err != nil {
     t.Fatal(err)

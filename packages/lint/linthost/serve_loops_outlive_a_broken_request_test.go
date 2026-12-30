@@ -34,10 +34,13 @@ var serveTypedRule = declareFileRule(projectResultFileRuleTestDouble{name: "serv
 //  3. Enable a rule that needs a checker of its own over a Program without one.
 //     The same Program must get one.
 //  4. Send the editor host the same broken requests.
+//  5. Repair the source and panic while the editor host applies that change.
+//     The next answer must hold the repaired text, though nothing names the
+//     change again.
 //
 // @evidence contracts/testing.md#behavioral-verification Runs both production loops and request handlers over authored lines and a real project.
 // @evidence contracts/testing.md#independent-expectations The protocol documents status 2 for a failed request and a failed stream; the authored var declaration and awaited number define the answers around them.
-// @evidence contracts/testing.md#distinguishing-cases Malformed JSON, a panic, a closed input, a failing input and a failing output are separate, as are a request before and after each failure.
+// @evidence contracts/testing.md#distinguishing-cases Malformed JSON, a panic while a Program loads and one while it takes a change, a closed input, a failing input and a failing output are separate, as are a request before and after each failure.
 // @evidence contracts/testing.md#execution-ownership The streams are readers and writers of the case and the hosts run in the test process, so nothing is started.
 func TestServeLoopsOutliveABrokenRequest(t *testing.T) {
   // No barrier of a rule stands around the host of a Program.
@@ -135,23 +138,33 @@ func TestServeLoopsOutliveABrokenRequest(t *testing.T) {
   seedLintRules(t, root, map[string]string{"no-var": "error"})
   editor := residentEditor(t, root)
   editor.process, editor.stderr = process, io.Discard
+  main := filepath.Join(root, "src", "main.ts")
   for index, step := range []struct {
-    line   string
+    line string
+    // text replaces the source, and the request then reports the change.
+    text   string
     broken bool
     code   int
     want   string
+    // empty wants the document and the project, both without a finding. The
+    // package registers project rules, so the project always answers.
+    empty bool
   }{
     {line: "{", code: 2, want: "lsp-serve: invalid request: "},
     {line: `{"verb":"lsp-unknown"}`, code: 2, want: `lsp-serve: unknown verb \"lsp-unknown\"`},
     {broken: true, code: 2, want: "lsp-serve: request panicked: broken host"},
     {want: "no-var"},
+    {text: "export const a = 1;\n", broken: true, code: 2, want: "lsp-serve: request panicked: broken host"},
+    {empty: true},
   } {
     line := step.line
     if line == "" {
-      request, err := json.Marshal(serveLSPRequest{
-        Verb: "lsp-diagnostics",
-        URI:  lintTestFileURI(t, filepath.Join(root, "src", "main.ts")),
-      })
+      message := serveLSPRequest{Verb: "lsp-diagnostics", URI: lintTestFileURI(t, main)}
+      if step.text != "" {
+        writeFile(t, main, step.text)
+        message.Changed = []string{message.URI}
+      }
+      request, err := json.Marshal(message)
       if err != nil {
         t.Fatal(err)
       }
@@ -168,6 +181,13 @@ func TestServeLoopsOutliveABrokenRequest(t *testing.T) {
     }
     if answer.Code != step.code || !strings.Contains(out.String(), step.want) {
       t.Errorf("editor request %d: %q, want code %d with %q", index, out.String(), step.code, step.want)
+    }
+    if step.empty {
+      var result lspDiagnosticsResult
+      if err := json.Unmarshal(answer.Result, &result); err != nil || result.Document == nil || len(result.Document) != 0 ||
+        result.Project == nil || result.Project.Diagnostics == nil || len(result.Project.Diagnostics) != 0 {
+        t.Errorf("editor request %d: %s (%v), want an empty document and an empty project", index, answer.Result, err)
+      }
     }
   }
 }

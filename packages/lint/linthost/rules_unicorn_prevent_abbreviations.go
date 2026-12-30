@@ -15,11 +15,9 @@
 package linthost
 
 import (
-  "bytes"
   "encoding/json"
   "errors"
   "fmt"
-  "io"
   "math"
   "path/filepath"
   "regexp"
@@ -54,20 +52,6 @@ type unicornPreventAbbreviationsOptions struct {
   replacements                    map[string][]string
   allowList                       map[string]bool
   ignore                          []*regexp.Regexp
-}
-
-type unicornPreventAbbreviationsRawOptions struct {
-  CheckProperties                 *bool           `json:"checkProperties"`
-  CheckVariables                  *bool           `json:"checkVariables"`
-  CheckDefaultAndNamespaceImports json.RawMessage `json:"checkDefaultAndNamespaceImports"`
-  CheckShorthandImports           json.RawMessage `json:"checkShorthandImports"`
-  CheckShorthandProperties        *bool           `json:"checkShorthandProperties"`
-  CheckFilenames                  *bool           `json:"checkFilenames"`
-  ExtendDefaultReplacements       *bool           `json:"extendDefaultReplacements"`
-  Replacements                    json.RawMessage `json:"replacements"`
-  ExtendDefaultAllowList          *bool           `json:"extendDefaultAllowList"`
-  AllowList                       json.RawMessage `json:"allowList"`
-  Ignore                          json.RawMessage `json:"ignore"`
 }
 
 type unicornPreventAbbreviationsReplacementPatch struct {
@@ -332,104 +316,36 @@ func decodeUnicornPreventAbbreviationsOptions(raw json.RawMessage) (unicornPreve
     replacements:                    cloneUnicornPreventAbbreviationsReplacements(unicornPreventAbbreviationsDefaultReplacements),
     allowList:                       cloneUnicornPreventAbbreviationsAllowList(unicornPreventAbbreviationsDefaultAllowList),
   }
+  extendReplacements, extendAllowList := true, true
+  patches := map[string]unicornPreventAbbreviationsReplacementPatch{}
+  var allowList map[string]bool
+  if err := readRuleObject(raw, map[string]func(json.RawMessage) error{
+    "checkProperties":                 booleanOption(&options.checkProperties),
+    "checkVariables":                  booleanOption(&options.checkVariables),
+    "checkDefaultAndNamespaceImports": unicornPreventAbbreviationsImportOption(&options.checkDefaultAndNamespaceImports),
+    "checkShorthandImports":           unicornPreventAbbreviationsImportOption(&options.checkShorthandImports),
+    "checkShorthandProperties":        booleanOption(&options.checkShorthandProperties),
+    "checkFilenames":                  booleanOption(&options.checkFilenames),
+    "extendDefaultReplacements":       booleanOption(&extendReplacements),
+    "replacements": func(raw json.RawMessage) error {
+      return readUnicornPreventAbbreviationsReplacements(raw, patches)
+    },
+    "extendDefaultAllowList": booleanOption(&extendAllowList),
+    "allowList":              booleanMapOption(&allowList),
+    "ignore":                 withoutNullEntries(uniquePatternListOption(&options.ignore)),
+  }); err != nil {
+    return options, describeUnicornPreventAbbreviationsError(err)
+  }
+
   for _, pattern := range unicornPreventAbbreviationsDefaultIgnore {
     options.ignore = append(options.ignore, regexp.MustCompile(pattern))
   }
-  trimmed := bytes.TrimSpace(raw)
-  if len(trimmed) == 0 {
-    return options, nil
-  }
-  if trimmed[0] != '{' {
-    return options, errors.New("options must be an object")
-  }
-
-  var rawFields map[string]json.RawMessage
-  if err := json.Unmarshal(trimmed, &rawFields); err != nil {
-    return options, fmt.Errorf("options must be an object: %w", err)
-  }
-  // The value marks boolean fields, whose pointer-backed decoding would
-  // otherwise make an explicit null indistinguishable from omission.
-  knownFields := map[string]bool{
-    "checkProperties":                 true,
-    "checkVariables":                  true,
-    "checkDefaultAndNamespaceImports": false,
-    "checkShorthandImports":           false,
-    "checkShorthandProperties":        true,
-    "checkFilenames":                  true,
-    "extendDefaultReplacements":       true,
-    "replacements":                    false,
-    "extendDefaultAllowList":          true,
-    "allowList":                       false,
-    "ignore":                          false,
-  }
-  for name, value := range rawFields {
-    boolean, known := knownFields[name]
-    if !known {
-      return options, fmt.Errorf("unknown option %q", name)
-    }
-    if boolean && bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
-      return options, fmt.Errorf("option %q must be a boolean", name)
-    }
-  }
-
-  decoder := json.NewDecoder(bytes.NewReader(trimmed))
-  decoder.DisallowUnknownFields()
-  var configured unicornPreventAbbreviationsRawOptions
-  if err := decoder.Decode(&configured); err != nil {
-    return options, fmt.Errorf("options must be an object: %w", err)
-  }
-  if err := requireUnicornPreventAbbreviationsEOF(decoder); err != nil {
-    return options, err
-  }
-
-  if configured.CheckProperties != nil {
-    options.checkProperties = *configured.CheckProperties
-  }
-  if configured.CheckVariables != nil {
-    options.checkVariables = *configured.CheckVariables
-  }
-  if configured.CheckShorthandProperties != nil {
-    options.checkShorthandProperties = *configured.CheckShorthandProperties
-  }
-  if configured.CheckFilenames != nil {
-    options.checkFilenames = *configured.CheckFilenames
-  }
-
-  var err error
-  options.checkDefaultAndNamespaceImports, err = decodeUnicornPreventAbbreviationsImportMode(
-    configured.CheckDefaultAndNamespaceImports,
-    "checkDefaultAndNamespaceImports",
-    unicornPreventAbbreviationsImportInternal,
-  )
-  if err != nil {
-    return options, err
-  }
-  options.checkShorthandImports, err = decodeUnicornPreventAbbreviationsImportMode(
-    configured.CheckShorthandImports,
-    "checkShorthandImports",
-    unicornPreventAbbreviationsImportInternal,
-  )
-  if err != nil {
-    return options, err
-  }
-
-  extendReplacements := configured.ExtendDefaultReplacements == nil || *configured.ExtendDefaultReplacements
   if !extendReplacements {
     options.replacements = make(map[string][]string)
   }
-  patches, err := decodeUnicornPreventAbbreviationsReplacementPatches(configured.Replacements)
-  if err != nil {
-    return options, err
-  }
   applyUnicornPreventAbbreviationsReplacementPatches(options.replacements, patches)
-
-  extendAllowList := configured.ExtendDefaultAllowList == nil || *configured.ExtendDefaultAllowList
   if !extendAllowList {
     options.allowList = make(map[string]bool)
-  }
-  allowList, err := decodeUnicornPreventAbbreviationsBooleanMap(configured.AllowList, "allowList")
-  if err != nil {
-    return options, err
   }
   for name, allowed := range allowList {
     if allowed {
@@ -438,114 +354,69 @@ func decodeUnicornPreventAbbreviationsOptions(raw json.RawMessage) (unicornPreve
       delete(options.allowList, name)
     }
   }
-
-  ignore, err := decodeUnicornPreventAbbreviationsIgnore(configured.Ignore)
-  if err != nil {
-    return options, err
-  }
-  options.ignore = append(options.ignore, ignore...)
   return options, nil
 }
 
-func requireUnicornPreventAbbreviationsEOF(decoder *json.Decoder) error {
-  var trailing any
-  if err := decoder.Decode(&trailing); err != io.EOF {
-    if err == nil {
-      return errors.New("options must contain exactly one object")
+func describeUnicornPreventAbbreviationsError(err error) error {
+  refused := err.(*ruleOptionError)
+  switch refused.name {
+  case "replacements":
+    return fmt.Errorf(`option "replacements%w`, refused.cause)
+  case "ignore":
+    entry, isEntry := refused.cause.(*listEntryError)
+    switch {
+    case !isEntry || entry.problem == listEntryIsNoText:
+      return errors.New(`option "ignore" must be an array of regular-expression strings`)
+    case entry.problem == listEntryIsDuplicate:
+      return fmt.Errorf(`option "ignore"[%d] duplicates %q`, entry.index, entry.value)
     }
-    return fmt.Errorf("options contain trailing data: %w", err)
   }
-  return nil
+  return err
 }
 
-func decodeUnicornPreventAbbreviationsImportMode(
-  raw json.RawMessage,
-  name string,
-  fallback unicornPreventAbbreviationsImportMode,
-) (unicornPreventAbbreviationsImportMode, error) {
-  if len(raw) == 0 {
-    return fallback, nil
-  }
-  var value any
-  if err := json.Unmarshal(raw, &value); err != nil {
-    return fallback, fmt.Errorf("option %q must be a boolean or \"internal\"", name)
-  }
-  switch configured := value.(type) {
-  case bool:
-    if configured {
-      return unicornPreventAbbreviationsImportAll, nil
+// unicornPreventAbbreviationsImportOption reads which imports are checked.
+func unicornPreventAbbreviationsImportOption(out *unicornPreventAbbreviationsImportMode) func(json.RawMessage) error {
+  return func(raw json.RawMessage) error {
+    enabled, mode := false, ""
+    switch {
+    case booleanOption(&enabled)(raw) == nil:
+      *out = unicornPreventAbbreviationsImportOff
+      if enabled {
+        *out = unicornPreventAbbreviationsImportAll
+      }
+    case textOption(&mode)(raw) == nil && mode == "internal":
+      *out = unicornPreventAbbreviationsImportInternal
+    default:
+      return fmt.Errorf(`a boolean or "internal"`)
     }
-    return unicornPreventAbbreviationsImportOff, nil
-  case string:
-    if configured == "internal" {
-      return unicornPreventAbbreviationsImportInternal, nil
-    }
+    return nil
   }
-  return fallback, fmt.Errorf("option %q must be a boolean or \"internal\"", name)
 }
 
-func decodeUnicornPreventAbbreviationsReplacementPatches(
-  raw json.RawMessage,
-) (map[string]unicornPreventAbbreviationsReplacementPatch, error) {
-  patches := make(map[string]unicornPreventAbbreviationsReplacementPatch)
-  if len(raw) == 0 {
-    return patches, nil
-  }
+// readUnicornPreventAbbreviationsReplacements reads what each abbreviation
+// becomes, where `false` allows it. Its errors go on behind the name of the
+// option, which a wrong abbreviation joins before the closing quote.
+func readUnicornPreventAbbreviationsReplacements(raw json.RawMessage, out map[string]unicornPreventAbbreviationsReplacementPatch) error {
   var entries map[string]json.RawMessage
-  if err := json.Unmarshal(raw, &entries); err != nil || entries == nil {
-    return nil, errors.New("option \"replacements\" must be an object")
+  if ruleOptionValue(&entries, "")(raw) != nil {
+    return errors.New(`" must be an object`)
   }
   for name, value := range entries {
-    var disabled *bool
-    if err := json.Unmarshal(value, &disabled); err == nil && disabled != nil {
-      if *disabled {
-        return nil, fmt.Errorf("option \"replacements.%s\" must be false or an object", name)
+    enabled := false
+    if booleanOption(&enabled)(value) == nil {
+      if enabled {
+        return fmt.Errorf(`.%s" must be false or an object`, name)
       }
-      patches[name] = unicornPreventAbbreviationsReplacementPatch{disabled: true}
+      out[name] = unicornPreventAbbreviationsReplacementPatch{disabled: true}
       continue
     }
-    replacements, err := decodeUnicornPreventAbbreviationsBooleanMap(value, "replacements."+name)
-    if err != nil {
-      return nil, err
+    var patch unicornPreventAbbreviationsReplacementPatch
+    if booleanMapOption(&patch.values)(value) != nil {
+      return fmt.Errorf(`.%s" must be an object with boolean values`, name)
     }
-    patches[name] = unicornPreventAbbreviationsReplacementPatch{values: replacements}
+    out[name] = patch
   }
-  return patches, nil
-}
-
-func decodeUnicornPreventAbbreviationsBooleanMap(raw json.RawMessage, name string) (map[string]bool, error) {
-  values := make(map[string]bool)
-  if len(raw) == 0 {
-    return values, nil
-  }
-  if err := json.Unmarshal(raw, &values); err != nil || values == nil {
-    return nil, fmt.Errorf("option %q must be an object with boolean values", name)
-  }
-  return values, nil
-}
-
-func decodeUnicornPreventAbbreviationsIgnore(raw json.RawMessage) ([]*regexp.Regexp, error) {
-  if len(raw) == 0 {
-    return nil, nil
-  }
-  var patterns []string
-  if err := json.Unmarshal(raw, &patterns); err != nil || patterns == nil {
-    return nil, errors.New("option \"ignore\" must be an array of regular-expression strings")
-  }
-  compiled := make([]*regexp.Regexp, 0, len(patterns))
-  seen := make(map[string]struct{}, len(patterns))
-  for index, pattern := range patterns {
-    if _, duplicate := seen[pattern]; duplicate {
-      return nil, fmt.Errorf("option \"ignore\"[%d] duplicates %q", index, pattern)
-    }
-    seen[pattern] = struct{}{}
-    expression, err := regexp.Compile(pattern)
-    if err != nil {
-      return nil, fmt.Errorf("option \"ignore\"[%d] must be a valid regular expression: %w", index, err)
-    }
-    compiled = append(compiled, expression)
-  }
-  return compiled, nil
+  return nil
 }
 
 func cloneUnicornPreventAbbreviationsReplacements(source map[string][]string) map[string][]string {
@@ -665,7 +536,7 @@ func collectUnicornPreventAbbreviationsOccupiedReferences(
   occupied unicornPreventAbbreviationsOccupiedNames,
 ) {
   for _, node := range identifiers {
-    if !unicornPreventAbbreviationsIsNameReference(node) {
+    if !isBindingReference(node) {
       continue
     }
     symbol := unicornPreventAbbreviationsCanonicalSymbol(ctx, node)
@@ -746,98 +617,10 @@ func unicornPreventAbbreviationsIsFunctionLike(node *shimast.Node) bool {
   return false
 }
 
-func unicornPreventAbbreviationsIsNameReference(node *shimast.Node) bool {
-  if node == nil || node.Parent == nil {
-    return true
-  }
-  if unicornPreventAbbreviationsIsIntrinsicJSXTagName(node) ||
-    unicornPreventAbbreviationsIsImportTypeQualifier(node) {
-    return false
-  }
-  parent := node.Parent
-  switch parent.Kind {
-  case shimast.KindPropertyAccessExpression:
-    access := parent.AsPropertyAccessExpression()
-    return access == nil || access.Name() != node
-  case shimast.KindQualifiedName:
-    name := parent.AsQualifiedName()
-    return name == nil || name.Right != node
-  case shimast.KindPropertyAssignment:
-    assignment := parent.AsPropertyAssignment()
-    return assignment == nil || assignment.Name() != node
-  case shimast.KindBindingElement:
-    element := parent.AsBindingElement()
-    return element == nil || element.PropertyName != node
-  case shimast.KindMethodDeclaration,
-    shimast.KindPropertyDeclaration,
-    shimast.KindGetAccessor,
-    shimast.KindSetAccessor,
-    shimast.KindMethodSignature,
-    shimast.KindPropertySignature,
-    shimast.KindEnumMember:
-    return parent.Name() != node
-  case shimast.KindImportSpecifier:
-    specifier := parent.AsImportSpecifier()
-    return specifier == nil || specifier.PropertyName != node
-  case shimast.KindExportSpecifier:
-    specifier := parent.AsExportSpecifier()
-    if unicornPreventAbbreviationsExportSpecifierHasModuleSource(parent) {
-      return false
-    }
-    return specifier == nil || specifier.Name() != node || specifier.PropertyName == nil
-  case shimast.KindLabeledStatement:
-    statement := parent.AsLabeledStatement()
-    return statement == nil || statement.Label != node
-  case shimast.KindBreakStatement:
-    statement := parent.AsBreakStatement()
-    return statement == nil || statement.Label != node
-  case shimast.KindContinueStatement:
-    statement := parent.AsContinueStatement()
-    return statement == nil || statement.Label != node
-  case shimast.KindJsxAttribute:
-    return parent.Name() != node
-  case shimast.KindNamedTupleMember,
-    shimast.KindImportAttribute,
-    shimast.KindNamespaceExport,
-    shimast.KindNamespaceExportDeclaration,
-    shimast.KindMetaProperty:
-    return parent.Name() != node
-  case shimast.KindJsxNamespacedName:
-    return false
-  }
-  return true
-}
-
-func unicornPreventAbbreviationsIsIntrinsicJSXTagName(node *shimast.Node) bool {
-  if node == nil || node.Parent == nil || !shimscanner.IsIntrinsicJsxName(identifierText(node)) {
-    return false
-  }
-  switch node.Parent.Kind {
-  case shimast.KindJsxOpeningElement,
-    shimast.KindJsxSelfClosingElement,
-    shimast.KindJsxClosingElement:
-    return node.Parent.TagName() == node
-  }
-  return false
-}
-
-func unicornPreventAbbreviationsIsImportTypeQualifier(node *shimast.Node) bool {
-  current := node
-  for current != nil && current.Parent != nil && current.Parent.Kind == shimast.KindQualifiedName {
-    current = current.Parent
-  }
-  if current == nil || current.Parent == nil || current.Parent.Kind != shimast.KindImportType {
-    return false
-  }
-  imported := current.Parent.AsImportTypeNode()
-  return imported != nil && imported.Qualifier == current
-}
-
 func unicornPreventAbbreviationsExportSpecifierHasModuleSource(specifier *shimast.Node) bool {
   for current := specifier; current != nil; current = current.Parent {
     if current.Kind == shimast.KindExportDeclaration {
-      declaration := current.AsExportDeclaration()
-      return declaration != nil && declaration.ModuleSpecifier != nil
+      return current.AsExportDeclaration().ModuleSpecifier != nil
     }
     if current.Kind == shimast.KindSourceFile {
       return false
@@ -873,17 +656,11 @@ func unicornPreventAbbreviationsBindingIdentifier(node *shimast.Node) *shimast.N
   }
   switch node.Kind {
   case shimast.KindVariableDeclaration:
-    if declaration := node.AsVariableDeclaration(); declaration != nil {
-      return unicornPreventAbbreviationsPlainBindingName(declaration.Name())
-    }
+    return unicornPreventAbbreviationsPlainBindingName(node.AsVariableDeclaration().Name())
   case shimast.KindParameter:
-    if declaration := node.AsParameterDeclaration(); declaration != nil {
-      return unicornPreventAbbreviationsPlainBindingName(declaration.Name())
-    }
+    return unicornPreventAbbreviationsPlainBindingName(node.AsParameterDeclaration().Name())
   case shimast.KindBindingElement:
-    if element := node.AsBindingElement(); element != nil {
-      return unicornPreventAbbreviationsPlainBindingName(element.Name())
-    }
+    return unicornPreventAbbreviationsPlainBindingName(node.AsBindingElement().Name())
   case shimast.KindFunctionDeclaration,
     shimast.KindFunctionExpression,
     shimast.KindClassDeclaration,
@@ -958,7 +735,7 @@ func unicornPreventAbbreviationsBindingScope(declaration *shimast.Node) *shimast
     }
     return nil
   }
-  scope := preferConstLexicalScope(declaration)
+  scope := scopeHolder(declaration)
   if scope != nil && scope.Kind == shimast.KindBlock && scope.Parent != nil &&
     scope.Parent.Kind == shimast.KindCatchClause {
     return scope.Parent
@@ -1118,7 +895,7 @@ func unicornPreventAbbreviationsShouldCheckBinding(
   case shimast.KindVariableDeclaration:
     variable := declaration.AsVariableDeclaration()
     if variable != nil {
-      if _, required := unicornPreventAbbreviationsStaticRequireModule(variable.Initializer); required {
+      if staticRequireStringLiteral(variable.Initializer) != nil {
         return unicornPreventAbbreviationsImportAllowed(
           options.checkDefaultAndNamespaceImports,
           unicornPreventAbbreviationsIsInternalImport(declaration),
@@ -1176,33 +953,21 @@ func unicornPreventAbbreviationsImportAllowed(
 
 func unicornPreventAbbreviationsIsInternalImport(declaration *shimast.Node) bool {
   if declaration != nil && declaration.Kind == shimast.KindVariableDeclaration {
-    variable := declaration.AsVariableDeclaration()
-    if variable == nil {
-      return false
-    }
-    source, required := unicornPreventAbbreviationsStaticRequireModule(variable.Initializer)
-    return required && unicornPreventAbbreviationsIsInternalModule(source)
+    literal := staticRequireStringLiteral(declaration.AsVariableDeclaration().Initializer)
+    return literal != nil && unicornPreventAbbreviationsIsInternalModule(literal.AsStringLiteral().Text)
   }
   for ancestor := declaration; ancestor != nil; ancestor = ancestor.Parent {
     if ancestor.Kind == shimast.KindImportDeclaration {
-      imported := ancestor.AsImportDeclaration()
-      if imported == nil {
-        return false
-      }
-      source := stringLiteralText(imported.ModuleSpecifier)
+      source := stringLiteralText(ancestor.AsImportDeclaration().ModuleSpecifier)
       return unicornPreventAbbreviationsIsInternalModule(source)
     }
     if ancestor.Kind == shimast.KindImportEqualsDeclaration {
       imported := ancestor.AsImportEqualsDeclaration()
-      if imported == nil || imported.ModuleReference == nil ||
+      if imported.ModuleReference == nil ||
         imported.ModuleReference.Kind != shimast.KindExternalModuleReference {
         return false
       }
-      external := imported.ModuleReference.AsExternalModuleReference()
-      if external == nil {
-        return false
-      }
-      source := stringLiteralText(external.Expression)
+      source := stringLiteralText(imported.ModuleReference.AsExternalModuleReference().Expression)
       return unicornPreventAbbreviationsIsInternalModule(source)
     }
   }
@@ -1214,27 +979,23 @@ func unicornPreventAbbreviationsIsInternalModule(source string) bool {
     (strings.HasPrefix(source, ".") || strings.HasPrefix(source, "/"))
 }
 
-// Import controls apply only to upstream's exact static-require shape: one
-// ordinary string-literal argument on a non-optional bare require call.
-func unicornPreventAbbreviationsStaticRequireModule(node *shimast.Node) (string, bool) {
+// staticRequireStringLiteral returns the sole string-literal argument of a
+// plain, non-optional bare `require("...")` call (unwrapping parentheses), or nil.
+func staticRequireStringLiteral(node *shimast.Node) *shimast.Node {
   node = stripParens(node)
   if node == nil || node.Kind != shimast.KindCallExpression {
-    return "", false
+    return nil
   }
   call := node.AsCallExpression()
-  if call == nil || call.QuestionDotToken != nil || !readsRequire(call.Expression) ||
+  if call.QuestionDotToken != nil || !readsRequire(call.Expression) ||
     call.Arguments == nil || len(call.Arguments.Nodes) != 1 {
-    return "", false
+    return nil
   }
   argument := call.Arguments.Nodes[0]
   if argument == nil || argument.Kind != shimast.KindStringLiteral {
-    return "", false
+    return nil
   }
-  literal := argument.AsStringLiteral()
-  if literal == nil {
-    return "", false
-  }
-  return literal.Text, true
+  return argument
 }
 
 func unicornPreventAbbreviationsIsExternalImportEquals(declaration *shimast.Node) bool {
@@ -1242,7 +1003,7 @@ func unicornPreventAbbreviationsIsExternalImportEquals(declaration *shimast.Node
     return false
   }
   imported := declaration.AsImportEqualsDeclaration()
-  return imported != nil && imported.ModuleReference != nil &&
+  return imported.ModuleReference != nil &&
     imported.ModuleReference.Kind == shimast.KindExternalModuleReference
 }
 
@@ -1265,7 +1026,7 @@ func unicornPreventAbbreviationsCanRenameBinding(
     return false
   }
   for _, reference := range binding.references {
-    if noFallthroughNodeIsJSXTagName(reference) {
+    if isJSXTagName(reference) {
       return false
     }
     if pos, end := tokenRange(ctx.File, reference); pos < 0 || end <= pos {
@@ -1488,24 +1249,23 @@ func unicornPreventAbbreviationsReferenceReplacement(node *shimast.Node, oldName
   parent := node.Parent
   switch parent.Kind {
   case shimast.KindShorthandPropertyAssignment:
-    shorthand := parent.AsShorthandPropertyAssignment()
-    if shorthand != nil && shorthand.Name() == node {
+    if parent.AsShorthandPropertyAssignment().Name() == node {
       return oldName + ": " + newName
     }
   case shimast.KindBindingElement:
     element := parent.AsBindingElement()
-    if element != nil && element.Name() == node && element.PropertyName == nil && element.DotDotDotToken == nil &&
+    if element.Name() == node && element.PropertyName == nil && element.DotDotDotToken == nil &&
       parent.Parent != nil && parent.Parent.Kind == shimast.KindObjectBindingPattern {
       return oldName + ": " + newName
     }
   case shimast.KindImportSpecifier:
     specifier := parent.AsImportSpecifier()
-    if specifier != nil && specifier.Name() == node && specifier.PropertyName == nil {
+    if specifier.Name() == node && specifier.PropertyName == nil {
       return oldName + " as " + newName
     }
   case shimast.KindExportSpecifier:
     specifier := parent.AsExportSpecifier()
-    if specifier != nil && specifier.Name() == node && specifier.PropertyName == nil {
+    if specifier.Name() == node && specifier.PropertyName == nil {
       return newName + " as " + oldName
     }
   }
@@ -1758,27 +1518,19 @@ func unicornPreventAbbreviationsIsProperty(node *shimast.Node) bool {
   parent := node.Parent
   switch parent.Kind {
   case shimast.KindPropertyAccessExpression:
-    access := parent.AsPropertyAccessExpression()
-    if access == nil || access.Name() != node || parent.Parent == nil {
+    if parent.AsPropertyAccessExpression().Name() != node || parent.Parent == nil {
       return false
     }
     switch parent.Parent.Kind {
     case shimast.KindBinaryExpression:
       expression := parent.Parent.AsBinaryExpression()
-      return expression != nil && expression.Left == parent && expression.OperatorToken != nil &&
+      return expression.Left == parent && expression.OperatorToken != nil &&
         isAssignmentOperator(expression.OperatorToken.Kind)
-    case shimast.KindPrefixUnaryExpression:
-      expression := parent.Parent.AsPrefixUnaryExpression()
-      return expression != nil && expression.Operand == parent &&
-        (expression.Operator == shimast.KindPlusPlusToken || expression.Operator == shimast.KindMinusMinusToken)
-    case shimast.KindPostfixUnaryExpression:
-      expression := parent.Parent.AsPostfixUnaryExpression()
-      return expression != nil && expression.Operand == parent &&
-        (expression.Operator == shimast.KindPlusPlusToken || expression.Operator == shimast.KindMinusMinusToken)
+    case shimast.KindPrefixUnaryExpression, shimast.KindPostfixUnaryExpression:
+      return updateOperand(parent.Parent) == parent
     }
   case shimast.KindPropertyAssignment:
-    assignment := parent.AsPropertyAssignment()
-    return assignment != nil && assignment.Name() == node &&
+    return parent.AsPropertyAssignment().Name() == node &&
       !isDestructuringAssignmentTarget(parent)
   case shimast.KindMethodDeclaration,
     shimast.KindPropertyDeclaration,
@@ -1789,7 +1541,7 @@ func unicornPreventAbbreviationsIsProperty(node *shimast.Node) bool {
     return parent.Name() == node
   case shimast.KindExportSpecifier:
     specifier := parent.AsExportSpecifier()
-    return specifier != nil && specifier.PropertyName != nil && specifier.Name() == node
+    return specifier.PropertyName != nil && specifier.Name() == node
   }
   return false
 }

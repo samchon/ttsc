@@ -20,18 +20,20 @@ import type { ITtscLintCypressUnsafeToChainCommandRuleOptions } from "./ITtscLin
  */
 export interface ITtscLintCypressRules {
   /**
-   * Require `should` or `and` in the screenshot's preceding chain, or a Cypress
-   * assertion at the end of the immediately preceding sibling statement. The
-   * check does not establish application stability or evaluate assertions.
+   * Require a Cypress assertion before each `cy.screenshot()` call.
+   *
+   * The assertion is a `should` or `and` directly before the screenshot in its
+   * chain, or at the end of the statement before it. The first statement of a
+   * branch or a plain block follows the statement before that block.
    *
    * @reference https://github.com/cypress-io/eslint-plugin-cypress/blob/master/docs/rules/assertion-before-screenshot.md
    */
   "cypress/assertion-before-screenshot"?: TtscLintRuleSetting;
 
   /**
-   * Prefer `cy.should()` over `.and()` when starting a Cypress assertion chain
-   * — the native policy accepts an immediately preceding `should`, `and`, or
-   * `contains` method.
+   * Prefer `cy.should()` over `.and()` when starting a Cypress assertion chain.
+   * `.and()` is accepted directly after `.should()`, `.and()` or
+   * `.contains()`.
    *
    * @reference https://github.com/cypress-io/eslint-plugin-cypress/blob/master/docs/rules/no-and.md
    */
@@ -49,19 +51,19 @@ export interface ITtscLintCypressRules {
   "cypress/no-assigning-return-values"?: TtscLintRuleSetting;
 
   /**
-   * Reject `async` Cypress `before` / `beforeEach` hooks.
-   *
-   * Recognition follows the syntactic hook name and last function argument;
-   * runner ordering is not executed or measured.
+   * Reject `async` Cypress `before` / `beforeEach` hooks. Cypress already
+   * serializes commands.
    *
    * @reference https://github.com/cypress-io/eslint-plugin-cypress/blob/master/docs/rules/no-async-before.md
    */
   "cypress/no-async-before"?: TtscLintRuleSetting;
 
   /**
-   * Reject `async` callbacks in syntactically recognized `it`, `specify`, and
-   * `test` calls, including named modifiers. The check does not observe queue
-   * execution, promise completion, or the test's runtime result.
+   * Reject `async` callbacks of `it`, `specify` and `test`, also with a
+   * modifier such as `it.only`.
+   *
+   * Cypress builds a command queue when the test body runs and replays it
+   * later, so a promise of the body does not wait for the commands.
    *
    * @reference https://github.com/cypress-io/eslint-plugin-cypress/blob/master/docs/rules/no-async-tests.md
    */
@@ -80,8 +82,8 @@ export interface ITtscLintCypressRules {
   /**
    * Reject `cy.debug()` and chained `.debug()` commands.
    *
-   * This checks the chain method name; it does not observe an attached debugger
-   * or certify that a particular execution hangs.
+   * The command stops the test while the developer tools are open. It belongs
+   * to local exploration, not to a committed test.
    *
    * @reference https://github.com/cypress-io/eslint-plugin-cypress/blob/master/docs/rules/no-debug.md
    */
@@ -90,6 +92,9 @@ export interface ITtscLintCypressRules {
   /**
    * Reject `{ force: true }` on Cypress action commands such as `.click({
    * force: true })`. The option masks real UX issues.
+   *
+   * It checks `check`, `click`, `dblclick`, `focus`, `rightclick`, `select`,
+   * `trigger` and `type`.
    *
    * @reference https://github.com/cypress-io/eslint-plugin-cypress/blob/master/docs/rules/no-force.md
    */
@@ -127,10 +132,12 @@ export interface ITtscLintCypressRules {
   "cypress/no-xpath"?: TtscLintRuleSetting;
 
   /**
-   * Require supported static `cy.get()` selector forms to begin with a `data-*`
-   * attribute selector or `@` alias. Literal strings, tracked const names,
-   * supported templates, and conditional alternatives are inspected; unknown
-   * expressions are skipped.
+   * Require `cy.get()` selectors to target a `data-*` attribute.
+   *
+   * A selector passes when it starts with a `data-*` attribute or names an
+   * alias (`@name`). The rule reads string and template literals, constants of
+   * the same file and both branches of a conditional expression. It skips every
+   * other selector.
    *
    * @reference https://github.com/cypress-io/eslint-plugin-cypress/blob/master/docs/rules/require-data-selectors.md
    */

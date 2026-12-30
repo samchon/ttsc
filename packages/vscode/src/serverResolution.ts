@@ -3,6 +3,7 @@ import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { resolveTsgo } from "ttsc/binary";
+import { WindowsCommandLine } from "ttsc/internal/process";
 import {
   type FilesystemPathIdentityContext,
   type FilesystemPathIdentityOperations,
@@ -16,6 +17,9 @@ import type { ResolutionCandidateInput } from "./ResolutionCandidateInput";
 import type { ServerExecutable } from "./ServerExecutable";
 import type { ServerLaunchCommand } from "./ServerLaunchCommand";
 import type { ServerProcessOptions } from "./ServerProcessOptions";
+// Explicit `.ts` extension is required because Node's native `--experimental-strip-types`
+// ESM loader (used by `case_vscode_server_launch_command_spawns_windows_command_shim.ts`)
+// imports `serverResolution.ts` directly without a custom extension resolver.
 import {
   filterCandidatesByPhysicalRoots,
   planRootsByPhysicalIdentity,
@@ -113,9 +117,10 @@ const WRAPPED_COMMAND_IDS = ["ttsc.lint.fixAll", "ttsc.format.document"];
  *   fixture-specific workaround, and no cache of Node is cleared.
  *
  * @evidence contracts/portability.md#os-neutral-implementation
- *   Node createRequire, realpath, dirname/join/resolve and existsSync retain
- *   native package paths on Windows and POSIX, including junctions. No file
- *   path is parsed as a URL or interpolated into a command.
+ *   Node createRequire, realpath, dirname/join/resolve and statSync retain
+ *   native package paths on Windows and POSIX, including junctions, and reject
+ *   non-regular-file entries. No file path is parsed as a URL or interpolated
+ *   into a command.
  *
  * @evidence contracts/common.md#meaningful-documentation
  *   JSDoc states project package-anchor ownership, bin manifest selection, why
@@ -144,7 +149,7 @@ export function resolveTtscServerLauncher(
     );
     const installed = (resolve.paths("ttsc") ?? [])
       .map((directory) => path.join(directory, "ttsc", "package.json"))
-      .find((file) => fs.existsSync(file));
+      .find(isRegularFile);
     const packageJson =
       installed === undefined
         ? resolve("ttsc/package.json")
@@ -161,8 +166,11 @@ export function resolveTtscServerLauncher(
         ? manifest.bin.ttscserver
         : path.join("lib", "launcher", "ttscserver.js");
     const launcher = path.resolve(packageRoot, bin);
-    return fs.existsSync(launcher)
-      ? { launcher, version: String(manifest.version) }
+    return isRegularFile(launcher)
+      ? {
+          launcher,
+          version: typeof manifest.version === "string" ? manifest.version : "",
+        }
       : undefined;
   } catch {
     return undefined;
@@ -211,8 +219,9 @@ export function resolveTtscServerLauncher(
 export function findProjectRoot(
   start: string,
   stopAt?: string,
+  identities?: FilesystemPathIdentityContext,
 ): string | undefined {
-  const config = findProjectConfig(start, stopAt);
+  const config = findProjectConfig(start, stopAt, identities);
   return config ? path.dirname(config) : undefined;
 }
 
@@ -258,9 +267,9 @@ export function findProjectRoot(
  *   matching names.
  *
  * @evidence contracts/performance.md#reuse-equivalent-work
- *   One identity context serves the whole walk, so boundary and directory
- *   identities are resolved once; nothing is cached across calls, so later
- *   disk changes are seen.
+ *   One identity context (supplied or created per walk) serves the whole walk,
+ *   so boundary and directory identities are resolved once; nothing is cached
+ *   across calls, so later disk changes are seen.
  *
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources
  *   It retains nothing after the synchronous walk.
@@ -268,14 +277,15 @@ export function findProjectRoot(
 export function findProjectConfig(
   start: string,
   stopAt?: string,
+  identities?: FilesystemPathIdentityContext,
 ): string | undefined {
   let dir = path.resolve(start);
   const boundary = stopAt ? path.resolve(stopAt) : undefined;
-  const identities = boundary
-    ? createServerRootPathIdentityContext()
+  const resolvedIdentities = boundary
+    ? (identities ?? createServerRootPathIdentityContext())
     : undefined;
   for (;;) {
-    if (boundary && !identities!.isWithin(boundary, dir)) {
+    if (boundary && !resolvedIdentities!.isWithin(boundary, dir)) {
       return undefined;
     }
     const config = projectConfigIn(dir);
@@ -284,7 +294,8 @@ export function findProjectConfig(
     }
     if (
       boundary &&
-      identities!.resolve(dir).key === identities!.resolve(boundary).key
+      resolvedIdentities!.resolve(dir).key ===
+        resolvedIdentities!.resolve(boundary).key
     ) {
       return undefined;
     }
@@ -332,21 +343,27 @@ export function findProjectConfig(
  *   W workspace entries plus the optional active file require O(W) local
  *   iteration and candidate storage, with one delegated config walk per entry.
  *
- * @evidenceExclude contracts/performance.md#reuse-equivalent-work
- *   This function keeps no result across calls. The extension owns
- *   reconciliation-local directory memoization; config discovery here
- *   remains scoped to constructing one candidate list.
+ * @evidence contracts/performance.md#reuse-equivalent-work
+ *   One identity context (supplied by the caller or created once for the list)
+ *   serves every config walk in the call so repeated workspace boundaries are
+ *   probed once; nothing is kept across calls.
  *
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources
  *   It retains only the returned candidate array.
  */
 export function createResolutionCandidates(
   input: ResolutionCandidateInput,
+  identities?: FilesystemPathIdentityContext,
 ): ResolutionCandidate[] {
   const candidates: ResolutionCandidate[] = [];
+  const sharedIdentities = identities ?? createServerRootPathIdentityContext();
   if (input.activeFile) {
     const resolveFrom = path.dirname(input.activeFile);
-    const tsconfig = findProjectConfig(resolveFrom, input.activeWorkspaceRoot);
+    const tsconfig = findProjectConfig(
+      resolveFrom,
+      input.activeWorkspaceRoot,
+      sharedIdentities,
+    );
     candidates.push({
       cwd: tsconfig
         ? path.dirname(tsconfig)
@@ -356,7 +373,7 @@ export function createResolutionCandidates(
     });
   }
   for (const root of input.workspaceRoots ?? []) {
-    const tsconfig = findProjectConfig(root, root);
+    const tsconfig = findProjectConfig(root, root, sharedIdentities);
     candidates.push({
       cwd: tsconfig ? path.dirname(tsconfig) : root,
       resolveFrom: root,
@@ -386,17 +403,19 @@ export function createResolutionCandidates(
  *
  * @evidence contracts/common.md#clear-and-simple-design
  *   CLI arguments are assembled once. Launcher-kind branches only choose the
- *   executable representation; the Windows helper owns quoting and placeholders.
+ *   executable representation. The Windows helper owns the placeholders, and
+ *   ttsc owns the quoting.
  *
  * @evidence contracts/common.md#prohibited-implementation-shortcuts
  *   No launcher or global process method is patched.
  *
  * @evidence contracts/portability.md#os-neutral-implementation
- *   The Windows command boundary selects ComSpec, cmd /d /s /c, quotes each
- *   argument and sets windowsVerbatimArguments. POSIX and Windows native
- *   executables use separate argument arrays; JavaScript uses
- *   process.execPath. Unicode, spaces and metacharacters remain argument
- *   values.
+ *   The Windows command boundary selects ComSpec, takes the switches and the
+ *   quotes of ttsc and sets windowsVerbatimArguments. The switches turn
+ *   delayed expansion off, so a name between two exclamation marks stays
+ *   (samchon/ttsc#4030). POSIX and Windows native executables use separate
+ *   argument arrays; JavaScript uses process.execPath. Unicode, spaces and
+ *   metacharacters remain argument values.
  *
  * @evidence contracts/common.md#meaningful-documentation
  *   JSDoc explains JS/native/Windows-shim command preparation, the
@@ -439,7 +458,7 @@ export function createServerLaunchCommand(
     const commandShim = createWindowsCommandShim([launcher, ...args]);
     return {
       command: env.ComSpec || "cmd.exe",
-      args: ["/d", "/s", "/c", commandShim.payload],
+      args: [...WindowsCommandLine.SWITCHES, commandShim.payload],
       commandShimEnvironment: commandShim.environment,
       windowsVerbatimArguments: true,
     };
@@ -498,7 +517,7 @@ export function createServerExecutable(
   env: NodeJS.ProcessEnv = process.env,
 ): ServerExecutable {
   const launch = createServerLaunchCommand(launcher, candidate, platform, env);
-  const options = serverProcessOptions(candidate.cwd);
+  const options = serverProcessOptions(candidate.cwd, env);
   return {
     command: launch.command,
     args: launch.args,
@@ -1119,6 +1138,14 @@ export function rootKey(
   return identities.resolve(root).key;
 }
 
+function isRegularFile(candidate: string): boolean {
+  try {
+    return fs.statSync(candidate).isFile();
+  } catch {
+    return false;
+  }
+}
+
 function projectConfigIn(dir: string): string | undefined {
   try {
     const matches = fs
@@ -1127,12 +1154,8 @@ function projectConfigIn(dir: string): string | undefined {
       .sort(compareProjectConfigNames);
     for (const name of matches) {
       const candidate = path.join(dir, name);
-      try {
-        if (fs.statSync(candidate).isFile()) {
-          return candidate;
-        }
-      } catch {
-        // A dangling or unreadable candidate must not suppress a usable sibling.
+      if (isRegularFile(candidate)) {
+        return candidate;
       }
     }
     return undefined;
@@ -1148,11 +1171,14 @@ function compareProjectConfigNames(left: string, right: string): number {
     if (name === "jsconfig.json") return 2;
     return 3;
   };
-  return priority(left) - priority(right) || left.localeCompare(right);
+  return (
+    priority(left) - priority(right) ||
+    (left < right ? -1 : left > right ? 1 : 0)
+  );
 }
 
 function isJavaScriptLauncher(launcher: string): boolean {
-  return [".js", ".cjs", ".mjs"].includes(path.extname(launcher));
+  return [".js", ".cjs", ".mjs"].includes(path.extname(launcher).toLowerCase());
 }
 
 function isWindowsCommandLauncher(launcher: string): boolean {
@@ -1165,7 +1191,7 @@ function createWindowsCommandShim(args: readonly string[]): {
 } {
   const prefix = "TTSC_VSCODE_COMMAND_SHIM_ARG_";
   const environment = Object.fromEntries(
-    args.map((arg, index) => [prefix + index, quoteWindowsArg(arg)]),
+    args.map((arg, index) => [prefix + index, WindowsCommandLine.quote(arg)]),
   );
   return {
     environment,
@@ -1174,12 +1200,6 @@ function createWindowsCommandShim(args: readonly string[]): {
     // not expand again and their quotes continue to protect shell metacharacters.
     payload: `"${args.map((_, index) => `%${prefix}${index}%`).join(" ")}"`,
   };
-}
-
-function quoteWindowsArg(arg: string): string {
-  return `"${String(arg)
-    .replace(/(\\*)"/g, '$1$1\\"')
-    .replace(/(\\*)$/, "$1$1")}"`;
 }
 
 /**
@@ -1290,18 +1310,20 @@ export function resolveTsgoBinary(base: string): string | undefined {
  */
 export function serverProcessOptions(
   cwd?: string,
+  env: NodeJS.ProcessEnv = process.env,
 ): ServerProcessOptions | undefined {
   if (!cwd) {
     return undefined;
   }
   const tsgo = resolveTsgoBinary(cwd);
+  const base = env === process.env ? process.env : { ...process.env, ...env };
   return {
     cwd,
     env: tsgo
       ? {
-          ...process.env,
+          ...base,
           TTSC_TSGO_BINARY: tsgo,
         }
-      : process.env,
+      : base,
   };
 }

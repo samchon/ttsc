@@ -27,7 +27,7 @@ func (noRedeclare) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindSourceFile, shimast.KindModuleBlock, shimast.KindBlock}
 }
 func (noRedeclare) Check(ctx *Context, node *shimast.Node) {
-  statements := scopeStatements(node)
+  statements := parentStatements(node)
   if statements == nil {
     return
   }
@@ -52,7 +52,7 @@ func (noRedeclare) Check(ctx *Context, node *shimast.Node) {
   // bindings of the function scope. Pre-seed the seen map so a later
   // `var` or function declaration with the same name reports.
   if isFunctionScope && node.Kind == shimast.KindBlock && node.Parent != nil && isFunctionLikeKind(node.Parent) {
-    for _, name := range parameterBindingNames(node.Parent) {
+    for _, name := range bindingNamesOf(node.Parent.Parameters()) {
       if name != "" {
         seen[name] = node.Parent
       }
@@ -65,16 +65,11 @@ func (noRedeclare) Check(ctx *Context, node *shimast.Node) {
   // file, module block, function body) also collects every `var` of the blocks
   // inside a statement, up to the next function-like boundary.
   for _, stmt := range statements {
-    if stmt == nil {
+    if stmt.Kind == shimast.KindVariableStatement && !isFunctionScope &&
+      shimast.IsVar(stmt.AsVariableStatement().DeclarationList) {
       continue
     }
-    if stmt.Kind == shimast.KindVariableStatement && !isFunctionScope {
-      vs := stmt.AsVariableStatement()
-      if vs != nil && vs.DeclarationList != nil && shimast.IsVar(vs.DeclarationList) {
-        continue
-      }
-    }
-    for _, name := range immediateDeclarationNames(stmt) {
+    for _, name := range nonAmbientScopeDeclarationNames(stmt) {
       if name != "" {
         report(name, stmt)
       }
@@ -87,30 +82,6 @@ func (noRedeclare) Check(ctx *Context, node *shimast.Node) {
       })
     }
   }
-}
-
-// scopeStatements returns the direct statement list of a scope-defining
-// container (source file, module block, or block). Returns nil for any
-// other node kind so the caller can bail without further checks.
-func scopeStatements(node *shimast.Node) []*shimast.Node {
-  switch node.Kind {
-  case shimast.KindSourceFile:
-    file := node.AsSourceFile()
-    if file != nil && file.Statements != nil {
-      return file.Statements.Nodes
-    }
-  case shimast.KindModuleBlock:
-    mb := node.AsModuleBlock()
-    if mb != nil && mb.Statements != nil {
-      return mb.Statements.Nodes
-    }
-  case shimast.KindBlock:
-    block := node.AsBlock()
-    if block != nil && block.Statements != nil {
-      return block.Statements.Nodes
-    }
-  }
-  return nil
 }
 
 // isFunctionScopeContainer reports whether node is a scope into which
@@ -128,19 +99,14 @@ func isFunctionScopeContainer(node *shimast.Node) bool {
   return false
 }
 
-// immediateDeclarationNames returns every binding name introduced by a
-// single top-level statement of a scope. Variable statements contribute
-// all their names regardless of `var`/`let`/`const` keyword;
-// function and class declarations contribute their own name. Overload
-// signatures (`function f(): void;` with no body) are skipped because
-// they intentionally repeat the implementation's name. Ambient
-// declarations (`declare var x: …`, `declare function f(): …`) are
-// also skipped — TypeScript merges them with concrete declarations of
-// the same name by design.
-func immediateDeclarationNames(stmt *shimast.Node) []string {
-  if stmt == nil {
-    return nil
-  }
+// nonAmbientScopeDeclarationNames returns every binding name introduced by a
+// concrete top-level statement of a scope. Variable statements contribute all
+// their names regardless of `var`/`let`/`const` keyword; function declarations
+// with a body and class declarations contribute their own name. Function
+// overload signatures (no body) and ambient declarations (`declare ...`) are
+// omitted because TypeScript intentionally merges them with concrete
+// declarations of the same name.
+func nonAmbientScopeDeclarationNames(stmt *shimast.Node) []string {
   if stmt.ModifierFlags()&shimast.ModifierFlagsAmbient != 0 {
     return nil
   }
@@ -148,55 +114,18 @@ func immediateDeclarationNames(stmt *shimast.Node) []string {
   case shimast.KindVariableStatement:
     return variableStatementBindingNames(stmt)
   case shimast.KindFunctionDeclaration:
-    decl := stmt.AsFunctionDeclaration()
-    if decl == nil || decl.Body == nil {
+    if stmt.Body() == nil {
       return nil
     }
-    if name := identifierText(decl.Name()); name != "" {
+    if name := identifierText(stmt.Name()); name != "" {
       return []string{name}
     }
   case shimast.KindClassDeclaration:
-    decl := stmt.AsClassDeclaration()
-    if decl == nil {
-      return nil
-    }
-    if name := identifierText(decl.Name()); name != "" {
+    if name := identifierText(stmt.Name()); name != "" {
       return []string{name}
     }
   }
   return nil
-}
-
-// variableStatementBindingNames returns every name a `var`/`let`/`const`
-// statement declares, those inside destructuring patterns included.
-func variableStatementBindingNames(stmt *shimast.Node) []string {
-  vs := stmt.AsVariableStatement()
-  if vs == nil || vs.DeclarationList == nil {
-    return nil
-  }
-  list := vs.DeclarationList.AsVariableDeclarationList()
-  if list == nil || list.Declarations == nil {
-    return nil
-  }
-  return declaredNames(list.Declarations.Nodes)
-}
-
-// parameterBindingNames returns every name the parameters of a
-// function-like node declare.
-func parameterBindingNames(fn *shimast.Node) []string {
-  return declaredNames(fn.Parameters())
-}
-
-// declaredNames returns the names that variable or parameter declarations
-// bind, by a plain identifier or a pattern.
-func declaredNames(declarations []*shimast.Node) []string {
-  var names []string
-  for _, declaration := range declarations {
-    for _, name := range bindingIdentifierNodes(declaration.Name()) {
-      names = append(names, identifierText(name))
-    }
-  }
-  return names
 }
 
 // collectHoistedVarsInto walks every descendant of node up to (but
@@ -208,13 +137,12 @@ func declaredNames(declarations []*shimast.Node) []string {
 // VariableDeclarationList so each individual VariableDeclaration node
 // reports.
 func collectHoistedVarsInto(node *shimast.Node, yield func(string, *shimast.Node)) {
-  if node == nil || isFunctionLikeKind(node) ||
+  if isFunctionLikeKind(node) ||
     node.Kind == shimast.KindModuleDeclaration || node.Kind == shimast.KindClassStaticBlockDeclaration {
     return
   }
   if node.Kind == shimast.KindVariableStatement {
-    vs := node.AsVariableStatement()
-    if vs != nil && vs.DeclarationList != nil && shimast.IsVar(vs.DeclarationList) {
+    if shimast.IsVar(node.AsVariableStatement().DeclarationList) {
       for _, name := range variableStatementBindingNames(node) {
         yield(name, node)
       }
@@ -222,9 +150,8 @@ func collectHoistedVarsInto(node *shimast.Node, yield func(string, *shimast.Node
     return
   }
   if node.Kind == shimast.KindVariableDeclarationList {
-    list := node.AsVariableDeclarationList()
-    if list != nil && shimast.IsVar(node) && list.Declarations != nil {
-      for _, decl := range list.Declarations.Nodes {
+    if shimast.IsVar(node) {
+      for _, decl := range node.AsVariableDeclarationList().Declarations.Nodes {
         for _, name := range bindingIdentifierNodes(decl.Name()) {
           yield(identifierText(name), decl)
         }

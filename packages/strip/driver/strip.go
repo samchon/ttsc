@@ -74,7 +74,7 @@ func (plugin) CheckProgram(_ *driver.Program, ctx driver.PluginContext) error {
 }
 
 func prepareStrip(ctx driver.PluginContext) (*stripRewriter, error) {
-  config, err := loadStripConfigMap(nativeConfigLoaderEdge(), ctx.Entry.Config, ctx.Cwd, ctx.Tsconfig, ctx)
+  config, err := loadStripConfigMap(ctx.Entry.Config, ctx.Cwd, ctx.Tsconfig, ctx)
   if err != nil {
     return nil, err
   }
@@ -96,17 +96,18 @@ func (plugin) SourceTransform(ctx driver.PluginContext) (func(*shimast.SourceFil
   if len(rewriter.calls) == 0 && !rewriter.stripDebugger {
     return nil, nil
   }
+  factory := shimast.NewNodeFactory(shimast.NodeFactoryHooks{})
   var visitor *shimast.NodeVisitor
   visitor = shimast.NewNodeVisitor(func(node *shimast.Node) *shimast.Node {
     if shouldStripStatement(node, rewriter) {
       return nil
     }
     return visitor.VisitEachChild(node)
-  }, shimast.NewNodeFactory(shimast.NodeFactoryHooks{}), shimast.NodeVisitorHooks{
+  }, factory, shimast.NodeVisitorHooks{
     VisitEmbeddedStatement: func(body *shimast.Statement, v *shimast.NodeVisitor) *shimast.Statement {
       visited := v.VisitEmbeddedStatement(body)
       if visited == nil && body != nil {
-        return emptyStatement(body)
+        return emptyStatement(factory, body)
       }
       return visited
     },
@@ -123,6 +124,9 @@ type stripRewriter struct {
   check func()
   // The longest named prefix and one segment to distinguish a longer call.
   maxParts int
+  // factory is initialized lazily on the first replaced embedded statement so
+  // one build reuses a single NodeFactory instead of allocating per removal.
+  factory *shimast.NodeFactory
 }
 
 // callPattern represents a parsed call-expression stripping rule such as
@@ -231,9 +235,6 @@ func filterChildStatements(node *shimast.Node, strip *stripRewriter) {
   }
   var walk func(*shimast.Node) bool
   walk = func(current *shimast.Node) bool {
-    if current == nil {
-      return false
-    }
     filterEmbeddedStatements(current, strip)
     if current.CanHaveStatements() {
       filterStatements(current.StatementList(), strip)
@@ -284,7 +285,10 @@ func filterEmbeddedStatement(stmt *shimast.Statement, strip *stripRewriter) *shi
   }
   if shouldStripStatement(stmt, strip) {
     strip.keepTypes(stmt)
-    return emptyStatement(stmt)
+    if strip.factory == nil {
+      strip.factory = shimast.NewNodeFactory(shimast.NodeFactoryHooks{})
+    }
+    return emptyStatement(strip.factory, stmt)
   }
   return stmt
 }
@@ -313,7 +317,7 @@ func infersFromStatement(node *shimast.Node) bool {
   case shimast.KindIdentifier:
     return node.Text() == "arguments"
   case shimast.KindBinaryExpression:
-    if operator := node.AsBinaryExpression().OperatorToken.Kind; operator >= shimast.KindFirstAssignment && operator <= shimast.KindLastAssignment {
+    if op := node.AsBinaryExpression().OperatorToken; op != nil && op.Kind >= shimast.KindFirstAssignment && op.Kind <= shimast.KindLastAssignment {
       return true
     }
   case shimast.KindPrefixUnaryExpression:
@@ -328,8 +332,8 @@ func infersFromStatement(node *shimast.Node) bool {
 
 // emptyStatement creates a synthesized empty statement (";") that inherits
 // original's source location, used as a no-op placeholder after stripping.
-func emptyStatement(original *shimast.Node) *shimast.Statement {
-  empty := shimast.NewNodeFactory(shimast.NodeFactoryHooks{}).NewEmptyStatement()
+func emptyStatement(factory *shimast.NodeFactory, original *shimast.Node) *shimast.Statement {
+  empty := factory.NewEmptyStatement()
   empty.Flags |= shimast.NodeFlagsSynthesized
   if original != nil {
     empty.Loc = original.Loc
@@ -390,7 +394,7 @@ func (s *stripRewriter) matchesCallExpression(expr *shimast.Node) bool {
     if callee != nil && callee.Kind == shimast.KindPropertyAccessExpression {
       prop := callee.AsPropertyAccessExpression()
       name, callee = prop.Name(), prop.Expression
-      if name == nil || callee == nil {
+      if name == nil {
         return false
       }
     } else if callee != nil && callee.Kind == shimast.KindIdentifier {
@@ -453,9 +457,9 @@ func (p callPattern) matchesParts(parts []string) bool {
     if len(parts) <= len(p.parts) {
       return false
     }
-    return equalStringSlices(parts[:len(p.parts)], p.parts)
+    return slices.Equal(parts[:len(p.parts)], p.parts)
   }
-  return equalStringSlices(parts, p.parts)
+  return slices.Equal(parts, p.parts)
 }
 
 // stringArrayConfig reads a string array from config[key]. Returns nil when the
@@ -478,18 +482,4 @@ func stringArrayConfig(config map[string]any, key string) ([]string, error) {
     out = append(out, text)
   }
   return out, nil
-}
-
-// equalStringSlices reports whether left and right contain the same strings in
-// the same order.
-func equalStringSlices(left, right []string) bool {
-  if len(left) != len(right) {
-    return false
-  }
-  for i := range left {
-    if left[i] != right[i] {
-      return false
-    }
-  }
-  return true
 }

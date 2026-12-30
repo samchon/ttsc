@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
 import os from "node:os";
 
-import { ProcessIdentity } from "../../../../../packages/ttsc/src/internal/ProcessIdentity";
-import { probeLocalProcess } from "../../../../../packages/ttsc/src/internal/probeLocalProcess";
-import { PluginBuildLockOwner } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginBuildLockOwner";
+import { ProcessIdentity } from "../../../../../packages/ttsc/src/system/process/ProcessIdentity";
+import { probeLocalProcess } from "../../../../../packages/ttsc/src/system/process/probeLocalProcess";
 
 /**
  * Verifies which owner of a lock, run or reader token counts as ended, for
@@ -300,8 +299,6 @@ export function test_local_process_probe_counts_an_uncollected_zombie_as_exited(
     [{ ...own, pid: absent }, "absent"],
     [{ hostname, pid: absent }, "absent"],
     [{ ...own, pid: absent, scope: `${own.scope}/another` }, "remote"],
-  ] as const) {
+  ] as const)
     assert.equal(ProcessIdentity.observe(recorded).result, result);
-    assert.equal(PluginBuildLockOwner.gone(recorded), result === "absent");
-  }
 }

@@ -1,5 +1,5 @@
 name: Run first-party compatibility boundaries
-description: Run required cell cases and keep receipts and diagnostics.
+description: Run required cell cases. preserve-test-boundaries keeps what they wrote.
 inputs:
   cell:
     description: Required compatibility cell ID.
@@ -23,7 +23,6 @@ runs:
         node-version: ${{ steps.runtime.outputs.version }}
         package-manager-cache: false
     - name: Run required boundary cases
-      id: run
       shell: pwsh
       env:
         TTSC_CI_SUITE: boundary
@@ -49,17 +48,3 @@ runs:
         if ($last.type -ne 'complete' -or $last.cell -ne $env:TTSC_CI_CELL) {
           throw "Candidate suite did not complete $env:TTSC_CI_CELL"
         }
-    - name: Preserve boundary receipts and diagnostics
-      if: ${{ always() && (steps.run.outcome == 'success' || steps.run.outcome == 'failure') }}
-      uses: actions/upload-artifact@v7
-      with:
-        name: boundary-observations-${{ inputs.cell }}-${{ github.run_attempt }}
-        path: |
-          ${{ runner.temp }}/boundary-observations/**/ci-profile.json
-          ${{ runner.temp }}/boundary-observations/**/*.jsonl
-          ${{ runner.temp }}/boundary-observations/**/*.jsonl.integrity
-          ${{ runner.temp }}/boundary-observations/**/*-stdout.bin
-          ${{ runner.temp }}/boundary-observations/**/*-stderr.bin
-          ${{ runner.temp }}/boundary-observations/**/preparation-environment.json
-        if-no-files-found: error
-        retention-days: 7

@@ -106,11 +106,9 @@ func lastLineOffset(s string) int {
 }
 
 // sourceLineBreakSize returns the byte width of an ECMAScript line terminator
-// at pos. CRLF is one break; Unicode line and paragraph separators use three bytes.
+// at pos, an offset inside src. CRLF is one break; Unicode line and paragraph
+// separators use three bytes.
 func sourceLineBreakSize(src string, pos int) int {
-  if pos < 0 || pos >= len(src) {
-    return 0
-  }
   switch src[pos] {
   case '\r':
     if pos+1 < len(src) && src[pos+1] == '\n' {
@@ -221,10 +219,6 @@ func unshiftFromUTF16Domain(s string) string {
   for _, r := range s {
     if r >= surrogateShift && r <= surrogateShift+0x7FF {
       r = r - surrogateShift + 0xD800
-    }
-    if r > 0xFFFF {
-      units = append(units, utf16.Encode([]rune{r})...)
-      continue
     }
     units = append(units, uint16(r))
   }

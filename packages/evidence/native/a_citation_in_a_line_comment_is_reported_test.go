@@ -22,7 +22,7 @@ import (
  * @evidence contracts/testing.md#execution-ownership TestACitationInALineCommentIsReported is the Go unit entry discovered beside the native package. runUnreadableRule parses the authored TypeScript fixture and checks its graph in that process; the helper owns the shared satisfied pricing section, while this entry owns its comment positions and assertions.
  */
 func TestACitationInALineCommentIsReported(t *testing.T) {
-  assertReportedAmong(t, runUnreadableRule(t, `/** @evidence docs/spec.md#pricing The declaration cites this. */
+  assertProblemContains(t, runUnreadableRule(t, `/** @evidence docs/spec.md#pricing The declaration cites this. */
 export const limit = 1;
 
 // @evidence docs/spec.md#pricing A tag nothing reads.

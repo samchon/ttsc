@@ -56,9 +56,6 @@ func (d *Dependencies) Of(file *shimast.SourceFile) bool {
   if d.seen == nil {
     d.seen = make(map[*shimast.Node]struct{})
   }
-  if file.Statements == nil {
-    return false
-  }
   whole := file.ExternalModuleIndicator == nil && file.CommonJSModuleIndicator == nil
   for _, statement := range file.Statements.Nodes {
     // `export as namespace` gives scripts everything the module exports.
@@ -145,7 +142,11 @@ func (d *Dependencies) node(node *shimast.Node) bool {
     if node.Type() != nil {
       return d.children(node, node.Initializer())
     }
-    if initializer := node.Initializer(); initializer != nil && !isPlainLiteral(initializer) {
+    if initializer := node.Initializer(); initializer != nil {
+      if !isPlainLiteral(initializer) {
+        return d.inferred(node)
+      }
+    } else if node.Kind == shimast.KindPropertyDeclaration && classCanAssign(node) {
       return d.inferred(node)
     }
   case shimast.KindFunctionDeclaration, shimast.KindFunctionExpression, shimast.KindArrowFunction,
@@ -165,6 +166,21 @@ func (d *Dependencies) children(node, except *shimast.Node) bool {
     return moved
   })
   return moved
+}
+
+// classCanAssign reports whether the checker infers a property without a type
+// and an initializer from assignments: those of the constructor, or for a
+// static property those of the static blocks.
+func classCanAssign(property *shimast.Node) bool {
+  if property.ModifierFlags()&shimast.ModifierFlagsStatic == 0 {
+    return shimast.FindConstructorDeclaration(property.Parent) != nil
+  }
+  for _, member := range property.Parent.Members() {
+    if member.Kind == shimast.KindClassStaticBlockDeclaration {
+      return true
+    }
+  }
+  return false
 }
 
 func isPlainLiteral(node *shimast.Node) bool {
@@ -198,11 +214,7 @@ func (d *Dependencies) importType(node *shimast.Node) bool {
   if d.Names(module) {
     return true
   }
-  first := imported.Qualifier
-  for first.Kind == shimast.KindQualifiedName {
-    first = first.AsQualifiedName().Left
-  }
-  symbol := d.Checker.GetSymbolAtLocation(first)
+  symbol := d.Checker.GetSymbolAtLocation(firstName(imported.Qualifier))
   if symbol == nil {
     return d.unknown(node)
   }
@@ -225,9 +237,6 @@ func (d *Dependencies) importType(node *shimast.Node) bool {
 // moduleFile returns the file a module specifier resolves to, or nil when the
 // module is ambient or unresolved.
 func (d *Dependencies) moduleFile(specifier *shimast.Node) *shimast.SourceFile {
-  if specifier == nil {
-    return nil
-  }
   symbol := d.Checker.GetSymbolAtLocation(specifier)
   if symbol == nil {
     return nil
@@ -273,11 +282,20 @@ func (d *Dependencies) name(identifier *shimast.Node) bool {
       if d.Names(shimast.GetSourceFileOfNode(declaration)) {
         return true
       }
-      specifier, external := aliasedModule(declaration)
+      source, external := aliasSource(declaration)
       if !external {
+        // `import A = B.C` and `export default B.C` read B on the way to C.
+        if d.node(source) {
+          return true
+        }
+        // A CommonJS form reads modules that no declaration here names.
+        commonJS := source == nil && declaration.Kind != shimast.KindExportSpecifier && declaration.Flags&shimast.NodeFlagsJavaScriptFile != 0
+        if commonJS && d.Closure(shimast.GetSourceFileOfNode(declaration)) {
+          return true
+        }
         continue
       }
-      if module = d.moduleFile(specifier); module == nil {
+      if module = d.moduleFile(source); module == nil {
         return d.unknown(identifier)
       }
       if d.Names(module) {
@@ -323,23 +341,39 @@ func (d *Dependencies) name(identifier *shimast.Node) bool {
   return false
 }
 
-// aliasedModule returns the module specifier an alias declaration reads from
-// and whether it reads from another module at all.
-func aliasedModule(declaration *shimast.Node) (*shimast.Node, bool) {
-  for node := declaration; node != nil; node = node.Parent {
+// firstName returns the name a dotted name begins with.
+func firstName(name *shimast.Node) *shimast.Node {
+  for {
+    switch name.Kind {
+    case shimast.KindQualifiedName:
+      name = name.AsQualifiedName().Left
+    case shimast.KindPropertyAccessExpression:
+      name = name.Expression()
+    default:
+      return name
+    }
+  }
+}
+
+// aliasSource returns what an alias declaration reads its target from: the
+// specifier of another module, for which it also returns true, or the first
+// name of the expression it stands for. It is nil for `export { name }`.
+func aliasSource(declaration *shimast.Node) (*shimast.Node, bool) {
+  for node := declaration; ; node = node.Parent {
     switch node.Kind {
     case shimast.KindImportDeclaration, shimast.KindExportDeclaration:
       specifier := node.ModuleSpecifier()
       return specifier, specifier != nil
     case shimast.KindImportEqualsDeclaration:
       reference := node.AsImportEqualsDeclaration().ModuleReference
-      if reference == nil || reference.Kind != shimast.KindExternalModuleReference {
-        return nil, false
+      if reference.Kind != shimast.KindExternalModuleReference {
+        return firstName(reference), false
       }
       return reference.Expression(), true
-    case shimast.KindSourceFile, shimast.KindExportAssignment:
+    case shimast.KindExportAssignment:
+      return firstName(node.Expression()), false
+    case shimast.KindSourceFile:
       return nil, false
     }
   }
-  return nil, false
 }

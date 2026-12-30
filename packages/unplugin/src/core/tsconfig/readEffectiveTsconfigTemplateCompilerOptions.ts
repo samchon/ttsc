@@ -1,13 +1,15 @@
 import path from "node:path";
+import {
+  CONFIG_DIR_TEMPLATE_LIST_OPTIONS,
+  CONFIG_DIR_TEMPLATE_SCALAR_OPTIONS,
+  resolveCompilerOptionPath,
+  startsWithConfigDirTemplate,
+} from "ttsc/tsconfig";
 
-import { CONFIG_DIR_TEMPLATE_LIST_OPTIONS } from "./CONFIG_DIR_TEMPLATE_LIST_OPTIONS";
-import { CONFIG_DIR_TEMPLATE_SCALAR_OPTIONS } from "./CONFIG_DIR_TEMPLATE_SCALAR_OPTIONS";
 import { TsconfigReadTransaction } from "./TsconfigReadTransaction";
 import { absolutizePathsTarget } from "./absolutizePathsTarget";
 import { findDeclaredCompilerOption } from "./findDeclaredCompilerOption";
 import { findDeclaredPaths } from "./findDeclaredPaths";
-import { resolveConfigDirTemplatePath } from "./resolveConfigDirTemplatePath";
-import { startsWithConfigDirTemplate } from "./startsWithConfigDirTemplate";
 
 /**
  * Materialize inherited compiler paths whose `${configDir}` owner would move
@@ -68,10 +70,10 @@ export function readEffectiveTsconfigTemplateCompilerOptions(
       typeof declared.value === "string" &&
       startsWithConfigDirTemplate(declared.value)
     ) {
-      output[key] = resolveConfigDirTemplatePath(
+      output[key] = resolveCompilerOptionPath(
         declared.baseDir,
-        declared.value,
         configDir,
+        declared.value,
       );
     }
   }
@@ -87,7 +89,7 @@ export function readEffectiveTsconfigTemplateCompilerOptions(
     ) {
       output[key] = declared.value.map((entry) =>
         typeof entry === "string"
-          ? resolveConfigDirTemplatePath(declared.baseDir, entry, configDir)
+          ? resolveCompilerOptionPath(declared.baseDir, configDir, entry)
           : entry,
       );
     }

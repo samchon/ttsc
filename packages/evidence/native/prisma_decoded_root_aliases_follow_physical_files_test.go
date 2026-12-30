@@ -65,11 +65,11 @@ func TestPrismaDecodedRootAliasesFollowPhysicalFiles(t *testing.T) {
           ]
         }]}`)
       }
-      addresses, _, problems := configuredPrismaAddressesWithHealth(config)
+      addresses, _, problems := configuredPrismaAddresses(config, newPrismaCapture(evidenceSession{}))
       if len(problems) != 0 || len(addresses) != 2 {
         t.Fatalf("both rooted addresses must be healthy: %d, %v", len(addresses), problems)
       }
-      set := distinctPrismaSources(root, addresses)
+      set := distinctPrismaSources(root, addresses, evidenceInputReader{})
       if !reflect.DeepEqual(set.Sources, wantSources) {
         t.Fatalf("physical file set = %v, want %v", set.Sources, wantSources)
       }
@@ -77,7 +77,7 @@ func TestPrismaDecodedRootAliasesFollowPhysicalFiles(t *testing.T) {
       for _, address := range addresses {
         inventories[address.Key] = &artifactInventory{Path: address.Display, Type: artifactPrisma}
       }
-      if problems := prismaUnitsFromOutcome(root, set, inventories, prismaSetOutcome{Models: models}, config); len(problems) != 0 {
+      if problems := prismaUnitsFromOutcome(root, set, inventories, prismaSetOutcome{Models: models}, config, newPrismaCapture(evidenceSession{})); len(problems) != 0 {
         t.Fatalf("decoded native fan-out must be clean: %v", problems)
       }
       if len(inventories) != 2 || !reflect.DeepEqual(prismaPopulationPaths(inventories), []string{second + "/main.prisma", "store/main.prisma"}) {

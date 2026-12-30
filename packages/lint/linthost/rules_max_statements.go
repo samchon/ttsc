@@ -1,11 +1,10 @@
 // maxStatements: a function whose body contains too many statements is
-// almost always doing more than one job. Splitting it into smaller
-// helpers usually improves both readability and testability. ESLint's
-// default is `{ max: 10 }`, which @ttsc/lint mirrors as the only
-// built-in threshold (option-decoding is deferred). The statements of
-// every block in the function count, those of an `if` or a loop
-// included. A nested function-like declaration contributes exactly one
-// statement (itself) regardless of how many statements it internally
+// almost always doing more than one job. Splitting it into smaller helpers
+// usually improves both readability and testability. ESLint's default is
+// `{ max: 10 }`. The limit is fixed there: the rule takes no options. The
+// statements of every block in the function count, those of an `if` or a
+// loop included. A nested function-like declaration contributes exactly
+// one statement (itself) regardless of how many statements it internally
 // contains, and so does a class with static blocks.
 // https://eslint.org/docs/latest/rules/max-statements
 package linthost
@@ -36,9 +35,6 @@ func (maxStatements) Visits() []shimast.Kind {
   }
 }
 func (maxStatements) Check(ctx *Context, node *shimast.Node) {
-  if node == nil {
-    return
-  }
   body := node.Body()
   if body == nil || body.Kind != shimast.KindBlock {
     return

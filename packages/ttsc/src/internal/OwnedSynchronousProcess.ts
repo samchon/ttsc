@@ -4,7 +4,7 @@ import type {
   spawnSync,
 } from "node:child_process";
 
-import { HeldTerminationSignals } from "./HeldTerminationSignals";
+import { HeldTerminationSignals } from "../system/process/HeldTerminationSignals";
 
 /**
  * A synchronous resolver task's explicit cancellation and native-command seam.

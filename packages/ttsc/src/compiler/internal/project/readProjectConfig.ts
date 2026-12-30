@@ -4,12 +4,16 @@ import type { ParsedTexts } from "../../../internal/ParsedTexts";
 import type { ITtscProjectPluginConfig } from "../../../structures/ITtscProjectPluginConfig";
 import type { ITtscParsedProjectConfig } from "../../../structures/internal/ITtscParsedProjectConfig";
 import type { ITtscProjectLocatorOptions } from "../../../structures/internal/ITtscProjectLocatorOptions";
-import { applyRootDeclarations } from "./applyRootDeclarations";
+import { extendsSpecifiers } from "./extendsSpecifiers";
+import { inheritDeclaration } from "./inheritDeclaration";
+import { inheritRootDeclarations } from "./inheritRootDeclarations";
+import { jsconfigAllowsJavaScript } from "./jsconfigAllowsJavaScript";
 import { readJsoncFile } from "./readJsoncFile";
 import { resolveCompilerOptionPath } from "./resolveCompilerOptionPath";
 import { resolvePhysicalProjectPath } from "./resolvePhysicalProjectPath";
 import { resolveProjectIdentity } from "./resolveProjectIdentity";
 import { resolveTsconfigExtends } from "./resolveTsconfigExtends";
+import { startsWithConfigDirTemplate } from "./startsWithConfigDirTemplate";
 
 /**
  * Read and resolve the project config subset used by ttsc.
@@ -130,9 +134,11 @@ export function readProjectConfig(
   };
   // A standalone jsconfig applies its default before any extends merge.
   if (
-    path.basename(tsconfig) === "jsconfig.json" &&
-    compilerOptions.bases.length === 0 &&
-    options.allowJs === null
+    jsconfigAllowsJavaScript(
+      tsconfig,
+      options.allowJs,
+      compilerOptions.bases.length !== 0,
+    )
   )
     options.allowJs = true;
   return {
@@ -184,7 +190,6 @@ const PATH_OPTIONS = new Set([
   "rootDir",
   "tsBuildInfoFile",
 ]);
-const CONFIG_DIR_TEMPLATE = "${configDir}";
 
 /** Restate paths whose anchor would move when a disk overlay consumes them. */
 function resolveOverlayTemplateOptions(
@@ -194,8 +199,7 @@ function resolveOverlayTemplateOptions(
   const { options, optionBaseDirs } = resolved;
   const output: Record<string, unknown> = {};
   const usesTemplate = (value: unknown): value is string =>
-    typeof value === "string" &&
-    value.toLowerCase().startsWith(CONFIG_DIR_TEMPLATE.toLowerCase());
+    typeof value === "string" && startsWithConfigDirTemplate(value);
   for (const key of PATH_OPTIONS) {
     const value = options[key];
     if (typeof value === "string") output[key] = value;
@@ -333,70 +337,48 @@ function readResolvedCompilerOptions(
     };
     // The compiler takes `null` for a config without options of its own.
     const own = parsed.compilerOptions ?? undefined;
-    const bases: ResolvedCompilerOptions[] = [];
-    const extended = parsed.extends;
-    for (const specifier of Array.isArray(extended) ? extended : [extended]) {
-      if (typeof specifier !== "string") continue;
-      bases.push(
-        readResolvedCompilerOptions(
-          chain.select(file, specifier),
-          seen,
-          completed,
-          configDir,
-          chain,
-          texts,
-        ),
-      );
-    }
-    const base = mergeBaseCompilerOptions(bases);
-    const ownBaseDir = path.dirname(file);
-    const ownOptionBaseDirs =
-      own === undefined
-        ? {}
-        : Object.fromEntries(
-            Object.keys(own).map((key) => [key, ownBaseDir] as const),
-          );
-    const optionBaseDirs = {
-      ...base.optionBaseDirs,
-      ...ownOptionBaseDirs,
-    };
-    const options = resolvePathOptions(
-      {
-        ...base.options,
-        ...(own ?? {}),
-      },
-      optionBaseDirs,
-      configDir,
+    const bases = extendsSpecifiers(parsed.extends).map((specifier) =>
+      readResolvedCompilerOptions(
+        chain.select(file, specifier),
+        seen,
+        completed,
+        configDir,
+        chain,
+        texts,
+      ),
     );
-    // TypeScript-Go's mergeCompilerOptions clears explicitly null fields.
-    // Its next consumer sees only this config's own explicit nulls (#3288).
-    if (bases.length !== 0)
-      for (const key in options)
-        if (options[key] === null && own?.[key] !== null) {
-          delete options[key];
-          delete optionBaseDirs[key];
-        }
-    if (path.basename(file) === "jsconfig.json" && own?.allowJs === undefined)
-      options.allowJs = true;
-
-    const roots: ResolvedCompilerOptions["roots"] = {};
-    for (const base of bases) Object.assign(roots, base.roots);
-    applyRootDeclarations(roots, parsed, ownBaseDir);
+    const ownBaseDir = path.dirname(file);
+    const { optionBaseDirs, options } = inheritCompilerOptions(
+      {
+        ...own,
+        ...(jsconfigAllowsJavaScript(file, own?.allowJs, true)
+          ? { allowJs: true }
+          : {}),
+      },
+      ownBaseDir,
+      bases,
+    );
     const ownPlugins = own?.plugins;
     const pluginsDeclared = Array.isArray(ownPlugins);
+    // The last base that has a declaration, its own or an inherited one.
+    const preset = bases.findLast((base) => base.pluginsDeclared);
     const plugins = pluginsDeclared
       ? ownPlugins.filter(isProjectPluginConfig)
-      : base.plugins;
+      : (preset?.plugins ?? []);
     const resolved: ResolvedCompilerOptions = {
       file,
       bases,
-      roots,
+      roots: inheritRootDeclarations(
+        parsed,
+        ownBaseDir,
+        bases.map((base) => base.roots),
+      ),
       optionBaseDirs,
-      options,
+      options: resolvePathOptions(options, optionBaseDirs, configDir),
       pluginBaseDirs: pluginsDeclared
         ? plugins.map(() => ownBaseDir)
-        : base.pluginBaseDirs,
-      pluginsDeclared: pluginsDeclared || base.pluginsDeclared,
+        : (preset?.pluginBaseDirs ?? []),
+      pluginsDeclared: pluginsDeclared || preset !== undefined,
       plugins,
     };
     completed.set(file, { resolved, parsed });
@@ -407,41 +389,53 @@ function readResolvedCompilerOptions(
 }
 
 /**
- * Merge direct bases left to right. A single base already holds the result.
- *
- * Plugin inheritance follows the last array entry that explicitly declares
- * `plugins`; a later entry that merely inherits no declaration does not erase
- * an earlier declaration.
+ * The options of one config over those of its direct bases, each with the
+ * directory of the config that declares it. A null that the config itself
+ * declares stays in the result, where its direct consumer sees it (#3288).
  */
-function mergeBaseCompilerOptions(
+function inheritCompilerOptions(
+  own: Readonly<Record<string, unknown>>,
+  directory: string,
   bases: readonly ResolvedCompilerOptions[],
-): MergedCompilerOptions {
-  let merged: MergedCompilerOptions = bases[0] ?? {
-    optionBaseDirs: {},
-    options: {},
-    pluginBaseDirs: [],
-    pluginsDeclared: false,
-    plugins: [],
-  };
-  for (let index = 1; index < bases.length; index++) {
-    const current = bases[index]!;
-    merged = {
-      optionBaseDirs: {
-        ...merged.optionBaseDirs,
-        ...current.optionBaseDirs,
-      },
-      options: {
-        ...merged.options,
-        ...current.options,
-      },
-      pluginBaseDirs: current.pluginsDeclared
-        ? current.pluginBaseDirs
-        : merged.pluginBaseDirs,
-      plugins: current.pluginsDeclared ? current.plugins : merged.plugins,
-      pluginsDeclared: merged.pluginsDeclared || current.pluginsDeclared,
-    };
+): Pick<ResolvedCompilerOptions, "optionBaseDirs" | "options"> {
+  const layers = [
+    ...bases,
+    {
+      options: own,
+      optionBaseDirs: Object.fromEntries(
+        Object.keys(own).map((key) => [key, directory]),
+      ),
+    },
+  ];
+  const nearest = [...bases].reverse();
+  const options: [string, unknown][] = [];
+  const optionBaseDirs: [string, string][] = [];
+  for (const key of new Set(
+    layers.flatMap((layer) => Object.keys(layer.options)),
+  )) {
+    const declared = (layer: (typeof layers)[number]) =>
+      !Object.hasOwn(layer.options, key)
+        ? undefined
+        : layer.options[key] === null
+          ? null
+          : {
+              directory: layer.optionBaseDirs[key]!,
+              value: layer.options[key],
+            };
+    const found = inheritDeclaration(
+      declared(layers.at(-1)!),
+      nearest.map(declared),
+      "option",
+    );
+    if (found === undefined) continue;
+    options.push([key, found?.value ?? null]);
+    optionBaseDirs.push([key, found?.directory ?? directory]);
   }
-  return merged;
+  // An assignment to a record would lose a key such as `__proto__`.
+  return {
+    optionBaseDirs: Object.fromEntries(optionBaseDirs),
+    options: Object.fromEntries(options),
+  };
 }
 
 /**

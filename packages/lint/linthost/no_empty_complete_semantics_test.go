@@ -5,8 +5,17 @@ import (
   "testing"
 )
 
-// TestNoEmptyCompleteSemantics protects the authored empty bodies, switch
-// handling, the catch option, and exact interior-comment boundaries.
+// TestNoEmptyCompleteSemantics verifies which empty bodies `no-empty`
+// reports, and which comments and options excuse them.
+//
+// A comment between the braces shows that the body is empty on purpose, while
+// a comment beside them says nothing about it. The catch clause has an option
+// of its own.
+//
+//  1. Lint the empty body of each statement kind, and bodies with a comment
+//     inside and outside the braces.
+//  2. Lint catch clauses with and without `allowEmptyCatch`.
+//  3. Compare the number of findings of each row.
 //
 // @evidence contracts/testing.md#behavioral-verification Reports empty control-flow bodies and switch while preserving intentional interior comments, nonempty bodies and the exact catch option scope.
 // @evidence contracts/testing.md#independent-expectations Authored per-row counts follow no-empty policy: exterior comments do not explain an empty body, and allowEmptyCatch affects only catch.

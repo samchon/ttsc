@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 
 import { ConfigJsonText } from "../../internal/ConfigJsonText";
+import { isMissingPathError } from "../../system/path/isMissingPathError";
 import { resolvePackageManifestPath } from "./resolvePackageManifestPath";
 
 /**
@@ -110,12 +111,7 @@ function readManifest(file: string): Record<string, unknown> | undefined {
       unknown
     >;
   } catch (error) {
-    if (
-      ["ENOENT", "ENOTDIR"].includes(
-        (error as NodeJS.ErrnoException).code ?? "",
-      )
-    )
-      return undefined;
+    if (isMissingPathError(error)) return undefined;
     throw error;
   }
 }

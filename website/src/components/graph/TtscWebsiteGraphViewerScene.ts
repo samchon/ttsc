@@ -8,6 +8,7 @@ import type {
   ViewerHighlight,
   ViewerSlice,
 } from "./TtscWebsiteGraphViewerModel";
+import disposeTtscWebsiteGraphObjects from "./disposeTtscWebsiteGraphObjects";
 
 type ViewerLink = ITtscWebsiteGraphViewer.Link;
 type ViewerNode = ITtscWebsiteGraphViewer.Node;
@@ -160,6 +161,10 @@ export async function createGraphScene(
   let hoverNode: ViewerNode | null = null;
   const resolveHover = (event: PointerEvent | MouseEvent) => {
     const rect = renderer.domElement.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) {
+      hoverNode = null;
+      return rect;
+    }
     pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
     pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
     raycaster.setFromCamera(pointer, camera);
@@ -294,6 +299,8 @@ export async function createGraphScene(
       renderer.domElement.removeEventListener("pointerup", onPointerUp);
       controls.dispose();
       scene.remove(graph);
+      // The renderer hears of each release, so it goes last.
+      disposeTtscWebsiteGraphObjects(graph);
       renderer.dispose();
       renderer.domElement.remove();
       tooltip.remove();

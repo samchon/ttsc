@@ -21,7 +21,9 @@ import { placeRunBundle } from "../../internal/placeRunBundle";
  *    the artifact, as a direct open does.
  * 3. Damage the index itself and observe the index-only opener refuse it.
  * 4. Admit a whole artifact, read one output and change the other in place: its
- *    later read must fail, since no opener keeps a body in memory.
+ *    later read must fail, since no opener keeps a body in memory. The same
+ *    holds for an artifact that lost its last byte, which no opener admits
+ *    then.
  *
  * @evidence contracts/testing.md#behavioral-verification The maintained writer, openers and reader run against a native artifact the test damages at chosen bytes.
  * @evidence contracts/testing.md#independent-expectations The authored output texts and the one-byte change determine which read succeeds and which fails, without reading the artifact format through the code under test.
@@ -96,6 +98,15 @@ export function test_runtimeemitbundle_index_only_open_still_verifies_every_read
       /runtime output bundle changed/,
       "an unread body is not held",
     );
+
+    const cut = write("cut");
+    const artifact = path.join(cut, RuntimeEmitBundle.filename);
+    const reader = RuntimeEmitBundle.open(cut)!;
+    fs.truncateSync(artifact, fs.statSync(artifact).size - 1);
+    assert.throws(() => reader.read(path.join(cut, "second.js")));
+    assert.throws(() => RuntimeEmitBundle.open(cut));
+    fs.writeFileSync(artifact, "invalid bundle");
+    assert.throws(() => RuntimeEmitBundle.open(cut));
   } finally {
     RuntimeEmitBundle.release();
     fs.rmSync(root, { recursive: true });

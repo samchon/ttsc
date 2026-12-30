@@ -1,5 +1,5 @@
 import { TestValidator } from "@nestia/e2e";
-import { BootTtscWorkerTerminationError, bootTtsc } from "@ttsc/wasm";
+import { BootTtscWorkerTerminationError } from "@ttsc/wasm";
 
 import { withBootStubs } from "../../internal/bootHarness";
 
@@ -43,9 +43,9 @@ export const test_boot_ttsc_preserves_explicit_failed_cause =
             return Promise.resolve();
           },
         },
-        async () => {
+        async ({ boot }) => {
           try {
-            await bootTtsc({
+            await boot({
               apiName,
               wasmUrl: "http://local/failed-cause.wasm",
             });

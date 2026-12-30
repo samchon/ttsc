@@ -2,7 +2,11 @@
 
 Architecture-boundary rules that enforce import direction and module visibility between configured source-path _elements_ (layers, features, apps in a monorepo).
 
-Every rule operates on the _resolved source file_ of an import. Relative imports are followed to the real `.ts`/`.tsx`/`.d.ts` file before classification. That includes a dotted name such as `./user.service` and a JavaScript extension such as `./index.js` that stands for `index.ts`.
+`element-types`, `entry-point`, `no-private` and `no-unknown` check `import` and `export ... from` declarations. They follow each specifier to the real `.ts`/`.tsx`/`.d.ts` file before classification. That includes a dotted name such as `./user.service`, a JavaScript extension such as `./index.js` that stands for `index.ts`, and a `paths` alias such as `@/user`.
+
+An import that resolves to a file outside `node_modules` is local, also when the file lies outside the project directory. `external` checks the specifiers that are neither relative nor local. `dependencies` reads both and more forms of an import.
+
+`element-types`, `no-private` and `dependencies` check only files that belong to a configured element.
 
 In watch mode, the standalone lint host checks the directories behind cached relative imports. Two files that import the same folder share one lookup. Once the last file drops that import or disables the rule, later checks stop reading directories used only by that import.
 
@@ -16,13 +20,13 @@ Source: ported from [`eslint-plugin-boundaries`](https://github.com/javierbrea/e
 
 Each rule name links to the detailed section below.
 
-Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tree/master/tests/test-lint/src/cases) or package-level rule tests when project layout matters.
+Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tree/master/packages/lint/test/testdata/corpus) or package-level rule tests when project layout matters.
 
 - [`boundaries/element-types`](#rule-boundaries-element-types): Enforce allowed dependency directions between configured source-path element types.
 - [`boundaries/entry-point`](#rule-boundaries-entry-point): Require imports that cross element boundaries to target the importee element's configured public entry files.
 - [`boundaries/external`](#rule-boundaries-external): Restrict external package imports by package or specifier pattern.
 - [`boundaries/no-private`](#rule-boundaries-no-private): Reject imports of files declared _private_ by a parent element from outside.
-- [`boundaries/no-unknown`](#rule-boundaries-no-unknown): Reject relative imports whose resolved source file falls under no configured element.
+- [`boundaries/no-unknown`](#rule-boundaries-no-unknown): Reject imports of a project file that falls under no configured element.
 - [`boundaries/dependencies`](#rule-boundaries-dependencies): Unified dependency-direction rule from upstream `eslint-plugin-boundaries`.
 
 ## Configuration example
@@ -153,7 +157,7 @@ Options:
 
 - `allow?: string | readonly string[]`
 
-  External package/specifier patterns that are allowed. Empty means all. Specifiers that can name no package, such as `#a`, `/a`, `~/a` and `@/a`, need no entry. Any other path alias does.
+  External package/specifier patterns that are allowed. Empty means all. Specifiers that can name no package, such as `#a`, `/a`, `~/a` and `@/a`, need no entry, and neither does a path alias of a project file.
 
 - `disallow?: string | readonly string[]`
 
@@ -205,7 +209,7 @@ import "../domain/internal/secret";
 
 ### `boundaries/no-unknown`
 
-Reject relative imports whose resolved source file falls under no configured element.
+Reject imports of a project file that falls under no configured element.
 
 Catches stray files that escape the project's boundary map.
 

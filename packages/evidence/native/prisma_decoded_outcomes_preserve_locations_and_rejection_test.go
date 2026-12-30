@@ -5,7 +5,15 @@ import "testing"
 /**
  * Verifies decoded Prisma outcomes retain original locations or a set failure.
  *
- * @evidence contracts/testing.md#behavioral-verification prismaUnitsFromOutcome scans the unchanged prismaBridgeSchema around literal Sale/Seller decoded records and must preserve all native member kinds/paths and the original five line expectations. A separately injected rejected outcome over the original unclosed Sale schema must return a diagnostic while retaining an empty failed inventory with wildcard problems.
+ * The parser runs in another process and returns names alone. A unit that lost
+ * its line could not be opened, and a rejected set that looked empty would leave
+ * its claim silent.
+ *
+ *  1. Turn the decoded models of a schema into units, and read their kinds, paths and lines.
+ *  2. Turn a rejected outcome of an unclosed schema into units.
+ *  3. Require its reason once, no unit, and a failure that reaches every selector.
+ *
+ * @evidence contracts/testing.md#behavioral-verification prismaUnitsFromOutcome scans the unchanged prismaBridgeSchema around literal Sale/Seller decoded records and must preserve all native member kinds/paths and the original five line expectations. A separately injected rejected outcome over the original unclosed Sale schema must return one diagnostic with the authored reason while retaining an empty failed inventory with wildcard problems.
  * @evidence contracts/testing.md#independent-expectations The original bridge schema fixes literal line positions and authored decoded records fix model/column/relation identities. The unclosed schema's rejection is an input here, not a parser assertion; once rejected, no selectable kind may lose its set-wide failure. Literal line/kind tables and empty/failed/wildcard expectations do not derive from a loader output.
  * @evidence contracts/testing.md#distinguishing-cases Named located and rejected cases separate successful native location materialization from failed-set propagation. The complete eight-member table adds id-column controls to the original six-kind table; exactly the original five lines are certified. Every located unit must retain the original source path. Raw parser classification/rejection and JSON connection remain separate T/E responsibilities.
  * @evidence contracts/testing.md#execution-ownership TestPrismaDecodedOutcomesPreserveLocationsAndRejection is one selectable native entry with synchronous named subtests. Source files in memory feed the actual locator/scanner and decoded materializer in-process; rejection uses the real failure owner, not a fake graph diagnostic. No Node parser/consumer/build/product host is started.
@@ -26,16 +34,17 @@ func TestPrismaDecodedOutcomesPreserveLocationsAndRejection(t *testing.T) {
         outcome = prismaSetOutcome{Rejected: true, Problem: "The authored schema was rejected."}
       }
       project := newMemoryProject("", map[string]string{"prisma/schema.prisma": schema})
-      config := anchoredGraph(project.root, graphConfig{inputs: project.inputReader(), Claims: []claimSpec{{
+      config := anchoredGraph(project.root, graphConfig{Claims: []claimSpec{{
         Type: artifactTypeScript, Files: mustGlobSet(t, []string{"src/**/*.ts"}), Symbols: symbolSet{"type": true},
         References: []referenceSpec{{Type: artifactPrisma, Files: mustGlobSet(t, []string{"prisma/**/*.prisma"}), Symbols: symbolSet{"model": true}}},
       }}})
       inventory := &artifactInventory{Path: "prisma/schema.prisma", Type: artifactPrisma}
       inventories := map[string]*artifactInventory{"prisma/schema.prisma": inventory}
       set := prismaSourceSet{Sources: []string{"prisma/schema.prisma"}, Spellings: map[string][]string{"prisma/schema.prisma": {"prisma/schema.prisma"}}}
-      problems := prismaUnitsFromOutcome(project.root, set, inventories, outcome, config)
+      problems := prismaUnitsFromOutcome(project.root, set, inventories, outcome, config, newPrismaCapture(project.session()))
       if name == "rejected" {
-        if len(problems) == 0 || len(inventory.Units) != 0 || !inventory.LoadFailed || len(inventory.Problems) == 0 {
+        assertReported(t, problems, "The authored schema was rejected.")
+        if len(inventory.Units) != 0 || !inventory.LoadFailed || len(inventory.Problems) == 0 {
           t.Fatalf("rejected set must retain an empty failed inventory and diagnostic: %#v, %v", inventory, problems)
         }
         for _, problem := range inventory.Problems {

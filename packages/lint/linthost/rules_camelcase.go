@@ -15,9 +15,9 @@ import (
 type camelcase struct{}
 
 func (camelcase) Name() string           { return "camelcase" }
-func (camelcase) Visits() []shimast.Kind { return declaredNameKinds }
+func (camelcase) Visits() []shimast.Kind { return namingRuleDeclarationKinds }
 func (camelcase) Check(ctx *Context, node *shimast.Node) {
-  for _, name := range declaredNamesOf(node) {
+  for _, name := range namingRuleDeclaredNames(node) {
     if !isCamelOrPascalCaseName(declaredNameText(name)) {
       ctx.Report(name, "Identifier '"+name.Text()+"' is not in camelCase.")
     }

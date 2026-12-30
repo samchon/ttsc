@@ -4,6 +4,8 @@ Playwright end-to-end test rules from `eslint-plugin-playwright`, applied to Typ
 
 `test` and `expect` count when the file does not declare them, or when they are imported from `@playwright/test`. The import may give them another name or a namespace. Names imported from a project file or a fixture package and the result of `test.extend(...)` count too. Those of another test library do not.
 
+The rules about page methods know a page or a frame by its name: `page` or `frame`, also with a number or a letter behind it as in `page2`, and a name that ends in `Page` or `Frame`, such as `adminPage` or `this.adminPage`. A constant made as a locator or with `new` is none.
+
 They guard Playwright-specific patterns that would otherwise compile and run silently: locator usage, web-first assertions, focused and slowed tests.
 
 Source: [`eslint-plugin-playwright`](https://github.com/playwright-community/eslint-plugin-playwright) (MIT).
@@ -12,7 +14,7 @@ Source: [`eslint-plugin-playwright`](https://github.com/playwright-community/esl
 
 Each rule name links to the detailed section below.
 
-Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tree/master/tests/test-lint/src/cases) or package-level rule tests when project layout matters.
+Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tree/master/packages/lint/test/testdata/corpus) or package-level rule tests when project layout matters.
 
 ### Disallow
 
@@ -41,8 +43,8 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 
 - [`playwright/prefer-locator`](#rule-playwright-prefer-locator): Prefer locator-based Playwright APIs over page-level convenience methods.
 - [`playwright/prefer-to-have-count`](#rule-playwright-prefer-to-have-count): Prefer `expect(locator).toHaveCount(n)` over asserting on `await locator.count()`.
-- [`playwright/prefer-to-have-length`](#rule-playwright-prefer-to-have-length): Prefer `expect(value).toHaveLength(n)` over asserting on `value.length` directly.
-- [`playwright/prefer-web-first-assertions`](#rule-playwright-prefer-web-first-assertions): Prefer Playwright web-first assertions over composed manual waits.
+- [`playwright/prefer-to-have-length`](#rule-playwright-prefer-to-have-length): Prefer `expect(value).toHaveLength(n)` over asserting on `value.length`.
+- [`playwright/prefer-web-first-assertions`](#rule-playwright-prefer-web-first-assertions): Prefer Playwright web-first assertions over asserting on a value that the locator returned once.
 
 ### Require
 
@@ -58,7 +60,7 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 ### Other checks
 
 - [`playwright/expect-expect`](#rule-playwright-expect-expect): Require every Playwright test body to contain at least one `expect(...)` call.
-- [`playwright/max-expects`](#rule-playwright-max-expects): Limit the assertion count inside a single Playwright test body.
+- [`playwright/max-expects`](#rule-playwright-max-expects): Reject more than five `expect(...)` calls inside a single Playwright test body.
 
 ## Rules
 
@@ -83,7 +85,7 @@ test("loads page", async ({ page }) => {
 
 ### `playwright/max-expects`
 
-Limit the assertion count inside a single Playwright test body.
+Reject more than five `expect(...)` calls inside a single Playwright test body. The limit is fixed.
 
 A test packed with assertions usually verifies several user flows at once, making failures ambiguous, splitting per scenario keeps each case diagnostic.
 
@@ -187,7 +189,7 @@ test("marks slow twice", async () => {
 
 ### `playwright/no-element-handle`
 
-Reject the legacy `ElementHandle`-style Playwright API (`page.$`, `page.$$`).
+Reject the legacy `ElementHandle`-style Playwright API: `page.$`, `page.$$`, `elementHandle()` and `elementHandles()`.
 
 Handles snapshot the DOM at query time and bypass Playwright's auto-waiting; locators are the modern retry-aware replacement.
 
@@ -426,7 +428,7 @@ test.slow();
 
 ### `playwright/no-standalone-expect`
 
-Reject `expect(...)` calls outside the body of a Playwright test or lifecycle hook.
+Reject `expect(...)` calls outside the body of a Playwright test or lifecycle hook. A helper function is skipped, since a test may call it.
 
 Top-level assertions execute at module load before any test starts, so failures never attach to a named case in the runner's report.
 
@@ -502,6 +504,8 @@ test("waits explicitly", async ({ page }) => {
 
 Prefer locator-based Playwright APIs (`page.locator(sel).click()`) over page-level convenience methods (`page.click(selector)`).
 
+The rule covers `check`, `click`, `dblclick`, `dispatchEvent`, `fill`, `focus`, `getAttribute`, `hover`, `innerHTML`, `innerText`, `inputValue`, `isChecked`, `isDisabled`, `isEditable`, `isEnabled`, `isHidden`, `isVisible`, `press`, `selectOption`, `setChecked`, `setInputFiles`, `tap`, `textContent` and `uncheck`.
+
 Page methods re-resolve the selector each call and skip the retry semantics that make locators robust under animation.
 
 Example:
@@ -538,7 +542,7 @@ test("counts", async ({ page }) => {
 
 ### `playwright/prefer-to-have-length`
 
-Prefer `expect(value).toHaveLength(n)` over asserting on `value.length` directly.
+Prefer `expect(value).toHaveLength(n)` over asserting on `value.length` with `toBe`, `toEqual` or `toStrictEqual`.
 
 The dedicated matcher reports the actual length on failure instead of a bare number mismatch.
 
@@ -612,7 +616,7 @@ test("passes eventually", async () => {
 
 ### `playwright/require-to-throw-message`
 
-Require a message argument on `expect(...).toThrow(...)`.
+Require a message argument on `expect(...).toThrow(...)` and its alias `toThrowError`.
 
 Without a message the assertion only confirms that something threw, so a regression that throws a different error still looks green. `.not.toThrow()` expects no error and needs none.
 

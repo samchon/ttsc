@@ -2,10 +2,15 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
+import { OwnedTempDirectory } from "../../../internal/OwnedTempDirectory";
 import { appendItems } from "../../../internal/appendItems";
 import { createProjectTempDirectory } from "../../../internal/createProjectTempDirectory";
+import { keepDrive } from "../../../internal/pathIdentity/keepDrive";
 import { realPath } from "../../../internal/pathIdentity/realPath";
 import { RuntimeProjectOwnership } from "../../../launcher/internal/runtime/RuntimeProjectOwnership";
+import { LocalEntryTimes } from "../../../launcher/internal/watch/LocalEntryTimes";
+import { WatchFileSnapshot } from "../../../launcher/internal/watch/WatchFileSnapshot";
+import { changedBeforeRead } from "../../../launcher/internal/watch/planCompilerDirectoryWatchEvent";
 import type { loadProjectPlugins } from "../../../plugin/internal/load/loadProjectPlugins";
 import { touchPluginCacheEntryInUse } from "../../../plugin/internal/source/touchPluginCacheEntryInUse";
 import type { ITtscLoadedNativePlugin } from "../../../structures/internal/ITtscLoadedNativePlugin";
@@ -81,6 +86,7 @@ export namespace WorkspaceTransformPlan {
     load(
       tsconfig: string,
       publish?: Publish,
+      describe?: RunBuildOptions["onDescriptorInputs"],
     ): WatchInputPublication.Sequence<Owner>;
   }
 
@@ -532,6 +538,7 @@ export namespace WorkspaceTransformPlan {
         if (inputs) recordHostInputs(inputs, result);
         return result;
       } finally {
+        OwnedTempDirectory.forget(directory);
         fs.rmSync(directory, { force: true, recursive: true });
       }
     }
@@ -637,7 +644,9 @@ export namespace WorkspaceTransformPlan {
     let project = 0;
     for (const tsconfig of configs) {
       let owner: Owner;
+      let described: readonly string[] = [];
       let selected: readonly string[] = [];
+      const since = Date.now();
       try {
         owner = yield* operations.load(
           tsconfig,
@@ -660,14 +669,27 @@ export namespace WorkspaceTransformPlan {
                   repaired,
                 );
               },
+          inputs === undefined
+            ? undefined
+            : (files) => {
+                described = files;
+              },
         );
       } catch (error) {
-        if (inputs)
-          joinWorkspaceInput(
-            inputs,
-            tsconfig,
-            observeWorkspaceInput(tsconfig, "sha256:"),
-          );
+        if (inputs) {
+          // `recordHostInputs` names them after a load that succeeds. This one
+          // tells no content it read, so the time of a file decides whether it
+          // still holds that.
+          const times = LocalEntryTimes.ofProject(path.dirname(tsconfig));
+          for (const file of [tsconfig, ...described]) {
+            const observed = observeWorkspaceInput(file, "sha256:");
+            joinWorkspaceInput(
+              inputs,
+              file,
+              movedSince(file, since, times) ? undefined : observed,
+            );
+          }
+        }
         throw error;
       }
       if (inputs) {
@@ -678,7 +700,7 @@ export namespace WorkspaceTransformPlan {
           owner.hostInputRealpaths,
         )) {
           if (typeof physical === "string") {
-            const witness = "realpath:" + physical;
+            const witness = "realpath:" + keepDrive(file, physical);
             if (aliases[file] !== undefined && aliases[file] !== witness)
               reusable = false;
             aliases[file] = witness;
@@ -755,6 +777,30 @@ export namespace WorkspaceTransformPlan {
     };
     if (reusable) admissions.set(execution, admission);
     return admission;
+  }
+
+  /**
+   * Whether a file or link changed after `since`. A folder counts as standing,
+   * since only its presence is observed.
+   */
+  function movedSince(
+    file: string,
+    since: number,
+    times: LocalEntryTimes,
+  ): boolean {
+    try {
+      const stats = fs.lstatSync(file, { bigint: true, throwIfNoEntry: false });
+      return (
+        stats !== undefined &&
+        !stats.isDirectory() &&
+        !changedBeforeRead(
+          times.changedAt(file, WatchFileSnapshot.changedAt(stats)),
+          since,
+        )
+      );
+    } catch {
+      return false;
+    }
   }
 
   /** TypeScript-Go defaults rootDir to the selected config's directory. */

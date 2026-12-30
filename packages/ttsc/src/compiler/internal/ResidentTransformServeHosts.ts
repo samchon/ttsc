@@ -13,9 +13,10 @@ import path from "node:path";
 import { OwnedTempDirectory } from "../../internal/OwnedTempDirectory";
 import { runtimeExecutableIdentity } from "../../internal/runtimeExecutableIdentity";
 import { systemTempOutsideProject } from "../../internal/systemTempOutsideProject";
-import { HostProcessStart } from "./HostProcessStart";
+import { HostProcessStart } from "../../system/process/HostProcessStart";
+import type { StartHostProcess } from "../../system/process/StartHostProcess";
+import { attemptEach } from "../../system/process/attemptEach";
 import { ResidentTransformServeHost } from "./ResidentTransformServeHost";
-import type { StartHostProcess } from "./StartHostProcess";
 import { windowsEnvironmentNames } from "./input/windowsEnvironmentNames";
 import { BATCH_ENV } from "./sharedHost/BATCH_ENV";
 import { SidecarEnvironment } from "./sharedHost/SidecarEnvironment";
@@ -455,16 +456,29 @@ export namespace ResidentTransformServeHosts {
    * @evidence contracts/performance.md#bound-retention-and-release-resources Every host and idle timer is released.
    */
   export function dispose(): void {
-    owner?.server.close();
-    clearOwner();
+    const server = owner?.server;
+    const remotes = [...REMOTE.values()];
+    const connections = [...CONNECTIONS];
+    const entries = [...HOSTS];
     requests = new WeakMap();
-    for (const socket of REMOTE.values()) socket.destroy();
     REMOTE.clear();
-    for (const socket of CONNECTIONS) socket.destroy();
     CONNECTIONS.clear();
     LEASED.clear();
     HELD.clear();
-    for (const [key, entry] of [...HOSTS]) retire(key, entry);
+    attemptEach(
+      [
+        () => server?.close(),
+        () => clearOwner(),
+        ...remotes.map((socket) => () => socket.destroy()),
+        ...connections.map((socket) => () => socket.destroy()),
+        ...entries.map(
+          ([key, entry]) =>
+            () =>
+              retire(key, entry),
+        ),
+      ],
+      (step) => step(),
+    );
   }
 
   /** One recency scan removes only idle, unleased entries under pressure. */
@@ -560,11 +574,7 @@ export namespace ResidentTransformServeHosts {
 
   function removeScratch(scratch: string | undefined): void {
     if (scratch === undefined) return;
-    try {
-      fs.rmSync(scratch, { force: true, recursive: true });
-    } catch {
-      // The socket is closed either way; a leftover empty directory is inert.
-    }
+    OwnedTempDirectory.release(scratch);
   }
 
   /**
@@ -651,6 +661,11 @@ export namespace ResidentTransformServeHosts {
       void serve(socket, key, start).catch(() => socket.destroy());
     });
     server.on("error", () => {
+      try {
+        server.close();
+      } catch {
+        // Already closed or never bound.
+      }
       if (owner?.server === server) clearOwner();
     });
     try {

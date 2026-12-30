@@ -1,7 +1,7 @@
+import { attemptEach } from "../../../system/process/attemptEach";
 import { WatchSetupFailure } from "./WatchSetupFailure";
 import { abortWatch } from "./abortWatch";
 import { isWatchLimit } from "./isWatchLimit";
-import { visitWatchGroup } from "./visitWatchGroup";
 
 /**
  * Reconcile the live watchers with the desired set.
@@ -64,7 +64,7 @@ export function syncWatchers<T extends SynchronizedWatcher>(
     openWatcher(watchers, key, location, create, onError, shouldContinue);
   const retire = (kept: (key: string) => boolean): boolean => {
     let closed = false;
-    visitWatchGroup(watchers, ([key, watcher]) => {
+    attemptEach(watchers, ([key, watcher]) => {
       if (desired.has(key) || kept(key)) return;
       watchers.delete(key);
       watcher.close();
@@ -137,7 +137,7 @@ function openWatcher<T extends SynchronizedWatcher>(
         }
         if (!current()) return;
         watchers.delete(key);
-        visitWatchGroup(
+        attemptEach(
           [onError],
           (report) => report(location, error, undefined, true, handle),
           () => handle.close(),

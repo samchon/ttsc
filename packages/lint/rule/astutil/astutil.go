@@ -12,7 +12,8 @@
 package astutil
 
 import (
-  "sort"
+  "cmp"
+  "slices"
   "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
@@ -32,6 +33,10 @@ import (
 // range without trimming should call `TokenRange` and read `file.Text()`
 // directly.
 //
+// A JSX text and a doc comment have no trivia of their own beyond whitespace, so
+// one that begins with `//` or `/*` keeps it. A node that the parser had to add
+// has no text.
+//
 // Returns "" when `file` or `node` is nil, or when the computed range
 // falls outside the file, including malformed nodes supplied by callers.
 //
@@ -40,7 +45,7 @@ import (
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Source extraction uses the supported compiler scanner rather than comment-pattern special cases.
 // @evidence contracts/common.md#meaningful-documentation Native prose explains trimmed versus literal ranges and defensive results; paragraphs and tags follow documentation guidance.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation NodeText performs no filesystem or process operation of its own.
-// @evidence contracts/performance.md#efficient-algorithms Bounds checks are fixed work; compiler SkipTrivia scans l leading-trivia bytes and the fixed ASCII TrimRight scans t trailing bytes, giving O(1+l+t) boundary work without copying the selected source text. Trivia can extend beyond the node end before the post-scan range guard rejects it; delegation does not make scanning fixed-cost.
+// @evidence contracts/performance.md#efficient-algorithms Bounds checks are fixed work; compiler GetTokenPosOfNode scans l leading-trivia bytes and the fixed ASCII TrimRight scans t trailing bytes, giving O(1+l+t) boundary work without copying the selected source text. Trivia can extend beyond the node end before the post-scan range guard rejects it; delegation does not make scanning fixed-cost.
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work This pure extraction helper coordinates no requests or shared state. The caller owns source/node snapshot validity and reuse of extracted text; this operation introduces no cross-Program cache keyed only by mutable AST pointers or ranges.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The returned string is a view into the supplied source bytes, not an independent copy, so retaining it can retain the complete source allocation. The caller owns that retention and can copy when a separate lifetime is needed; this helper stores no historical results and acquires no native handle or task.
 func NodeText(file *shimast.SourceFile, node *shimast.Node) string {
@@ -52,7 +57,7 @@ func NodeText(file *shimast.SourceFile, node *shimast.Node) string {
   if node.Pos() < 0 || node.Pos() > len(src) {
     return ""
   }
-  pos := shimscanner.SkipTrivia(src, node.Pos())
+  pos := shimscanner.GetTokenPosOfNode(node, file, false)
   if pos < 0 || end > len(src) || pos >= end {
     return ""
   }
@@ -205,6 +210,10 @@ func searchKeyword(scan *shimscanner.Scanner, pos, end int, keyword string, span
 // want their diagnostic and fix range aligned to the token rather than
 // the surrounding whitespace.
 //
+// A JSX text and a doc comment have no trivia of their own beyond whitespace, so
+// one that begins with `//` or `/*` keeps it. A node that the parser had to add
+// has an empty range at its own position, before the trivia that follows.
+//
 // Returns `(-1, -1)` when `file` or `node` is nil or when the computed
 // range is malformed.
 //
@@ -213,7 +222,7 @@ func searchKeyword(scan *shimscanner.Scanner, pos, end int, keyword string, span
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Range extraction uses supported compiler trivia semantics without guessed whitespace or consumer-specific offsets.
 // @evidence contracts/common.md#meaningful-documentation Native prose describes byte-range alignment and invalid sentinels; paragraphs and tags follow documentation guidance.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation TokenRange performs no filesystem or process operation of its own.
-// @evidence contracts/performance.md#efficient-algorithms Bounds checks and two coordinate returns are fixed work; compiler SkipTrivia scans l leading-trivia bytes, giving O(1+l) boundary work without copying source text or traversing the node body. Malformed trivia can reach beyond the node end before the post-scan guard rejects the range.
+// @evidence contracts/performance.md#efficient-algorithms Bounds checks and two coordinate returns are fixed work; compiler GetTokenPosOfNode scans l leading-trivia bytes, giving O(1+l) boundary work without copying source text or traversing the node body. Malformed trivia can reach beyond the node end before the post-scan guard rejects the range.
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work This pure coordinate helper coordinates no requests or shared state. The caller owns the source/node snapshot whose positions establish validity and any reuse of these coordinates; this operation adds no cross-Program memo based on AST pointers alone.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Only two integer coordinates leave this function; they retain no source string, AST pointer or allocation. The caller owns the input Program lifetime, and this helper stores no historical results or acquires any native handle or task.
 func TokenRange(file *shimast.SourceFile, node *shimast.Node) (int, int) {
@@ -224,7 +233,7 @@ func TokenRange(file *shimast.SourceFile, node *shimast.Node) (int, int) {
   if node.Pos() < 0 || node.Pos() > len(src) {
     return -1, -1
   }
-  pos := shimscanner.SkipTrivia(src, node.Pos())
+  pos := shimscanner.GetTokenPosOfNode(node, file, false)
   end := node.End()
   if pos < 0 || pos > len(src) || end < pos || end > len(src) {
     return -1, -1
@@ -235,6 +244,20 @@ func TokenRange(file *shimast.SourceFile, node *shimast.Node) (int, int) {
 type opaqueSpan struct {
   pos int
   end int
+}
+
+func compareOpaqueSpan(a, b opaqueSpan) int {
+  if c := cmp.Compare(a.pos, b.pos); c != 0 {
+    return c
+  }
+  return cmp.Compare(a.end, b.end)
+}
+
+func sortOpaqueSpans(spans []opaqueSpan) {
+  if slices.IsSortedFunc(spans, compareOpaqueSpan) {
+    return
+  }
+  slices.SortFunc(spans, compareOpaqueSpan)
 }
 
 // opaqueSpans uses parser classification because scanning alone cannot
@@ -261,13 +284,6 @@ func opaqueSpans(file *shimast.SourceFile, root *shimast.Node, end int, declarat
     return false
   }
   walk(root)
-  if len(spans) > 1 {
-    sort.Slice(spans, func(i, j int) bool {
-      if spans[i].pos != spans[j].pos {
-        return spans[i].pos < spans[j].pos
-      }
-      return spans[i].end < spans[j].end
-    })
-  }
+  sortOpaqueSpans(spans)
   return spans
 }

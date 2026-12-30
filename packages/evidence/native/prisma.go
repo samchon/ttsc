@@ -105,7 +105,7 @@ type prismaField struct {
 func loadPrismaInventories(
   root string,
   config graphConfig,
-  captures ...*prismaCapture,
+  capture *prismaCapture,
 ) (map[string]*artifactInventory, graphDiagnostics) {
   // A graph that names no Prisma glob never pays for one. The walk below is
   // cheap on such a project — every directory fails the descendant test and is
@@ -114,8 +114,7 @@ func loadPrismaInventories(
   if !configuresPrisma(config) {
     return map[string]*artifactInventory{}, nil
   }
-  capture := prismaCaptureOf(captures, config.inputs)
-  addresses, failedBases, problems := configuredPrismaAddressesWithHealth(config, capture)
+  addresses, failedBases, problems := configuredPrismaAddresses(config, capture)
   inventories := map[string]*artifactInventory{}
   for _, base := range failedBases {
     recordPopulationFailure(inventories, artifactPrisma, base)
@@ -131,7 +130,7 @@ func loadPrismaInventories(
   // listed twice is a duplicate declaration to its own parser, so two
   // populations that reach one file through different roots contribute it
   // once and are both served by that one parse.
-  set := distinctPrismaSources(root, addresses)
+  set := distinctPrismaSources(root, addresses, capture.inputs)
   if len(set.Sources) == 0 {
     return inventories, problems
   }
@@ -143,7 +142,7 @@ func loadPrismaInventories(
   severity := prismaSetSeverity(config, inventories)
   // The bridge owns additional module/file reads outside this native reader.
   // Neither a memo hit nor a later disk hash proves those producer inputs.
-  config.inputs.Unavailable()
+  capture.inputs.Unavailable()
   if capture.failure != "" {
     return inventories, problems.add(severity, failPrismaSet(inventories, set, capture.failure))
   }
@@ -158,29 +157,28 @@ func loadPrismaInventories(
   // another while its text stays.
   for _, spellings := range set.Spellings {
     if len(spellings) != 1 {
-      config.inputs.unrepeatable()
+      capture.inputs.unrepeatable()
     }
   }
-  trace := newEvidenceBridgeTrace("prisma")
+  trace := capture.bridge.trace.open("prisma")
   if trace != nil {
-    trace.nativeLookup = true
     trace.record("bridge-lookup", os.Getpid(), map[string]any{
       "bridge": "prisma", "root": root, "requestId": prismaSetID,
       "sources": set.Sources, "nativeDigest": digest, "nativeLookup": true,
     })
   }
-  outcome, hit := config.memory.schemas.lookup(digest)
+  outcome, hit := capture.memory.schemas.lookup(digest)
   var kept *bridgeAnswers
   if !hit {
-    kept = openBridgeAnswers(config.bridge, prismaBridge, root)
+    kept = openBridgeAnswers(capture.bridge, prismaBridge, root)
     if hit = kept.find(digest, &outcome); hit {
       outcome.digest = digest
-      config.memory.schemas.store(digest, outcome)
+      capture.memory.schemas.store(digest, outcome)
     }
   }
   if hit {
     if outcome.Rejected && len(set.Sources) != 1 {
-      config.inputs.unrepeatable()
+      capture.inputs.unrepeatable()
     }
     if trace != nil {
       trace.record("bridge-cache-hit", os.Getpid(), map[string]any{"bridge": "prisma", "nativeDigest": digest})
@@ -195,9 +193,9 @@ func loadPrismaInventories(
   if trace != nil {
     trace.record("bridge-cache-miss", os.Getpid(), map[string]any{"bridge": "prisma", "nativeDigest": digest})
   }
-  result, err := normalizePrismaSet(config.bridge, root, set.Sources, trace)
+  result, err := normalizePrismaSet(capture.bridge, root, set.Sources, trace)
   if err != nil {
-    config.inputs.unrepeatable()
+    capture.inputs.unrepeatable()
     capture.failure = "Evidence graph could not run its Prisma schema loader: " + causeText(err) + ". Prisma references require Node.js and a resolvable @prisma/prisma-schema-wasm."
     return inventories, problems.add(severity, failPrismaSet(inventories, set, capture.failure))
   }
@@ -205,7 +203,7 @@ func loadPrismaInventories(
   var problem string
   outcome, problem = prismaOutcomeOf(result)
   if problem != "" {
-    config.inputs.unrepeatable()
+    capture.inputs.unrepeatable()
     capture.failure = problem
     return inventories, problems.add(severity, failPrismaSet(inventories, set, problem))
   }
@@ -218,13 +216,13 @@ func loadPrismaInventories(
     problems,
     prismaUnitsFromOutcome(root, set, inventories, outcome, config, capture)...,
   )
-  config.memory.schemas.store(outcome.digest, outcome)
+  capture.memory.schemas.store(outcome.digest, outcome)
   // A refusal is not kept: one that came from a failing parser would outlive it.
   if !outcome.Rejected && outcome.digest != "" {
     kept.keep(result.Observed, map[string]any{outcome.digest: outcome})
   }
   if outcome.digest != digest || outcome.Rejected && len(set.Sources) != 1 {
-    config.inputs.unrepeatable()
+    capture.inputs.unrepeatable()
   }
   return inventories, problems
 }
@@ -261,27 +259,17 @@ func prismaOutcomeOf(result prismaNormalizationResult) (prismaSetOutcome, string
 }
 
 // configuredPrismaAddresses lists the schema files every configured Prisma glob
-// selects, claim and reference alike, once per population base, and drops the
-// list of bases that could not be listed.
+// selects, claim and reference alike, once per population base. It returns the
+// bases whose listing failed beside them, so a caller can report the population
+// as failed rather than as healthy and empty.
 //
 // The list is ordered by address key rather than by filesystem enumeration, so
 // the same configuration answers in one order. The order of the parsed set is
 // not taken from here: `distinctPrismaSources` sorts the spellings it keeps.
 func configuredPrismaAddresses(
   config graphConfig,
-) ([]artifactAddress, graphDiagnostics) {
-  addresses, _, problems := configuredPrismaAddressesWithHealth(config)
-  return addresses, problems
-}
-
-// configuredPrismaAddressesWithHealth is `configuredPrismaAddresses` together
-// with the bases whose listing failed, so a caller can report the population as
-// failed rather than as healthy and empty.
-func configuredPrismaAddressesWithHealth(
-  config graphConfig,
-  captures ...*prismaCapture,
+  capture *prismaCapture,
 ) ([]artifactAddress, []populationBase, graphDiagnostics) {
-  capture := prismaCaptureOf(captures, config.inputs)
   addresses := []artifactAddress{}
   failedBases := []populationBase{}
   problems := graphDiagnostics{}
@@ -327,17 +315,17 @@ type unreadablePrismaEntry struct {
   problem  string
 }
 
-func listPrismaBase(base populationBase, globs populationGlobs) prismaListing {
+func listPrismaBase(base populationBase, globs populationGlobs, inputs evidenceInputReader) prismaListing {
   listing := prismaListing{}
-  if listing.refusal = baseDirectoryProblem(base, artifactPrisma); listing.refusal != "" {
+  if listing.refusal = baseDirectoryProblem(base, artifactPrisma, inputs); listing.refusal != "" {
     return listing
   }
-  from, resolved := resolvedBaseDirectory(base)
+  from, resolved := resolvedBaseDirectory(base, inputs)
   if !resolved {
     listing.refusal = unresolvedBaseProblem(base, artifactPrisma)
     return listing
   }
-  err := base.inputs.WalkDir(from, func(current string, entry fs.DirEntry, walkErr error) error {
+  err := inputs.WalkDir(from, func(current string, entry fs.DirEntry, walkErr error) error {
     if walkErr != nil {
       // The walk root belongs to its population by construction, so a
       // failure to list it is a failure of the population. The relevance test
@@ -425,23 +413,24 @@ type prismaSourceSet struct {
 // per address, so in the very layout this exists for the reads go down as the
 // stats go up. A Check loads this artifact kind once, and again only when a
 // load reported a problem or left a claim inactive.
-func distinctPrismaSources(root string, addresses []artifactAddress) prismaSourceSet {
+func distinctPrismaSources(root string, addresses []artifactAddress, inputs evidenceInputReader) prismaSourceSet {
   type physicalSchema struct {
     identity  os.FileInfo
     spellings []string
   }
   files := []*physicalSchema{}
+  bySize := map[int64][]*physicalSchema{}
   seen := map[string]bool{}
   for _, address := range addresses {
     if seen[address.Display] {
       continue
     }
     seen[address.Display] = true
-    identity, err := address.Base.inputs.Stat(resolveProjectPath(root, address.Display))
+    identity, err := inputs.Stat(resolveProjectPath(root, address.Display))
     var host *physicalSchema
     if err == nil {
-      for _, file := range files {
-        if file.identity != nil && os.SameFile(file.identity, identity) {
+      for _, file := range bySize[identity.Size()] {
+        if os.SameFile(file.identity, identity) {
           host = file
           break
         }
@@ -451,6 +440,7 @@ func distinctPrismaSources(root string, addresses []artifactAddress) prismaSourc
       host = &physicalSchema{}
       if err == nil {
         host.identity = identity
+        bySize[identity.Size()] = append(bySize[identity.Size()], host)
       }
       files = append(files, host)
     }
@@ -514,9 +504,6 @@ func prismaInventoriesByDisplay(
 ) map[string][]*artifactInventory {
   indexed := map[string][]*artifactInventory{}
   for _, inventory := range inventories {
-    if inventory == nil {
-      continue
-    }
     indexed[inventory.Path] = append(indexed[inventory.Path], inventory)
   }
   return indexed
@@ -530,7 +517,7 @@ func prismaInventoriesByDisplay(
 // symbol or the problem's symbol is `*` (the reference materializers in
 // `graph.go`), so a set that failed to parse would look
 // problem-free to a reference selecting only columns or relations — which then
-// reports that its globs "materialized no selected evidence units", sending the
+// reports that it "found no selected evidence units", sending the
 // author to widen a selector when the schema is what could not be read. A
 // failure that belongs to the whole set belongs to every selector over it.
 func failPrismaSet(
@@ -701,36 +688,29 @@ func prismaDeclarationsFromComments(
     }
     if run.FileLevel {
       hosted := inventories[run.Path]
-      if len(hosted) == 0 {
-        continue
-      }
       for _, offset := range prismaBuriedTagLines(run.Body) {
         problems = problems.add(
           severity,
           "Evidence tag at "+run.Path+":"+decimal(run.Line+offset)+" is buried behind an extra slash. Prisma reads a fourth slash as content, so the tag no longer opens its documentation line and nothing resolves it. Write exactly three slashes.",
         )
       }
+      carrier := tagCarrier{
+        Type:             artifactPrisma,
+        Address:          run.Path,
+        Path:             run.Path,
+        Line:             run.Line,
+        HostID:           "prisma:" + run.Path + ":file",
+        ExclusionCarrier: true,
+      }
       for _, parsed := range parseCommentDeclarations(run.Body, true) {
         sequence++
-        line := run.Line + parsed.LineOffset
+        declaration := carrier.declaration(parsed, sequence)
         if parsed.Tag == tagEvidence {
           problems = problems.add(
             severity,
-            "@evidence at "+run.Path+":"+decimal(line)+" is on a file-level Prisma exclusion carrier. Move ownership evidence directly above the selected model, column, or relation it grounds; only @evidenceExclude may be unattached at file level.",
+            "@evidence at "+declaration.location()+" is on a file-level Prisma exclusion carrier. Move ownership evidence directly above the selected model, column, or relation it grounds; only @evidenceExclude may be unattached at file level.",
           )
           continue
-        }
-        declaration := &evidenceDeclaration{
-          ID:               "prisma:" + run.Path + ":" + decimal(line) + ":" + decimal(sequence),
-          HostID:           "prisma:" + run.Path + ":file",
-          Type:             artifactPrisma,
-          Tag:              parsed.Tag,
-          Target:           parsed.Target,
-          Reason:           parsed.Reason,
-          ExclusionCarrier: true,
-          Path:             run.Path,
-          Line:             line,
-          Sequence:         sequence,
         }
         for _, inventory := range hosted {
           inventory.Declarations = append(inventory.Declarations, declaration)
@@ -743,19 +723,13 @@ func prismaDeclarationsFromComments(
       // it only where a declaration is attached would leave the ledger reporting
       // every exclusion unreviewed forever, with the repair written in a comment
       // nothing reads back — the same dead end the attached case just escaped.
-      for _, review := range parseReviews(run.Body) {
-        shared := &evidenceReview{
-          SemanticHostIDs: []string{"prisma:" + run.Path + ":file"},
-          Reviews:         review.Reviews,
-          Type:            artifactPrisma,
-          Target:          review.Target,
-          Fingerprint:     review.Fingerprint,
-          Description:     review.Description,
-          Path:            run.Path,
-          Line:            run.Line + review.LineOffset,
-        }
+      // No graph identity hosts the run, so the review stores its position, which
+      // is the key `reviewLedger.find` falls back to for the exclusion.
+      for _, parsed := range parseReviews(run.Body) {
+        review := carrier.review(parsed)
+        review.SemanticHostIDs = []string{carrier.HostID}
         for _, inventory := range hosted {
-          inventory.Reviews = append(inventory.Reviews, shared)
+          inventory.Reviews = append(inventory.Reviews, review)
         }
       }
       continue
@@ -780,36 +754,29 @@ func prismaDeclarationsFromComments(
       continue
     }
     hosted := inventories[run.Path]
-    if len(hosted) == 0 {
-      continue
-    }
     for _, offset := range prismaBuriedTagLines(run.Body) {
       problems = problems.add(
         severity,
         "Evidence tag at "+run.Path+":"+decimal(run.Line+offset)+" is buried behind an extra slash. Prisma reads a fourth slash as content, so the tag no longer opens its documentation line and nothing resolves it. Write exactly three slashes.",
       )
     }
+    carrier := tagCarrier{
+      Type:            artifactPrisma,
+      Address:         run.Path,
+      Path:            run.Path,
+      Line:            run.Line,
+      HostID:          host.ID,
+      SemanticHostIDs: []string{host.ID},
+      Hosts:           prismaHostSymbols(host),
+    }
     for _, parsed := range parseCommentDeclarations(run.Body, true) {
       sequence++
-      line := run.Line + parsed.LineOffset
       // One declaration, one identity, shared by every inventory of the
       // file it is written in. Two populations that reached this schema
       // through different roots each need to see it, and giving each its
       // own copy would make one comment two declarations in the map
       // `evaluateEvidenceGraph` keys by ID.
-      declaration := &evidenceDeclaration{
-        ID:              "prisma:" + run.Path + ":" + decimal(line) + ":" + decimal(sequence),
-        HostID:          host.ID,
-        SemanticHostIDs: []string{host.ID},
-        Type:            artifactPrisma,
-        Tag:             parsed.Tag,
-        Target:          parsed.Target,
-        Reason:          parsed.Reason,
-        Hosts:           prismaHostSymbols(host),
-        Path:            run.Path,
-        Line:            line,
-        Sequence:        sequence,
-      }
+      declaration := carrier.declaration(parsed, sequence)
       for _, inventory := range hosted {
         inventory.Declarations = append(inventory.Declarations, declaration)
       }
@@ -820,19 +787,10 @@ func prismaDeclarationsFromComments(
     // write the tag in this documentation comment — has no effect, because
     // nothing reads the tag back out. A diagnostic must never name a repair the
     // author cannot perform.
-    for _, review := range parseReviews(run.Body) {
-      shared := &evidenceReview{
-        SemanticHostIDs: []string{host.ID},
-        Reviews:         review.Reviews,
-        Type:            artifactPrisma,
-        Target:          review.Target,
-        Fingerprint:     review.Fingerprint,
-        Description:     review.Description,
-        Path:            run.Path,
-        Line:            run.Line + review.LineOffset,
-      }
+    for _, parsed := range parseReviews(run.Body) {
+      review := carrier.review(parsed)
       for _, inventory := range hosted {
-        inventory.Reviews = append(inventory.Reviews, shared)
+        inventory.Reviews = append(inventory.Reviews, review)
       }
     }
   }
@@ -852,14 +810,14 @@ func prismaHostSymbols(host *evidenceUnit) symbolSet {
   return symbolSet{host.Symbol: true}
 }
 
-// prismaCommentCarriesTag reports whether a comment body opens a citation on
-// any of its lines.
+// prismaCommentCarriesTag reports whether a comment body opens an evidence or
+// review tag on any of its lines.
 func prismaCommentCarriesTag(body string) bool {
   for _, region := range documentationRegions(body, false) {
     if region.fence {
       continue
     }
-    if opensAcknowledgement(region.text, region.heading, region.title) {
+    if _, opened := openAnnotation(region.text, region.heading, region.title); opened {
       return true
     }
     if prismaBuriedTag(region.text) {
@@ -869,8 +827,8 @@ func prismaCommentCarriesTag(body string) bool {
   return false
 }
 
-// prismaBuriedTagLines lists the offsets of lines whose citation is buried
-// behind extra slashes.
+// prismaBuriedTagLines lists the offsets of lines whose citation or review tag
+// is buried behind extra slashes.
 //
 // A fourth slash is content, not syntax: Prisma's `(!"///") ~ "//"` lookahead
 // makes `//// @evidence ...` a doc comment whose text begins `/ @evidence ...`.
@@ -884,7 +842,7 @@ func prismaBuriedTagLines(body string) []int {
     if region.fence {
       continue
     }
-    if opensAcknowledgement(region.text, region.heading, region.title) {
+    if _, opened := openAnnotation(region.text, region.heading, region.title); opened {
       continue
     }
     if prismaBuriedTag(region.text) {
@@ -894,8 +852,8 @@ func prismaBuriedTagLines(body string) []int {
   return offsets
 }
 
-// prismaBuriedTag reports whether a line would open a citation once its leading
-// comment punctuation is removed.
+// prismaBuriedTag reports whether a line would open a citation or review tag
+// once its leading comment punctuation is removed.
 //
 // An extra slash buries a tag one keystroke from a citation that works.
 // A fourth slash makes `//// @evidence` a doc comment whose text begins with a
@@ -913,7 +871,8 @@ func prismaBuriedTag(trimmed string) bool {
     return false
   }
   heading, title := documentationHeading(stripped)
-  return opensAcknowledgement(stripped, heading, title)
+  _, opened := openAnnotation(stripped, heading, title)
+  return opened
 }
 
 // prismaNormalizationFailure words a rejected schema identically whether the

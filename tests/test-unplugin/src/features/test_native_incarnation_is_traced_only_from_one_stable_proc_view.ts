@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import { traceNativeIncarnation } from "ttsc/internal/e2e-trace";
 
-import { traceNativeIncarnation } from "../../../../packages/unplugin/src/core/tracing/traceNativeIncarnation";
 import { TestProject } from "../../../utils/src/TestProject";
 
 /**
@@ -35,12 +35,17 @@ export function test_native_incarnation_is_traced_only_from_one_stable_proc_view
   let links = 0;
   /** Called before each namespace link is read; the first two precede it. */
   let onLink: (index: number) => string | undefined = () => undefined;
+  /** Called before each proc path is composed. */
+  let onRead = (): void => undefined;
   const trace = (pid: number | undefined = 77, platform = "linux") => {
     links = 0;
     return traceNativeIncarnation(pid, {
       platform: platform as NodeJS.Platform,
       pid: 5,
-      proc,
+      get proc() {
+        onRead();
+        return proc;
+      },
       readlink: (file) =>
         onLink(links++) ?? (file.endsWith("pid") ? "pid:[41]" : "mnt:[42]"),
     });
@@ -65,6 +70,10 @@ export function test_native_incarnation_is_traced_only_from_one_stable_proc_view
   const unstable = { outcome: "unstable", pid: 77 };
   write(stat(6, 900));
   assert.deepEqual(trace(), unstable, "another process's child");
+  let ticks = 900;
+  onRead = () => write(stat(5, ticks++));
+  assert.deepEqual(trace(), unstable, "the start time moved between samples");
+  onRead = () => undefined;
   write(stat(5, 900));
   onLink = (index) => (index === 2 ? "pid:[43]" : undefined);
   assert.deepEqual(trace(), unstable, "a view moved between its samples");

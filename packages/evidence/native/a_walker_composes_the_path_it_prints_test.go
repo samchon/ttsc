@@ -11,8 +11,7 @@ import (
  * Verifies the walker composes the path rather than printing the one it was
  * handed.
  *
- * This is the property the repair actually bought, and the unit case above
- * cannot prove it: reverting both walkers to print the callback's own argument
+ * A case of the message builder cannot prove this: reverting both walkers to print the callback's own argument
  * leaves every direct call to the message builder passing. The decision runs
  * here over a real OS-native absolute path, so a Windows lane covers it too,
  * where a genuine walk failure cannot be provoked at all.

@@ -7,6 +7,7 @@ import { WatchTopology } from "../../../../packages/ttsc/lib/launcher/internal/w
 import { E2eProcessTrace } from "../../../utils/src/E2eProcessTrace";
 import { waitFor } from "../../../utils/src/internal/waitFor";
 import { case_watch_topology_preserves_response_file_products } from "../features/ttsc/watch/case_watch_topology_preserves_response_file_products";
+import { reportMissingCapability } from "../internal/reportMissingCapability";
 import { attendsWatchInput } from "../internal/ttsc/internal/attendsWatchInput";
 
 /**
@@ -208,7 +209,7 @@ export async function nativeCompilerTopologyCorpus(
             (error as NodeJS.ErrnoException).code ?? "",
           )
         )
-          return;
+          return reportMissingCapability("watched-reload-file-link");
         throw error;
       }
       topology.setProjectInputs({
@@ -435,7 +436,8 @@ export async function nativeCompilerTopologyCorpus(
         ["file", "setCaseSensitiveInfo", external, "enable"],
         { encoding: "utf8", windowsHide: true },
       );
-      if (enabled.error !== undefined || enabled.status !== 0) return;
+      if (enabled.error !== undefined || enabled.status !== 0)
+        return reportMissingCapability("case-sensitive-directory");
     }
     const outputRoot = path.join(external, "Output");
     const inputRoot = path.join(external, "output");
@@ -443,7 +445,8 @@ export async function nativeCompilerTopologyCorpus(
     try {
       fs.mkdirSync(inputRoot);
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "EEXIST") return;
+      if ((error as NodeJS.ErrnoException).code === "EEXIST")
+        return reportMissingCapability("case-sensitive-directory");
       throw error;
     }
     assert.notEqual(
@@ -458,7 +461,8 @@ export async function nativeCompilerTopologyCorpus(
         ["file", "setCaseSensitiveInfo", exactDirectory, "enable"],
         { encoding: "utf8", windowsHide: true },
       );
-      if (enabled.error !== undefined || enabled.status !== 0) return;
+      if (enabled.error !== undefined || enabled.status !== 0)
+        return reportMissingCapability("case-sensitive-directory");
     }
     fs.writeFileSync(
       caseConfig,

@@ -6,8 +6,17 @@ import (
   shimast "github.com/microsoft/typescript-go/shim/ast"
 )
 
-// TestPreferAsConstVariableAnnotationOffersExactSuggestion verifies the
-// declaration rewrite is manual, complete, and trivia-safe.
+// TestPreferAsConstVariableAnnotationOffersExactSuggestion verifies that the
+// suggestion for a variable removes the whole annotation and keeps every
+// comment.
+//
+// Removing the annotation changes the declared type of a `let`, so the author
+// has to choose it, and the result has to parse.
+//
+//  1. Lint a variable whose literal type repeats its value.
+//  2. Require one finding with one suggestion and no fix.
+//  3. Apply the suggestion and compare the whole source with the authored
+//     one.
 //
 // @evidence contracts/testing.md#behavioral-verification prefer-as-const offers exactly two manual edits moving the variable literal annotation into as const.
 // @evidence contracts/testing.md#independent-expectations The literal rewritten declaration preserves before/marker/after comments and trailing use; no autofix and one suggestion specify explicit user choice.

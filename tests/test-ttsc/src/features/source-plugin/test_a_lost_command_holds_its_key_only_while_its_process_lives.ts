@@ -6,14 +6,12 @@ import { LockHolder } from "../../../../../packages/ttsc/src/internal/LockHolder
 import { SourceNativeRetirement } from "../../../../../packages/ttsc/src/internal/SourceNativeRetirement";
 import { cleanCompilerCaches } from "../../../../../packages/ttsc/src/internal/cleanCompilerCaches";
 import { GoBuildCacheCoordination } from "../../../../../packages/ttsc/src/plugin/internal/source/GoBuildCacheCoordination";
-import { acquirePluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/acquirePluginBuildLock";
 import { assertNoPluginBuildRuns } from "../../../../../packages/ttsc/src/plugin/internal/source/assertNoPluginBuildRuns";
 import { buildUnderPluginLock } from "../../../../../packages/ttsc/src/plugin/internal/source/buildUnderPluginLock";
-import { inspectPluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/inspectPluginBuildLock";
-import { reclaimPluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/reclaimPluginBuildLock";
-import { releasePluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/releasePluginBuildLock";
+import { pluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/pluginBuildLock";
 import { withGoBuildCacheLease } from "../../../../../packages/ttsc/src/plugin/internal/source/withGoBuildCacheLease";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { AuthoredLock } from "../../internal/AuthoredLock";
 
 /**
  * Verifies a build that lost a command keeps its key, its lease and its files
@@ -44,7 +42,7 @@ export function test_a_lost_command_holds_its_key_only_while_its_process_lives()
   );
   const plugins = path.join(root, "plugins");
   const cache = path.join(plugins, "entry");
-  const lock = `${cache}.lock`;
+  const lock = pluginBuildLock(cache);
   const go = path.join(root, "go-build");
   const scratch = path.join(root, "scratch");
   const project = path.join(root, "project");
@@ -60,8 +58,7 @@ export function test_a_lost_command_holds_its_key_only_while_its_process_lives()
   // 1. The process lives.
   let beating = 0;
   const { generation, record } = SourceNativeRetirement.run(() => {
-    const held = acquirePluginBuildLock(lock);
-    assert.ok(held);
+    const held = AuthoredLock.acquire(lock);
     const lease = GoBuildCacheCoordination.createGoBuildCacheCoordinationRecord(
       go,
       GoBuildCacheCoordination.GO_BUILD_CACHE_LEASE_DIR,
@@ -72,14 +69,14 @@ export function test_a_lost_command_holds_its_key_only_while_its_process_lives()
     SourceNativeRetirement.begin();
     lease.finish();
     SourceNativeRetirement.release(() => fs.rmdirSync(scratch));
-    assert.equal(releasePluginBuildLock(lock, held), false);
+    assert.equal(pluginBuildLock.release(lock, held), false);
     return { generation: held.generation, record: lease.file };
   });
   assert.equal(beating, 0, "a request waits for its heartbeat to end");
   assert.equal(fs.existsSync(scratch), true);
   assert.deepEqual(leases(Date.now()), [record]);
-  assert.equal(acquirePluginBuildLock(lock), null);
-  assert.equal(inspectPluginBuildLock(lock).state, "active");
+  assert.equal(lock.acquire(), "held");
+  assert.equal(AuthoredLock.holder(lock), generation);
   const clean = (cacheDir: string | undefined): string[] =>
     cleanCompilerCaches({
       projectRoot: project,
@@ -90,10 +87,9 @@ export function test_a_lost_command_holds_its_key_only_while_its_process_lives()
   for (const cacheDir of [undefined, plugins])
     assert.throws(() => clean(cacheDir), /because pid \d+ on .* is building/);
   assert.equal(fs.existsSync(cache), true);
-  const independent = path.join(plugins, "independent.lock");
-  const other = acquirePluginBuildLock(independent);
-  assert.ok(other);
-  assert.equal(releasePluginBuildLock(independent, other), true);
+  const independent = pluginBuildLock(path.join(plugins, "independent"));
+  const other = AuthoredLock.acquire(independent);
+  assert.equal(pluginBuildLock.release(independent, other), true);
   const own = path.join(root, "user-go-build");
   SourceNativeRetirement.run(() =>
     withGoBuildCacheLease(own, false, (selected) => {
@@ -104,25 +100,21 @@ export function test_a_lost_command_holds_its_key_only_while_its_process_lives()
   assert.equal(fs.existsSync(own), false);
 
   // 2. The process ended.
-  const protocol = `${lock}.v3`;
-  const owner = path.join(protocol, "current", "owner.json");
-  const metadata = JSON.parse(fs.readFileSync(owner, "utf8")) as object;
-  LockHolder.drop(protocol, generation);
-  fs.writeFileSync(owner, JSON.stringify({ ...metadata, pid: 2_147_483_646 }));
+  LockHolder.drop(lock.directory, generation);
+  AuthoredLock.rewriteOwner(lock, { pid: AuthoredLock.ABSENT_PID });
   const leave = (directory: string): void =>
     TestProject.writeFiles(path.join(directory, ".ttsc-native-retirements"), {
       "lost.json": guard("unknown", directory),
       "running.json": guard("pending", directory),
     });
-  for (const directory of [protocol, cache, go]) leave(directory);
+  for (const directory of [lock.directory, cache, go]) leave(directory);
   assertNoPluginBuildRuns(root);
-  const seen = inspectPluginBuildLock(lock);
+  const seen = lock.inspect();
   assert.ok(seen.state === "abandoned");
-  assert.equal(seen.fence.generation, generation);
-  assert.equal(reclaimPluginBuildLock(lock, seen.fence), true);
-  const next = acquirePluginBuildLock(lock);
-  assert.ok(next);
-  assert.equal(releasePluginBuildLock(lock, next), true);
+  assert.equal(seen.generation, generation);
+  assert.equal(lock.reclaim(seen.generation), "retired");
+  const next = AuthoredLock.acquire(lock);
+  assert.equal(pluginBuildLock.release(lock, next), true);
   assert.deepEqual(leases(fs.statSync(record).mtimeMs + 3_601_000), []);
 
   // 3. The binary of the key, and the end of the cache.

@@ -8,11 +8,15 @@
 package linthost
 
 import (
+  "bytes"
   "encoding/json"
+  "errors"
   "fmt"
+  "io"
   "path/filepath"
   "regexp"
   "sort"
+  "strconv"
   "strings"
   "sync"
   "sync/atomic"
@@ -55,15 +59,13 @@ func (f *browserslistFiles) kind(path string) entryKind {
   kind, _ := browserslistAnswer(f, "kind", path, func() (entryKind, error) {
     f.asked.Add(1)
     info, err := f.inputs.Stat(path)
-    switch {
-    case err != nil:
-      return entryMissing, err
-    case info.IsDir():
+    if err == nil && info.IsDir() {
       return entryDirectory, nil
-    case info.Mode().IsRegular():
+    }
+    if err == nil && info.Mode().IsRegular() {
       return entryFile, nil
     }
-    return entryMissing, nil
+    return entryMissing, err
   })
   return kind
 }
@@ -82,30 +84,22 @@ func (f *browserslistFiles) absolute(name string) string {
   if f.directory != "" && !filepath.IsAbs(name) {
     name = filepath.Join(f.directory, name)
   }
-  if absolute, err := filepath.Abs(name); err == nil {
-    return absolute
-  }
-  return filepath.Clean(name)
+  // Only a process whose own directory is gone gets an error. It gets no path
+  // either, so nothing is found there.
+  absolute, _ := filepath.Abs(name)
+  return absolute
 }
 
-// browserslistSectionValue is one config section: either a query array or the
-// raw string form package.json allows (`"browserslist": "query"`), whose JS
-// falsiness when empty decides fallbacks.
-type browserslistSectionValue struct {
-  queries  []string
-  isString bool
-  str      string
-}
-
-// browserslistPackageConfig is a parsed config file: env sections plus the
-// `invalid` marker for truthy non-config `browserslist` values, which
-// upstream carries through and fails on only when the config is used.
+// browserslistPackageConfig is a parsed config: the queries of each environment,
+// and the `invalid` marker for a truthy `browserslist` value that is no config,
+// which upstream carries through and fails on only when the config is used. An
+// empty text is falsy in JavaScript, so the section that holds it is left out.
 type browserslistPackageConfig struct {
-  sections map[string]browserslistSectionValue
+  sections map[string][]string
   invalid  bool
 }
 
-var browserslistSectionPattern = regexp.MustCompile(`^\s*\[(.+)]\s*$`)
+var browserslistSectionPattern = browserslistPattern(`^\s*\[(.+)]\s*$`)
 var browserslistCommentPattern = regexp.MustCompile(`#[^\n]*`)
 
 // browserslistLoadConfig mirrors loadConfig: the BROWSERSLIST /
@@ -123,19 +117,15 @@ func browserslistLoadConfig(opts browserslistOpts) (queries []string, found bool
     }
     return browserslistPickEnv(config, opts)
   }
-  if opts.path != "" {
-    config, findErr := browserslistFindConfig(opts.files, opts.path)
-    if findErr != nil {
-      return nil, false, findErr
-    }
-    return browserslistPickEnv(config, opts)
+  config, findErr := browserslistFindConfig(opts.files, opts.path)
+  if findErr != nil {
+    return nil, false, findErr
   }
-  return nil, false, nil
+  return browserslistPickEnv(config, opts)
 }
 
-// browserslistPickEnv mirrors pickEnv over the parsed sections, using JS
-// truthiness: a section holding an empty string falls through to `defaults`,
-// and an empty-string result reads as "no config".
+// browserslistPickEnv mirrors pickEnv over the parsed sections: the one of the
+// environment, else `defaults`.
 func browserslistPickEnv(config *browserslistPackageConfig, opts browserslistOpts) ([]string, bool, error) {
   if config == nil {
     return nil, false, nil
@@ -154,26 +144,12 @@ func browserslistPickEnv(config *browserslistPackageConfig, opts browserslistOpt
   if name == "" {
     name = "production"
   }
-  section, ok := config.sections[name]
-  if !ok || browserslistSectionFalsy(section) {
-    section, ok = config.sections["defaults"]
-    if !ok || browserslistSectionFalsy(section) {
-      return nil, false, nil
+  for _, section := range []string{name, "defaults"} {
+    if queries, ok := config.sections[section]; ok {
+      return queries, true, nil
     }
   }
-  if section.isString {
-    return []string{section.str}, true, nil
-  }
-  if section.queries == nil {
-    return []string{}, true, nil
-  }
-  return section.queries, true, nil
-}
-
-// browserslistSectionFalsy reports the JS falsiness of a section value: only
-// the empty string is falsy (an empty array is truthy).
-func browserslistSectionFalsy(section browserslistSectionValue) bool {
-  return section.isString && section.str == ""
+  return nil, false, nil
 }
 
 func browserslistParsePackageOrReadConfig(files *browserslistFiles, file string) (*browserslistPackageConfig, error) {
@@ -195,122 +171,79 @@ func browserslistParsePackage(files *browserslistFiles, file string) (*browsersl
     return nil, fmt.Errorf("could not read %s: %w", file, err)
   }
   body := strings.TrimPrefix(string(text), "\uFEFF")
-  if strings.Contains(body, `"browserslist"`) {
-    var parsed struct {
-      Browserslist json.RawMessage `json:"browserslist"`
-    }
-    if jsonErr := json.Unmarshal([]byte(body), &parsed); jsonErr != nil {
-      return nil, fmt.Errorf("could not parse %s: %w", file, jsonErr)
-    }
-    return browserslistNormalizePackageValue(parsed.Browserslist)
+  named := strings.Contains(body, `"browserslist"`)
+  if !named && !strings.Contains(body, `"browserlist"`) {
+    return nil, nil
   }
-  if strings.Contains(body, `"browserlist"`) {
-    var parsed struct {
-      Browserlist json.RawMessage `json:"browserlist"`
-    }
-    if jsonErr := json.Unmarshal([]byte(body), &parsed); jsonErr != nil {
-      return nil, fmt.Errorf("could not parse %s: %w", file, jsonErr)
-    }
-    if browserslistJSONTruthy(parsed.Browserlist) {
-      return nil, newBrowserslistError(
-        "`browserlist` key instead of `browserslist` in %s", file)
-    }
+  parsed, err := browserslistParseOrderedJSON([]byte(body))
+  if err != nil {
+    return nil, fmt.Errorf("could not parse %s: %w", file, err)
+  }
+  manifest := browserslistEntries(parsed)
+  if named {
+    return browserslistNormalizePackageValue(manifest.values["browserslist"])
+  }
+  if polyfillJSTruthy(manifest.values["browserlist"]) {
+    return nil, newBrowserslistError(
+      "`browserlist` key instead of `browserslist` in %s", file)
   }
   return nil, nil
 }
 
-// browserslistNormalizePackageValue turns the raw `browserslist` package.json
-// value into sections, mirroring the string/array wrapping and the `check()`
-// validation. Truthy scalars become the deferred `invalid` config; falsy ones
-// read as "no config here".
-func browserslistNormalizePackageValue(raw json.RawMessage) (*browserslistPackageConfig, error) {
-  trimmed := strings.TrimSpace(string(raw))
-  if trimmed == "" || trimmed == "null" {
-    return nil, nil
-  }
-  switch trimmed[0] {
-  case '"':
-    var value string
-    if err := json.Unmarshal(raw, &value); err != nil {
-      return nil, fmt.Errorf("invalid browserslist string: %w", err)
-    }
-    return &browserslistPackageConfig{
-      sections: map[string]browserslistSectionValue{
-        "defaults": {isString: true, str: value},
-      },
-    }, nil
-  case '[':
-    queries, err := browserslistDecodeQueryArray(raw)
-    if err != nil {
-      return nil, err
-    }
-    return &browserslistPackageConfig{
-      sections: map[string]browserslistSectionValue{"defaults": {queries: queries}},
-    }, nil
-  case '{':
-    var sections map[string]json.RawMessage
-    if err := json.Unmarshal(raw, &sections); err != nil {
-      return nil, fmt.Errorf("invalid browserslist sections: %w", err)
-    }
-    config := &browserslistPackageConfig{sections: map[string]browserslistSectionValue{}}
-    for name, value := range sections {
-      valueTrimmed := strings.TrimSpace(string(value))
-      if strings.HasPrefix(valueTrimmed, `"`) {
-        var str string
-        if err := json.Unmarshal(value, &str); err != nil {
-          return nil, fmt.Errorf("invalid browserslist section: %w", err)
-        }
-        config.sections[name] = browserslistSectionValue{isString: true, str: str}
-        continue
-      }
-      queries, err := browserslistDecodeQueryArray(value)
-      if err != nil {
+// browserslistNormalizePackageValue turns the `browserslist` value of a
+// package.json into sections, mirroring the string/array wrapping and the
+// `check()` validation. Truthy scalars become the deferred `invalid` config;
+// falsy ones read as "no config here".
+func browserslistNormalizePackageValue(value interface{}) (*browserslistPackageConfig, error) {
+  config := &browserslistPackageConfig{sections: map[string][]string{}}
+  switch typed := value.(type) {
+  case string, []interface{}:
+    return config, config.add("defaults", typed)
+  case *browserslistOrderedObject:
+    for _, name := range typed.keys {
+      if err := config.add(name, typed.values[name]); err != nil {
         return nil, err
       }
-      config.sections[name] = browserslistSectionValue{queries: queries}
     }
     return config, nil
-  default:
-    // Scalar: JS keeps falsy values as "no config" and carries truthy ones
-    // until `pickEnv` / query checking fails on them.
-    if trimmed == "false" || trimmed == "0" {
-      return nil, nil
-    }
-    return &browserslistPackageConfig{invalid: true}, nil
   }
+  config.invalid = true
+  if !polyfillJSTruthy(value) {
+    config = nil
+  }
+  return config, nil
 }
 
-// browserslistDecodeQueryArray mirrors check(): a section must be an array
-// whose every element is a string (the string form is handled by callers).
-func browserslistDecodeQueryArray(raw json.RawMessage) ([]string, error) {
-  var elements []json.RawMessage
-  if !strings.HasPrefix(strings.TrimSpace(string(raw)), "[") {
-    return nil, newBrowserslistError(
+// add mirrors check() for the section name, whose value must be a query or a
+// list of them.
+func (c *browserslistPackageConfig) add(name string, value interface{}) error {
+  queries, ok := browserslistQueryList(value)
+  if !ok {
+    return newBrowserslistError(
       "Browserslist config should be a string or an array of strings with browser queries")
   }
-  if err := json.Unmarshal(raw, &elements); err != nil {
-    return nil, newBrowserslistError(
-      "Browserslist config should be a string or an array of strings with browser queries")
+  if value != "" {
+    c.sections[name] = queries
   }
-  queries := make([]string, 0, len(elements))
-  for _, element := range elements {
-    var query string
-    if err := json.Unmarshal(element, &query); err != nil {
-      return nil, newBrowserslistError(
-        "Browserslist config should be a string or an array of strings with browser queries")
-    }
-    queries = append(queries, query)
-  }
-  return queries, nil
+  return nil
 }
 
-func browserslistJSONTruthy(raw json.RawMessage) bool {
-  trimmed := strings.TrimSpace(string(raw))
-  switch trimmed {
-  case "", "null", "false", "0", `""`:
-    return false
+// browserslistQueryList returns the queries of a decoded text or list of texts,
+// and false for any other value.
+func browserslistQueryList(value interface{}) ([]string, bool) {
+  elements, isList := value.([]interface{})
+  if !isList {
+    elements = []interface{}{value}
   }
-  return true
+  queries := make([]string, len(elements))
+  for i, element := range elements {
+    query, isText := element.(string)
+    if !isText {
+      return nil, false
+    }
+    queries[i] = query
+  }
+  return queries, true
 }
 
 // browserslistParseConfig mirrors parseConfig for `browserslist` /
@@ -318,7 +251,7 @@ func browserslistJSONTruthy(raw json.RawMessage) bool {
 // commas, and route queries into `[section]` groups.
 func browserslistParseConfig(text string) (*browserslistPackageConfig, error) {
   config := &browserslistPackageConfig{
-    sections: map[string]browserslistSectionValue{"defaults": {queries: []string{}}},
+    sections: map[string][]string{"defaults": {}},
   }
   sections := []string{"defaults"}
   body := browserslistCommentPattern.ReplaceAllString(text, "")
@@ -334,14 +267,12 @@ func browserslistParseConfig(text string) (*browserslistPackageConfig, error) {
           return nil, newBrowserslistError(
             "Duplicate section %s in Browserslist config", section)
         }
-        config.sections[section] = browserslistSectionValue{queries: []string{}}
+        config.sections[section] = []string{}
       }
       continue
     }
     for _, section := range sections {
-      value := config.sections[section]
-      value.queries = append(value.queries, line)
-      config.sections[section] = value
+      config.sections[section] = append(config.sections[section], line)
     }
   }
   return config, nil
@@ -366,12 +297,9 @@ func browserslistPathInRoot(files *browserslistFiles, p string) bool {
   if root == "" {
     return true
   }
-  relative, err := filepath.Rel(files.absolute(root), p)
-  if err != nil {
-    // Different volumes: node's path.relative returns the target itself,
-    // which never starts with "..".
-    return true
-  }
+  // Between two volumes this gives an error and no path, and path.relative the
+  // target itself. Neither starts with two dots.
+  relative, _ := filepath.Rel(files.absolute(root), p)
   return !strings.HasPrefix(relative, "..")
 }
 
@@ -466,17 +394,13 @@ func browserslistGetStat(opts browserslistOpts) (*browserslistStats, error) {
   statsPath := lintGetenv("BROWSERSLIST_STATS")
   if statsPath != "" {
     statsPath = opts.files.absolute(statsPath)
-  } else if opts.path != "" {
-    found, err := browserslistEachParent(opts.files, opts.path, true, func(dir string) (string, error) {
+  } else {
+    statsPath, _ = browserslistEachParent(opts.files, opts.path, true, func(dir string) (string, error) {
       if candidate := filepath.Join(dir, "browserslist-stats.json"); opts.files.kind(candidate) == entryFile {
         return candidate, nil
       }
       return "", nil
     })
-    if err != nil {
-      return nil, err
-    }
-    statsPath = found
   }
   if statsPath == "" {
     return nil, nil
@@ -496,71 +420,56 @@ func browserslistReadStats(files *browserslistFiles, statsPath string) (*browser
   if err != nil {
     return nil, newBrowserslistError("Can't read %s", statsPath)
   }
-  stats, ok := root.(*browserslistOrderedObject)
-  if !ok {
-    // `'dataByBrowser' in stats` throws on JSON null / scalars upstream.
-    return nil, newBrowserslistError("Can't read %s", statsPath)
-  }
-  if inner, has := stats.get("dataByBrowser"); has {
-    innerObject, isObject := inner.(*browserslistOrderedObject)
-    if !isObject {
-      return nil, nil
+  switch typed := root.(type) {
+  case *browserslistOrderedObject:
+    if inner, has := typed.get("dataByBrowser"); has {
+      root = inner
     }
-    stats = innerObject
+  case string, bool, float64:
+    // `'dataByBrowser' in stats` throws on a scalar, which only a truthy one
+    // reaches.
+    if polyfillJSTruthy(root) {
+      return nil, newBrowserslistError("Can't read %s", statsPath)
+    }
+  }
+  switch root.(type) {
+  case string, bool, float64:
+    // `typeof stats !== 'object'` reads as no statistics, and null is an object.
+    return nil, nil
   }
 
   data := browserslistData()
-  values := map[string]float64{}
-  var order []string
-  nulls := map[string]bool{}
-  for _, browser := range stats.keys {
-    browserStats, isObject := stats.values[browser].(*browserslistOrderedObject)
-    if !isObject {
-      continue
+  stats := &browserslistStats{usage: map[string]float64{}, nulls: map[string]bool{}}
+  browsers := browserslistEntries(root)
+  for _, browser := range browsers.keys {
+    if browsers.values[browser] == nil {
+      // `Object.keys(null)` throws.
+      return nil, newBrowserslistError("Can't read %s", statsPath)
     }
-    versions := browserStats.keys
-    // normalizeStats: a one-version stat for a one-version browser is
-    // rekeyed onto the browser's canonical version.
-    if len(versions) == 1 {
-      if agent, known := data.data[browser]; known && len(agent.versions) == 1 {
-        key := browser + " " + agent.versions[0]
-        browserslistAppendStat(values, &order, nulls, key, browserStats.values[versions[0]])
-        continue
-      }
-    }
-    for _, version := range versions {
+    versions := browserslistEntries(browsers.values[browser])
+    agent := data.data[browser]
+    for _, version := range versions.keys {
       key := browser + " " + version
-      browserslistAppendStat(values, &order, nulls, key, browserStats.values[version])
+      // normalizeStats: a one-version stat for a one-version browser is rekeyed
+      // onto the browser's canonical version.
+      if len(versions.keys) == 1 && agent != nil && len(agent.versions) == 1 {
+        key = browser + " " + agent.versions[0]
+      }
+      usage, isNumber := versions.values[version].(float64)
+      stats.set(key, usage)
+      // JavaScript would convert a text, but no tool writes a usage as one.
+      stats.nulls[key] = !isNumber
     }
   }
-  return &browserslistStats{usage: values, order: order, nulls: nulls}, nil
+  return stats, nil
 }
 
-func browserslistAppendStat(values map[string]float64, order *[]string, nulls map[string]bool, key string, value interface{}) {
-  if _, dup := values[key]; dup {
-    // fillUsage overwrites, keeping first key position.
-    switch typed := value.(type) {
-    case float64:
-      values[key] = typed
-      delete(nulls, key)
-    case nil:
-      values[key] = 0
-      nulls[key] = true
-    }
-    return
+// set mirrors an assignment to the property key, which keeps its first place.
+func (s *browserslistStats) set(key string, usage float64) {
+  if _, known := s.usage[key]; !known {
+    s.order = append(s.order, key)
   }
-  switch typed := value.(type) {
-  case float64:
-    values[key] = typed
-  case nil:
-    values[key] = 0
-    nulls[key] = true
-  default:
-    // Non-numeric usage values behave like null in the percentage filters.
-    values[key] = 0
-    nulls[key] = true
-  }
-  *order = append(*order, key)
+  s.usage[key] = usage
 }
 
 // --- ordered JSON --------------------------------------------------------------
@@ -578,18 +487,34 @@ func (o *browserslistOrderedObject) get(key string) (interface{}, bool) {
   return value, ok
 }
 
+// browserslistEntries returns what `for (key in value)` visits: the properties of
+// an object or the elements of a list.
+func browserslistEntries(value interface{}) *browserslistOrderedObject {
+  if object, isObject := value.(*browserslistOrderedObject); isObject {
+    return object
+  }
+  entries := &browserslistOrderedObject{values: map[string]interface{}{}}
+  list, _ := value.([]interface{})
+  for i, element := range list {
+    key := strconv.Itoa(i)
+    entries.keys = append(entries.keys, key)
+    entries.values[key] = element
+  }
+  return entries
+}
+
 var browserslistArrayIndexPattern = regexp.MustCompile(`^(0|[1-9][0-9]*)$`)
 
 // browserslistParseOrderedJSON decodes JSON keeping object key order.
 func browserslistParseOrderedJSON(content []byte) (interface{}, error) {
-  decoder := json.NewDecoder(strings.NewReader(string(content)))
+  decoder := json.NewDecoder(bytes.NewReader(content))
   decoder.UseNumber()
   value, err := browserslistDecodeOrderedValue(decoder)
   if err != nil {
     return nil, err
   }
-  if decoder.More() {
-    return nil, newBrowserslistError("trailing JSON content")
+  if _, err := decoder.Token(); err != io.EOF {
+    return nil, errors.New("trailing JSON content")
   }
   return value, nil
 }
@@ -599,55 +524,49 @@ func browserslistDecodeOrderedValue(decoder *json.Decoder) (interface{}, error) 
   if err != nil {
     return nil, err
   }
-  switch typed := token.(type) {
-  case json.Delim:
-    switch typed {
-    case '{':
-      object := &browserslistOrderedObject{values: map[string]interface{}{}}
-      for decoder.More() {
-        keyToken, keyErr := decoder.Token()
-        if keyErr != nil {
-          return nil, keyErr
-        }
-        key := keyToken.(string)
-        value, valueErr := browserslistDecodeOrderedValue(decoder)
-        if valueErr != nil {
-          return nil, valueErr
-        }
-        if _, dup := object.values[key]; !dup {
-          object.keys = append(object.keys, key)
-        }
-        object.values[key] = value
-      }
-      if _, err := decoder.Token(); err != nil { // consume '}'
+  switch token {
+  case json.Delim('{'):
+    object := &browserslistOrderedObject{values: map[string]interface{}{}}
+    for decoder.More() {
+      keyToken, err := decoder.Token()
+      if err != nil {
         return nil, err
       }
-      browserslistApplyJSKeyOrder(object)
-      return object, nil
-    case '[':
-      var array []interface{}
-      for decoder.More() {
-        value, valueErr := browserslistDecodeOrderedValue(decoder)
-        if valueErr != nil {
-          return nil, valueErr
-        }
-        array = append(array, value)
-      }
-      if _, err := decoder.Token(); err != nil { // consume ']'
+      value, err := browserslistDecodeOrderedValue(decoder)
+      if err != nil {
         return nil, err
       }
-      return array, nil
+      key := keyToken.(string)
+      if _, dup := object.values[key]; !dup {
+        object.keys = append(object.keys, key)
+      }
+      object.values[key] = value
     }
-    return nil, newBrowserslistError("unexpected JSON delimiter")
-  case json.Number:
-    parsed, parseErr := typed.Float64()
-    if parseErr != nil {
-      return nil, parseErr
+    if _, err := decoder.Token(); err != nil { // consume '}'
+      return nil, err
     }
-    return parsed, nil
-  default:
-    return token, nil // string, bool, nil
+    browserslistApplyJSKeyOrder(object)
+    return object, nil
+  case json.Delim('['):
+    array := []interface{}{}
+    for decoder.More() {
+      value, err := browserslistDecodeOrderedValue(decoder)
+      if err != nil {
+        return nil, err
+      }
+      array = append(array, value)
+    }
+    if _, err := decoder.Token(); err != nil { // consume ']'
+      return nil, err
+    }
+    return array, nil
   }
+  if number, isNumber := token.(json.Number); isNumber {
+    // A number beyond the range is infinite, as in JavaScript.
+    parsed, _ := number.Float64()
+    return parsed, nil
+  }
+  return token, nil // string, bool, nil
 }
 
 // browserslistApplyJSKeyOrder reorders object keys the way JS property

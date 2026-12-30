@@ -49,12 +49,12 @@ import {
   resolveProjectView,
   stableStringify,
 } from "./core/fingerprint";
+import { manifestVersion } from "./core/manifestVersion";
 import { remapAstLocations } from "./core/remapAstLocations";
 import {
   buildTransformEvidence,
   recordTransformEvidence,
 } from "./core/transformEvidence";
-import { resolveUpstreamTransformer } from "./core/upstream";
 
 const nodeRequire = createRequire(import.meta.url);
 
@@ -195,7 +195,7 @@ export async function transform(
   worker: TransformWorker = own,
 ): Promise<{ ast: object }> {
   const opts = worker.options();
-  const upstream = resolveUpstreamTransformer(opts.upstreamTransformer);
+  const upstream = worker.upstream();
 
   // Gate on the project-relative path Metro supplies, so include/exclude
   // substrings match what the user writes (e.g. "src/generated") and never
@@ -212,7 +212,7 @@ export async function transform(
   let transformedMap: { mappings: string; sources: string[] } | undefined;
   let absoluteFilename = params.filename;
   let capturedInputs: TtscWatchInput[] | undefined;
-  let capturedEnvironment: Record<string, string | null> | undefined;
+  let capturedEnvironment: Readonly<Record<string, string | null>> | undefined;
   let wholeEnvironment: string | undefined;
   let capturedVolatile = false;
   {
@@ -252,47 +252,27 @@ export async function transform(
         // validate on later reads. The recorder keeps the delivered project
         // when the static key did not walk it. Fires on cache hits too, so a
         // worker that never recompiled still states what backs its outputs.
-        // The project view is resolved once for this file and handed to every
-        // one of its watch inputs. `record` runs per input, and validating the
-        // memo means stat-ing the whole `extends` chain, which is an answer
-        // that cannot change between two inputs of one file
-        // (samchon/ttsc#1316).
+        // The project view is resolved once for this file, so the recorder and
+        // the compile name the same project (samchon/ttsc#1316).
         reuseWatchInputs: true,
         // The run's key cannot follow a root file that joins or leaves later,
         // so each result proves the root files it was compiled with.
         membership: "apart",
-        addWatchFiles: (inputs, failed, environmentInputs, digest) => {
-          if (digest !== undefined) {
-            if (wholeEnvironment !== undefined && wholeEnvironment !== digest)
-              capturedVolatile = true;
-            wholeEnvironment = digest;
-          }
-          if (failed === true) capturedVolatile = true;
-          const batch = [...project.discoveryInputs, ...inputs];
-          capturedInputs =
-            capturedInputs === undefined
-              ? batch
-              : [...capturedInputs, ...batch];
-          if (environmentInputs !== undefined) {
-            capturedEnvironment = {
-              ...capturedEnvironment,
-              ...environmentInputs,
-            };
-          }
-          worker.recorder().recordMany({
-            environmentInputs,
-            inputs: batch,
-            project,
-          });
+        // `transformTtsc` hands one batch, of the generation it settled on,
+        // right before it returns or throws. A throw leaves no result to
+        // record evidence for.
+        addWatchFiles: (inputs, _failed, environmentInputs, digest) => {
+          capturedInputs = [...project.discoveryInputs, ...inputs];
+          capturedEnvironment = environmentInputs;
+          wholeEnvironment = digest;
+          worker.recorder().record({ project });
         },
         // A volatile declaration means the output depends on non-file inputs
         // that no file fingerprint can represent. The result evidence marks
         // this delivery uncacheable, so the wrapped stores never hold it and
-        // the static key can keep serving every other module. The snapshot
-        // records the mark for the full fingerprint, which has no evidence.
+        // the static key can keep serving every other module.
         markVolatile: () => {
           capturedVolatile = true;
-          worker.recorder().recordVolatile({ project });
         },
         workspaceReplayUsesVolatility: true,
       },
@@ -427,11 +407,10 @@ export function transformKey(
       upstreamTransformer: opts.upstreamTransformer ?? null,
     }),
   );
-  const upstreamKey = upstreamCacheKey(opts.upstreamTransformer, args);
+  const upstreamKey = upstreamCacheKey(worker, args);
   hash.update(upstreamKey ?? `nonce:${randomBytes(32).toString("hex")}`);
   hash.update(
     computeProjectFingerprint({
-      environment,
       // The same overlay `transform` hands the recorder. Both read the options
       // of their worker, so the walk and the recorder judge one project by one
       // program (samchon/ttsc#1316).
@@ -440,7 +419,6 @@ export function transformKey(
         typeof opts.ttsc.project === "string" ? opts.ttsc.project : undefined,
       projectRoot: cacheKeyProjectRoot(args),
       runId: opts.snapshotRunId,
-      staticKey: true,
     }),
   );
   return hash.digest("hex");
@@ -471,11 +449,8 @@ export function getCacheKey(...args: unknown[]): string {
  * working directory.
  */
 function cacheKeyProjectRoot(args: unknown[]): string | undefined {
-  const first = args[0];
-  if (typeof first !== "object" || first === null) {
-    return undefined;
-  }
-  const projectRoot = (first as Record<string, unknown>).projectRoot;
+  const projectRoot = (args[0] as { projectRoot?: unknown } | undefined)
+    ?.projectRoot;
   return typeof projectRoot === "string" && projectRoot.length !== 0
     ? projectRoot
     : undefined;
@@ -490,12 +465,12 @@ function cacheKeyProjectRoot(args: unknown[]): string | undefined {
  * the empty string.
  */
 function upstreamCacheKey(
-  upstreamTransformer: string | undefined,
+  worker: TransformWorker,
   args: unknown[],
 ): string | undefined {
   let upstream;
   try {
-    upstream = resolveUpstreamTransformer(upstreamTransformer);
+    upstream = worker.upstream();
   } catch {
     return undefined;
   }
@@ -576,11 +551,7 @@ export function shouldTransform(
   return true;
 }
 
+/** A key without the adapter's version would outlive an upgrade. */
 function packageVersion(): string {
-  try {
-    const pkg = nodeRequire("@ttsc/metro/package.json") as { version?: string };
-    return pkg.version ?? "0";
-  } catch {
-    return "0";
-  }
+  return manifestVersion(() => nodeRequire("@ttsc/metro/package.json"));
 }

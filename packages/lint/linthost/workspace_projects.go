@@ -12,10 +12,15 @@ import (
   "os/exec"
   "path/filepath"
   "runtime"
+  "slices"
   "sort"
   "strings"
 
   "go.yaml.in/yaml/v3"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/childprocess"
+  "github.com/samchon/ttsc/packages/ttsc/driver/configloader"
+  "github.com/samchon/ttsc/packages/ttsc/driver/pathidentity"
 )
 
 // workspaceProjects maps imported physical source directories to owning
@@ -32,6 +37,10 @@ type workspaceProjects struct {
   byDirectory map[string]string
   delegated   map[string]struct{}
   modules     map[string]*workspaceModules
+  // unread has the first file of each folder that the system refused, and taken
+  // counts those that takeUnread has given out.
+  unread []unreadWorkspaceFile
+  taken  int
 }
 
 // discoverWorkspaceProjects looks for ownership beside the physical config.
@@ -39,10 +48,13 @@ type workspaceProjects struct {
 // patterns list the external target. An unlisted alias has no such authority.
 func discoverWorkspaceProjects(config string, inputs *consultedWorkspaceInputs, cache *pnpmDiscovery) (*workspaceProjects, error) {
   logicalDir := filepath.Dir(config)
-  configDir := realProjectPath(logicalDir)
+  configDir := pathidentity.Location(logicalDir)
   if logicalDir != configDir {
-    root, manifest := findWorkspaceManifest(logicalDir, inputs)
-    if manifest != nil && !workspaceContainsFile(root, configDir) {
+    root, manifest, err := findWorkspaceManifest(logicalDir, inputs)
+    if err != nil {
+      return nil, err
+    }
+    if root != "" && !workspaceContainsFile(root, configDir) {
       projects, err := loadWorkspaceProjects(config, configDir, root, manifest, inputs, cache)
       if err != nil {
         return nil, err
@@ -56,12 +68,12 @@ func discoverWorkspaceProjects(config string, inputs *consultedWorkspaceInputs, 
       }
     }
   }
-  root, manifest := findWorkspaceManifest(configDir, inputs)
+  root, manifest, err := findWorkspaceManifest(configDir, inputs)
+  if err != nil {
+    return nil, err
+  }
   if root == "" {
     return &workspaceProjects{}, nil
-  }
-  if manifest == nil {
-    return nil, nil
   }
   projects, err := loadWorkspaceProjects(config, configDir, root, manifest, inputs, cache)
   if projects != nil {
@@ -70,20 +82,22 @@ func discoverWorkspaceProjects(config string, inputs *consultedWorkspaceInputs, 
   return projects, err
 }
 
-// findWorkspaceManifest keeps an unreadable nearest manifest distinct from an
-// absent workspace. Only absence permits installed-source filtering without
-// workspace metadata.
-func findWorkspaceManifest(dir string, inputs *consultedWorkspaceInputs) (string, []byte) {
+// findWorkspaceManifest returns the root and the manifest of the nearest
+// workspace, or no root without one. A manifest that cannot be read is an error:
+// without the packages it lists, the sources of another project would be linted
+// with the rules of this one.
+func findWorkspaceManifest(dir string, inputs *consultedWorkspaceInputs) (string, []byte, error) {
   for ; ; dir = filepath.Dir(dir) {
-    manifest, err := inputs.ReadFile(filepath.Join(dir, "pnpm-workspace.yaml"))
+    path := filepath.Join(dir, "pnpm-workspace.yaml")
+    manifest, err := inputs.ReadFile(path)
     if err == nil {
-      return realProjectPath(dir), manifest
+      return pathidentity.Location(dir), manifest, nil
     }
-    if !os.IsNotExist(err) {
-      return dir, nil
+    if !absentInput(err) {
+      return "", nil, fmt.Errorf("@ttsc/lint: read %s: %w", path, err)
     }
     if dir == filepath.Dir(dir) {
-      return "", nil
+      return "", nil, nil
     }
   }
 }
@@ -112,9 +126,13 @@ func loadWorkspaceProjects(config, configDir, root string, manifest []byte, inpu
 }
 
 // standing prepares a retained index for another check, and reports whether the
-// workspace still has the packages the index was built on.
+// workspace still has the packages the index was built on. An index that passed
+// over a refused file does not stand: the repair may come without an event.
 func (p *workspaceProjects) standing() bool {
   clear(p.delegated)
+  if len(p.unread) != 0 {
+    return false
+  }
   return p.pnpmMembership == nil || p.pnpmMembership.current(p.inputs.next)
 }
 
@@ -215,7 +233,7 @@ type pnpmDiscoveryInputs struct {
 func (d *pnpmDiscovery) acquire(config, root string, manifest []byte, reader *projectInputReader) (*pnpmMembership, error) {
   var helper string
   list := func(root string, manifest []byte) (*pnpmPackageDiscovery, error) {
-    return runPnpmWorkspaceHelper(helper, root, manifest, (*exec.Cmd).Output)
+    return runPnpmWorkspaceHelper(helper, root, manifest, pnpmHelperOutput)
   }
   if d != nil && d.list != nil {
     list = d.list
@@ -266,7 +284,7 @@ func (p *pnpmMembership) current(reader *projectInputReader) bool {
     }
     info, err := stat(path)
     if expected == "missing" {
-      if !os.IsNotExist(err) {
+      if !absentInput(err) {
         return false
       }
     } else if err != nil || !info.Mode().IsRegular() {
@@ -274,7 +292,7 @@ func (p *pnpmMembership) current(reader *projectInputReader) bool {
     }
   }
   for dir, expected := range p.targets {
-    if realProjectPath(dir) != expected {
+    if pathidentity.Location(dir) != expected {
       return false
     }
   }
@@ -285,7 +303,7 @@ func (p *pnpmMembership) current(reader *projectInputReader) bool {
 // links (including Windows junctions) from directories of the same name.
 func packageDirectoryObservation(parent string, entries []os.DirEntry) string {
   hash := sha256.New()
-  hash.Write([]byte(realProjectPath(parent) + "\x00"))
+  hash.Write([]byte(pathidentity.Location(parent) + "\x00"))
   for _, entry := range entries {
     switch {
     case entry.Type()&(os.ModeSymlink|os.ModeIrregular) != 0:
@@ -304,7 +322,7 @@ func pnpmWorkspaceHelper(config string) (string, error) {
   if helper := os.Getenv("TTSC_PNPM_WORKSPACE_HELPER"); helper != "" {
     return helper, nil
   }
-  if installed := nodePackageManifestFrom(config, "ttsc"); installed != "" {
+  if installed := configloader.Manifest(config, "ttsc"); installed != "" {
     return filepath.Join(filepath.Dir(installed), "internal", "pnpm-workspace.cjs"), nil
   }
   if _, source, _, ok := runtime.Caller(0); ok && filepath.IsAbs(source) {
@@ -314,6 +332,10 @@ func pnpmWorkspaceHelper(config string) (string, error) {
   return "", fmt.Errorf("@ttsc/lint: cannot locate ttsc's pnpm workspace helper")
 }
 
+// pnpmHelperOutput executes the command of the helper. Its answer ends with the
+// helper, even while a process that it left behind holds the output open.
+var pnpmHelperOutput = childprocess.Output
+
 // runPnpmWorkspaceHelper parses the already observed manifest bytes with the
 // helper, which matches the packages below root. A manifest that names no
 // workspace is answered by null. output executes the finished command.
@@ -322,11 +344,7 @@ func runPnpmWorkspaceHelper(
   manifest []byte,
   output func(*exec.Cmd) ([]byte, error),
 ) (*pnpmPackageDiscovery, error) {
-  node := os.Getenv("TTSC_NODE_BINARY")
-  if node == "" {
-    node = "node"
-  }
-  command := exec.Command(node, helper, root)
+  command := exec.Command(childprocess.NodeBinary(), helper, root)
   command.Stdin = bytes.NewReader(manifest)
   answer, err := output(command)
   if err != nil {
@@ -402,7 +420,8 @@ type workspaceModules struct {
 
 // installedSource maps actual installed paths back to authored files. Missing
 // or invalid installation metadata keeps the previous lint scope. A mapping
-// whose authored file is absent keeps that installed source in scope too.
+// whose authored file is absent keeps that installed source in scope too. A
+// refused file has the answer of a missing one and stands in p.unread.
 func (p *workspaceProjects) installedSource(physical string) (string, bool) {
   var known bool
   for dir := filepath.Dir(physical); dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
@@ -472,8 +491,15 @@ func (p *workspaceProjects) authoredSource(modules *workspaceModules, physical s
 // readModules indexes the exact package roots in pnpm's layout-5 manifest.
 // This uses install-relative paths and never guesses an encoded store name.
 func (p *workspaceProjects) readModules(directory string) *workspaceModules {
-  contents, err := p.inputs.ReadFile(filepath.Join(directory, ".modules.yaml"))
+  path := filepath.Join(directory, ".modules.yaml")
+  contents, err := p.inputs.ReadFile(path)
   if err != nil {
+    if !absentInput(err) {
+      // A folder of that name is no map either, and it needs no warning.
+      if info, statErr := os.Stat(path); statErr != nil || !info.IsDir() {
+        p.noteUnread(path, err)
+      }
+    }
     return nil
   }
   modules := &workspaceModules{}
@@ -483,13 +509,13 @@ func (p *workspaceProjects) readModules(directory string) *workspaceModules {
   if modules.VirtualStoreDir == "" {
     modules.VirtualStoreDir = ".pnpm"
   }
-  modules.VirtualStoreDir = realProjectPath(absoluteProjectPath(directory, modules.VirtualStoreDir))
+  modules.VirtualStoreDir = pathidentity.Location(absoluteProjectPath(directory, modules.VirtualStoreDir))
   base := filepath.Dir(directory)
   modules.authoredByInstall = make(map[string]string)
   for original, copies := range modules.InjectedDeps {
-    authored := realProjectPath(absoluteProjectPath(base, original))
+    authored := pathidentity.Location(absoluteProjectPath(base, original))
     for _, copy := range copies {
-      installed := realProjectPath(absoluteProjectPath(base, copy))
+      installed := pathidentity.Location(absoluteProjectPath(base, copy))
       if previous := modules.authoredByInstall[installed]; previous != "" && previous != authored {
         return nil
       }
@@ -585,10 +611,39 @@ func (p *workspaceProjects) configs() (string, []string) {
 
 // fileExists tests an authored file candidate without reading its
 // contents. Broken links and directories do not establish a project boundary.
+// Neither does a file that the system refuses, which is noted. The package
+// listing observes nothing at all if the system refused it a manifest, so its
+// "missing" is an absent file and is not asked again.
 func (p *workspaceProjects) fileExists(location string) bool {
   if observation, ok := p.observations[location]; ok {
     return observation == "file"
   }
   info, err := p.inputs.Stat(location)
-  return err == nil && info.Mode().IsRegular()
+  if err != nil {
+    if !absentInput(err) {
+      p.noteUnread(location, err)
+    }
+    return false
+  }
+  return info.Mode().IsRegular()
+}
+
+// noteUnread keeps a file that the system refused. One for each folder is
+// enough, since a folder without access refuses every name in it.
+func (p *workspaceProjects) noteUnread(location string, err error) {
+  folder := filepath.Dir(location)
+  if slices.ContainsFunc(p.unread, func(file unreadWorkspaceFile) bool { return file.folder == folder }) {
+    return
+  }
+  p.unread = append(p.unread, unreadWorkspaceFile{folder: folder, err: fmt.Errorf("read %s: %w", location, err)})
+}
+
+// takeUnread returns the refused files noted since the last call.
+func (p *workspaceProjects) takeUnread() []unreadWorkspaceFile {
+  if p == nil {
+    return nil
+  }
+  files := slices.Clone(p.unread[p.taken:])
+  p.taken = len(p.unread)
+  return files
 }

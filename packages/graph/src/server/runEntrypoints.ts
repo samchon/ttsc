@@ -3,11 +3,12 @@ import { TtscGraphReadonly } from "../model/TtscGraphReadonly";
 import { ITtscGraphEdge } from "../structures/ITtscGraphEdge";
 import { ITtscGraphEntrypoints } from "../structures/ITtscGraphEntrypoints";
 import { ITtscGraphNode as NodeShape } from "../structures/ITtscGraphNode";
+import { EntryHandles } from "./EntryHandles";
+import { edgeRoles } from "./edgeRoles";
 import { compareReferences } from "./referenceOrder";
-import { resolveGraphHandle } from "./resolveHandle";
 import { IRunnerOutput, resultNext } from "./resultNext";
-import { decoratorsOf, edgeEvidenceOf, signatureOf } from "./runDetails";
-import { runLookup } from "./runLookup";
+import { edgeEvidenceOf } from "./runDetails";
+import { boundLimit } from "./serverMetrics";
 
 type ITtscGraphNode = TtscGraphReadonly<NodeShape>;
 
@@ -16,7 +17,6 @@ const MAX_LIMIT = 6;
 const DEFAULT_NEIGHBORS = 0;
 const MAX_NEIGHBORS = 2;
 const MAX_SEEDS = 3;
-const STRUCTURAL_KINDS = new Set<string>(["contains", "exports"]);
 
 /**
  * Build the first source-free entrypoints list for a code question. The result
@@ -25,8 +25,8 @@ const STRUCTURAL_KINDS = new Set<string>(["contains", "exports"]);
  * shape and ranges, not implementation text.
  *
  * @evidence contracts/common.md#principled-implementation Lookup hits and directly written handles seed deduplicated graph neighborhoods; unresolved mentions remain explicit instead of inferred starts.
- * @evidence contracts/common.md#clear-and-simple-design Shared lookup and handle resolution own search semantics while this runner owns first-pass context assembly.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts Node coordinates and typed fields are copied deliberately rather than leaking lookup-only tag fields into another result schema.
+ * @evidence contracts/common.md#clear-and-simple-design EntryHandles finds the hits and mentions, as it does for a tour, while this runner owns first-pass context assembly.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts A cut of the hits, the seeds or the references sets the one mark, and structural or file ends are left out by their role.
  * @evidence contracts/common.md#meaningful-documentation Native prose states first-pass scope and the distinction between details ranges and implementation text.
  * @evidence contracts/performance.md#efficient-algorithms One shared lookup supplies ranked candidates; exact mentions use indexed resolution and at most three seeds contribute bounded direct neighbors.
  * @evidence contracts/performance.md#reuse-equivalent-work This composer borrows lookup and generation indexes; identical entrypoint DTOs are not memoized and remain caller-owned mutable results.
@@ -38,39 +38,16 @@ export function runEntrypoints(
   props: ITtscGraphEntrypoints.IRequest,
 ): IRunnerOutput<ITtscGraphEntrypoints> {
   const query = props.query.trim();
-  const limit = bound(props.limit, DEFAULT_LIMIT, 1, MAX_LIMIT);
-  const neighborLimit = bound(
+  const limit = boundLimit(props.limit, DEFAULT_LIMIT, 1, MAX_LIMIT);
+  const neighborLimit = boundLimit(
     props.neighbors,
     DEFAULT_NEIGHBORS,
     0,
     MAX_NEIGHBORS,
   );
 
-  const lookupResult = runLookup(graph, {
-    type: "lookup",
-    query,
-    limit,
-  }).result;
-  // Drop what this result's own shape does not declare. `lookup` may carry the
-  // documentation tags that matched a citation query; entrypoints answers a
-  // natural-language "where does this start" and has no such field, so copying
-  // the hit wholesale would put an undeclared field on the wire.
-  const hits = lookupResult.hits.map(({ docTags: _docTags, ...hit }) => ({
-    ...hit,
-  }));
-
-  const mentions = directMentions(query).map((handle) => {
-    const resolved = resolveGraphHandle(graph, handle, 6);
-    const mention: ITtscGraphEntrypoints.IMention = { handle };
-    if (resolved.node !== undefined)
-      mention.node = nodeOf(graph, resolved.node);
-    if (resolved.candidates !== undefined) {
-      mention.candidates = resolved.candidates.map((node) =>
-        nodeOf(graph, node),
-      );
-    }
-    return mention;
-  });
+  const handles = EntryHandles.of(graph, query, limit);
+  const { hits, mentions } = handles;
 
   const seeds: ITtscGraphNode[] = [];
   const seen = new Set<string>();
@@ -84,7 +61,7 @@ export function runEntrypoints(
   }
   for (const hit of hits) addSeed(graph.node(hit.id));
 
-  let truncated = lookupResult.truncated === true || seeds.length > MAX_SEEDS;
+  let truncated = handles.truncated || seeds.length > MAX_SEEDS;
   const neighborhood: ITtscGraphEntrypoints.INeighborhood[] = [];
   for (const seed of seeds.slice(0, MAX_SEEDS)) {
     const outgoing = refs(graph, graph.outgoing(seed.id), "to", neighborLimit);
@@ -96,7 +73,7 @@ export function runEntrypoints(
     );
     if (outgoing.truncated || incoming.truncated) truncated = true;
     neighborhood.push({
-      ...nodeOf(graph, seed),
+      ...EntryHandles.nodeOf(graph, seed),
       dependsOn: outgoing.items,
       dependedOnBy: incoming.items,
     });
@@ -125,25 +102,6 @@ export function runEntrypoints(
   };
 }
 
-function nodeOf(
-  graph: TtscGraphMemory,
-  node: ITtscGraphNode,
-): ITtscGraphEntrypoints.INode {
-  const out: ITtscGraphEntrypoints.INode = {
-    id: node.id,
-    name: node.qualifiedName ?? node.name,
-    kind: node.kind,
-    file: node.file,
-  };
-  if (node.evidence?.startLine !== undefined)
-    out.line = node.evidence.startLine;
-  const signature = signatureOf(graph, node);
-  if (signature !== undefined) out.signature = signature;
-  const decorators = decoratorsOf(node);
-  if (decorators !== undefined) out.decorators = decorators;
-  return out;
-}
-
 function refOf(
   node: ITtscGraphNode,
   edge: ITtscGraphEdge,
@@ -168,69 +126,37 @@ function refs(
   end: "to" | "from",
   limit: number,
 ): { items: ITtscGraphEntrypoints.IReference[]; truncated: boolean } {
+  if (limit <= 0) {
+    for (const edge of edges) {
+      if (edgeRoles[edge.kind].structure) continue;
+      const other = graph.node(end === "to" ? edge.to : edge.from);
+      if (other !== undefined && other.kind !== "file") {
+        return { items: [], truncated: true };
+      }
+    }
+    return { items: [], truncated: false };
+  }
   const ranked: ITtscGraphEntrypoints.IReference[] = [];
   const seen = new Set<string>();
   for (const edge of edges) {
-    if (STRUCTURAL_KINDS.has(edge.kind)) continue;
+    if (edgeRoles[edge.kind].structure) continue;
     const other = graph.node(end === "to" ? edge.to : edge.from);
     if (other === undefined || other.kind === "file") continue;
     const key = `${edge.kind}:${other.id}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    ranked.push(refOf(other, edge));
+    const candidate = refOf(other, edge);
+    let position = ranked.length;
+    while (
+      position > 0 &&
+      compareReferences(candidate, ranked[position - 1]!) < 0
+    ) {
+      position--;
+    }
+    if (position < limit) {
+      ranked.splice(position, 0, candidate);
+      if (ranked.length > limit) ranked.pop();
+    }
   }
-  ranked.sort(compareReferences);
-  return { items: ranked.slice(0, limit), truncated: ranked.length > limit };
-}
-
-function directMentions(query: string): string[] {
-  const handles = new Set<string>();
-  // An id holds a file name and often a dotted symbol. It is one mention, also
-  // when its file is out of date, so neither part is read as a name of its own.
-  const rest = query.replace(/[^\s`]+/g, (token) => {
-    const handle = normalizeNodeIdToken(token);
-    if (handle === undefined) return token;
-    handles.add(handle);
-    return "#";
-  });
-  for (const match of rest.matchAll(/`([^`]+)`/g)) {
-    const handle = normalizeHandle(match[1] ?? "");
-    if (handle !== undefined) handles.add(handle);
-  }
-  for (const match of rest.matchAll(
-    /\b[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+\b/g,
-  )) {
-    const handle = normalizeHandle(match[0]);
-    if (handle !== undefined) handles.add(handle);
-  }
-  return [...handles];
-}
-
-function normalizeNodeIdToken(raw: string): string | undefined {
-  const value = raw
-    .trim()
-    .replace(/^[`"'([{]+/, "")
-    .replace(/[`"',.;:)\]}]+$/, "");
-  return /^[^\s#]+#[^\s#]+:(class|interface|type|enum|function|method|variable|property)$/.test(
-    value,
-  )
-    ? value
-    : undefined;
-}
-
-function normalizeHandle(raw: string): string | undefined {
-  const value = raw.trim();
-  return /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*$/.test(value)
-    ? value
-    : undefined;
-}
-
-function bound(
-  value: number | undefined,
-  fallback: number,
-  min: number,
-  max: number,
-): number {
-  const n = value === undefined || !Number.isFinite(value) ? fallback : value;
-  return Math.max(min, Math.min(max, Math.floor(n)));
+  return { items: ranked, truncated: seen.size > limit };
 }

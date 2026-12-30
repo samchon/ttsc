@@ -1,3 +1,4 @@
+import type { BuildEdges } from "../../compiler/internal/build/BuildEdges";
 import type { CompilerInputs } from "../../compiler/internal/build/CompilerInputs";
 import type { ResidentCheckWatchChange } from "../../compiler/internal/build/ResidentCheckWatchChange";
 import type { PluginContentIdentities } from "../../plugin/internal/source/PluginContentIdentities";
@@ -11,7 +12,7 @@ import type { TtscCommonOptions } from "./TtscCommonOptions";
  * Internal options for emitting one source file through the file-argument path.
  *
  * @evidence contracts/common.md#principled-implementation The required source file selects a single-file operation; optional config/output controls preserve discovery and destination defaults, while callbacks publish distinct source and project-rule watch inputs.
- * @evidence contracts/common.md#clear-and-simple-design Plugin, project and Program callbacks publish distinct inputs. Only a whole report carries the selection that can certify a later failure.
+ * @evidence contracts/common.md#clear-and-simple-design Source, descriptor, project and Program callbacks publish distinct inputs. Only a whole report carries the selection that can certify a later failure.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Watch notifications are caller hooks receiving actual discovered inputs, not foreign watcher replacements or synthetic paths for tests.
  * @evidence contracts/common.md#meaningful-documentation Native comments identify path bases, config discovery, quiet behavior and callback payloads; member and tag separation follow the documentation skill.
  * @evidence contracts/portability.md#os-neutral-implementation Native file/config/output paths retain their documented resolution bases, and watch inputs are structured path populations; no command string or POSIX-only parsing is encoded in the input shape.
@@ -29,11 +30,17 @@ export interface TtscSingleFileEmitOptions extends TtscCommonOptions {
   /** Optional output file, absolute or resolved from the invocation `cwd`. */
   out?: string;
 
+  /** Answers in place of the programs and the cleanup of this emit. */
+  edges?: BuildEdges;
+
   /** Suppress summary banners from ttsc/native sidecars. Defaults to `true`. */
   quiet?: boolean;
 
   /** Receive native-plugin source roots when a watch owns this invocation. */
   onWatchInputs?: TtscPluginSourceInputsHandler;
+
+  /** Receive what decided the plugin descriptors when a watch owns this. */
+  onDescriptorInputs?: TtscDescriptorInputsHandler;
 
   /** Receive project-rule filesystem inputs when a watch owns this invocation. */
   onProjectInputs?: TtscProjectInputsHandler;
@@ -128,6 +135,38 @@ export type TtscPluginSourceInputsHandler =
       workspace?: ITtscCompilerTransformation.ISuccess["workspaceInputs"],
       repairedWorkspaceAnchors?: readonly string[],
     ) => Promise<void>);
+
+/**
+ * Receive the files that decided the plugin descriptors, for the watch owner.
+ *
+ * They are what the lookups and evaluations read, what a descriptor lists in
+ * `hostInputs`, and the paths that lead there (`followedHostInputs`). An absent
+ * file is among them, since its arrival can decide otherwise. They are names to
+ * watch and prove nothing. A change of one asks for a build that loads the
+ * plugins again.
+ *
+ * Each load reports once: before it reads the plugins' sources, or before it
+ * throws when a descriptor failed. The names of a failed load are those that
+ * can repair it. A load without plugins reports none. Asynchronous build
+ * entries await a returned promise before they read on; synchronous entries
+ * require a synchronous handler.
+ *
+ * The files were read before anybody was told to watch them. `since` is when
+ * the load began, in epoch milliseconds, so a file that changed after it may
+ * have been read as it was before (samchon/ttsc#3903).
+ *
+ * @evidence contracts/common.md#principled-implementation The names come from the recorded lookups and evaluations of the load, and the report precedes the reads and builds that follow it. The start of the load is a time no read of it precedes.
+ * @evidence contracts/common.md#clear-and-simple-design One callback serves a good and a failed load, apart from the sources of plugins and the inputs of project rules.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts The names carry no digest that a consumer could take for a proof.
+ * @evidence contracts/common.md#meaningful-documentation The prose states what the names are, when a load reports them, what a change means and what the time is for.
+ * @evidence contracts/portability.md#os-neutral-implementation The paths are absolute native spellings.
+ * @evidenceExclude contracts/performance.md#efficient-algorithms A callback type chooses no processing strategy.
+ * @evidenceExclude contracts/performance.md#reuse-equivalent-work A callback type computes nothing.
+ * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The array transfers to the caller's handler.
+ */
+export type TtscDescriptorInputsHandler =
+  | ((files: readonly string[], since: number) => void)
+  | ((files: readonly string[], since: number) => Promise<void>);
 
 /**
  * Receive the discovered project-rule filesystem topology for the watch owner.

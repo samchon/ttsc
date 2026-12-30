@@ -4,11 +4,11 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { CompilerArchives } from "../../../../utils/src/CompilerArchives";
-import { CompilerArtifactPreparation } from "../../../../utils/src/CompilerArtifactPreparation";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
- * Verify ordinary E2E archive borrowing against real small file populations.
+ * Verifies ordinary E2E archive borrowing against real small file populations.
  *
  * These cases prove generation/content ownership decisions without pretending
  * to verify pnpm publication or installed compiler behavior. The actual E2E
@@ -21,23 +21,14 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    and require a new production or a named refusal.
  * 3. Fail the producer, the retention and the release, and require the original
  *    error and no later removal.
- * 4. Prepare artifacts from no, whole, borrowed and invalid archives, and compare
- *    what each request packs.
  *
  * @evidence contracts/testing.md#behavioral-verification Actual filesystem inputs and archive bytes exercise the owner, producer, borrowers and release callback; fresh generations run their normal producers after source/config/manifest changes, exact immutable generations remain explicit, and missing/corrupt/replaced archives or failed release cannot grant reuse or cleanup.
  * @evidence contracts/testing.md#independent-expectations Literal distinct payloads, independent SHA-256, explicit producer/release counts and authored failure objects define expected outcomes without deriving them from the owner's verdict. Actual corrupt, equal-byte replaced and metadata-only archive mutations independently determine which finite refusal facts must appear in CI stderr and the error cause.
- * @evidence contracts/testing.md#distinguishing-cases Unchanged two-consumer reuse differs from new-owner production, new production after same-size/restored-mtime source changes, configuration/package selection and environment changes, missing/corrupt/replaced archives, metadata-only refusal distinct from changed bytes, malformed or missing borrowed/remaining package manifests, retained readers and producer/release failures. A native link to a root archive contrasts its hardlink transition with an opaque archive directory. Child replacement and outer replacement with the original child both refuse reuse and cleanup; initial native aliases remain valid until retargeted, while escaped or non-directory allocations refuse before production.
- * @evidence contracts/testing.md#execution-ownership The existing test-ttsc runner discovers this utility test; it calls the shared CompilerArchives owner and CompilerArtifactPreparation facade, whose CommonJS runtime also serves the actual E2E child. Explicit producer/release callbacks operate only small authored allocations without native builds, packs, installs or foreign-method replacement.
+ * @evidence contracts/testing.md#distinguishing-cases Unchanged two-consumer reuse differs from new-owner production, new production after same-size/restored-mtime source changes, configuration/package selection and environment changes, missing/corrupt/replaced archives, metadata-only refusal distinct from changed bytes, retained readers and producer/release failures. A native link to a root archive contrasts its hardlink transition with an opaque archive directory. Child replacement and outer replacement with the original child both refuse reuse and cleanup; initial native aliases remain valid until retargeted, while escaped or non-directory allocations refuse before production.
+ * @evidence contracts/testing.md#execution-ownership The existing test-ttsc runner discovers this utility test; it calls the shared CompilerArchives owner. Explicit producer/release callbacks operate only small authored allocations without native builds, packs, installs or foreign-method replacement.
  */
-export async function test_e2e_compiler_archives_preserve_run_authority(): Promise<void> {
-  const failures: unknown[] = [];
-  const check = (label: string, run: () => void): void => {
-    try {
-      run();
-    } catch (cause) {
-      failures.push(new Error(label, { cause }));
-    }
-  };
+export function test_e2e_compiler_archives_preserve_run_authority(): void {
+  const ledger = new TestFailureLedger();
   const seed = () => {
     const repository = TestProject.tmpdir("compiler-archive-unit-");
     const output = TestProject.tmpdir("compiler-archive-output-");
@@ -108,7 +99,7 @@ export async function test_e2e_compiler_archives_preserve_run_authority(): Promi
     };
   };
   for (const isolated of [false, true])
-    check(
+    ledger.row(
       "native linking " + (isolated ? "isolated directory" : "root file"),
       () => {
         const fixture = seed();
@@ -204,30 +195,33 @@ export async function test_e2e_compiler_archives_preserve_run_authority(): Promi
         }
       },
     );
-  check("isolated archive directory alias refuses reuse and removal", () => {
-    const fixture = seed();
-    const root = TestProject.tmpdir("compiler-archive-island-");
-    const output = path.join(root, ".compiler-archives");
-    fs.mkdirSync(output);
-    const owner = CompilerArchives.create({
-      ...fixture.props,
-      output,
-      allocation: root,
-    });
-    const moved = path.join(root, "moved");
-    fs.renameSync(output, moved);
-    fs.symlinkSync(moved, output, "junction");
-    assert.throws(() => owner.borrow(), /allocation was replaced/);
-    assert.throws(
-      () => owner.close(() => assert.fail("aliased removal")),
-      /allocation was replaced/,
-    );
-    assert.equal(
-      fs.readFileSync(path.join(moved, "compiler.tgz"), "utf8"),
-      "authored archive",
-    );
-  });
-  check("replaced outer allocation with original archive child", () => {
+  ledger.row(
+    "isolated archive directory alias refuses reuse and removal",
+    () => {
+      const fixture = seed();
+      const root = TestProject.tmpdir("compiler-archive-island-");
+      const output = path.join(root, ".compiler-archives");
+      fs.mkdirSync(output);
+      const owner = CompilerArchives.create({
+        ...fixture.props,
+        output,
+        allocation: root,
+      });
+      const moved = path.join(root, "moved");
+      fs.renameSync(output, moved);
+      fs.symlinkSync(moved, output, "junction");
+      assert.throws(() => owner.borrow(), /allocation was replaced/);
+      assert.throws(
+        () => owner.close(() => assert.fail("aliased removal")),
+        /allocation was replaced/,
+      );
+      assert.equal(
+        fs.readFileSync(path.join(moved, "compiler.tgz"), "utf8"),
+        "authored archive",
+      );
+    },
+  );
+  ledger.row("replaced outer allocation with original archive child", () => {
     const fixture = seed();
     const container = TestProject.tmpdir("compiler-archive-outer-");
     const allocation = path.join(container, "project");
@@ -258,7 +252,7 @@ export async function test_e2e_compiler_archives_preserve_run_authority(): Promi
       "keep",
     );
   });
-  check("archive output cannot escape explicit allocation", () => {
+  ledger.row("archive output cannot escape explicit allocation", () => {
     const fixture = seed();
     assert.throws(
       () =>
@@ -270,7 +264,7 @@ export async function test_e2e_compiler_archives_preserve_run_authority(): Promi
     );
     assert.equal(fixture.counts().produced, 0);
   });
-  check("linked archive output cannot escape explicit allocation", () => {
+  ledger.row("linked archive output cannot escape explicit allocation", () => {
     const fixture = seed();
     const output = path.join(fixture.repository, "linked-output");
     fs.symlinkSync(fixture.output, output, "junction");
@@ -285,7 +279,7 @@ export async function test_e2e_compiler_archives_preserve_run_authority(): Promi
     );
     assert.equal(fixture.counts().produced, 0);
   });
-  check("native allocation alias remains valid until retargeted", () => {
+  ledger.row("native allocation alias remains valid until retargeted", () => {
     const fixture = seed();
     const container = TestProject.tmpdir("compiler-archive-alias-");
     const output = path.join(fixture.output, ".compiler-archives");
@@ -312,7 +306,7 @@ export async function test_e2e_compiler_archives_preserve_run_authority(): Promi
       "authored archive",
     );
   });
-  check("non-directory output refuses before production", () => {
+  ledger.row("non-directory output refuses before production", () => {
     const fixture = seed();
     const output = path.join(fixture.output, "file");
     fs.writeFileSync(output, "keep");
@@ -323,7 +317,7 @@ export async function test_e2e_compiler_archives_preserve_run_authority(): Promi
     assert.equal(fixture.counts().produced, 0);
     assert.equal(fs.readFileSync(output, "utf8"), "keep");
   });
-  check("unchanged borrowing and release", () => {
+  ledger.row("unchanged borrowing and release", () => {
     const fixture = seed();
     const observed: { phase: string; files?: number; bytes?: number }[] = [];
     const owner = CompilerArchives.create({
@@ -416,7 +410,7 @@ export async function test_e2e_compiler_archives_preserve_run_authority(): Promi
     ["environment", (fixture) => fixture.changeEnvironment()],
   ];
   for (const [label, mutate] of sourceMutations)
-    check("new generation after " + label, () => {
+    ledger.row("new generation after " + label, () => {
       const fixture = seed();
       const owner = CompilerArchives.create(fixture.props);
       const loan = owner.borrow();
@@ -484,7 +478,7 @@ export async function test_e2e_compiler_archives_preserve_run_authority(): Promi
     ],
   ];
   for (const [label, mutate] of mutations)
-    check(label, () => {
+    ledger.row(label, () => {
       const fixture = seed();
       const owner = CompilerArchives.create(fixture.props);
       const borrower = owner.borrow();
@@ -552,7 +546,7 @@ export async function test_e2e_compiler_archives_preserve_run_authority(): Promi
       assert.throws(() => borrower.assertAvailable(), refusal);
       borrower.release();
     });
-  check("producer failure and preexisting destination", () => {
+  ledger.row("producer failure and preexisting destination", () => {
     const fixture = seed();
     const failure = new Error("authored producer failure");
     assert.throws(
@@ -572,7 +566,7 @@ export async function test_e2e_compiler_archives_preserve_run_authority(): Promi
     );
     assert.equal(fixture.counts().produced, 1);
   });
-  check("retention stays sticky when delegate fails", () => {
+  ledger.row("retention stays sticky when delegate fails", () => {
     const fixture = seed();
     const failure = new Error("authored retention failure");
     const owner = CompilerArchives.create({
@@ -594,7 +588,7 @@ export async function test_e2e_compiler_archives_preserve_run_authority(): Promi
     );
     assert.ok(fs.existsSync(loan.artifacts[0]!.archive));
   });
-  check("release failure preserves original failure and retention", () => {
+  ledger.row("release failure preserves original failure and retention", () => {
     const fixture = seed();
     const owner = CompilerArchives.create(fixture.props);
     const failure = new Error("authored release failure");
@@ -612,7 +606,7 @@ export async function test_e2e_compiler_archives_preserve_run_authority(): Promi
       /retained/,
     );
   });
-  check("replaced allocation cannot grant deletion", () => {
+  ledger.row("replaced allocation cannot grant deletion", () => {
     const fixture = seed();
     const owner = CompilerArchives.create(fixture.props);
     const movedRoot = TestProject.tmpdir("compiler-archive-moved-");
@@ -631,154 +625,5 @@ export async function test_e2e_compiler_archives_preserve_run_authority(): Promi
       "keep",
     );
   });
-  for (const mode of [
-    "standalone",
-    "borrow",
-    "complete",
-    "corrupt",
-    "missing",
-    "duplicate",
-    "foreign",
-    "hash",
-    "name",
-    "manifest",
-    "manifest-compiler",
-    "manifest-name-missing",
-    "manifest-file-missing",
-    "manifest-json",
-    "replaced",
-  ] as const) {
-    try {
-      const fixture = seed();
-      const plugin = path.join(fixture.repository, "packages/plugin");
-      fs.mkdirSync(plugin);
-      fs.writeFileSync(
-        path.join(plugin, "package.json"),
-        '{"name":"unit-plugin"}',
-      );
-      const owner = CompilerArchives.create(fixture.props);
-      const loan = owner.borrow();
-      const packed: string[] = [];
-      const packPackage = async (
-        _repository: string,
-        directory: string,
-        archive: string,
-      ): Promise<void> => {
-        packed.push(directory);
-        fs.writeFileSync(archive, "new " + directory);
-      };
-      const full = [{ name: "already-packed", archive: "caller-owned" }];
-      const artifact = { name: "@ttsc/evidence", archive: "caller-evidence" };
-      const request: Parameters<typeof CompilerArtifactPreparation.prepare>[0] =
-        {
-          repository: fixture.repository,
-          root: TestProject.tmpdir("compiler-archive-route-"),
-        };
-      if (mode === "complete")
-        Object.assign(request, { toolchain: full, artifact });
-      else if (mode !== "standalone")
-        request.borrowedCompilerArchives = loan.artifacts;
-      if (mode === "corrupt")
-        fs.writeFileSync(loan.artifacts[0]!.archive, "bad");
-      if (mode === "missing") fs.unlinkSync(loan.artifacts[0]!.archive);
-      if (mode === "duplicate")
-        request.borrowedCompilerArchives = [
-          loan.artifacts[0]!,
-          loan.artifacts[0]!,
-        ];
-      if (mode === "foreign")
-        request.borrowedCompilerArchives = [
-          { ...loan.artifacts[0]!, directory: "packages/foreign" },
-        ];
-      if (mode === "hash")
-        request.borrowedCompilerArchives = [
-          { ...loan.artifacts[0]!, sha256: "different authored digest" },
-        ];
-      if (mode === "name")
-        request.borrowedCompilerArchives = [
-          { ...loan.artifacts[0]!, name: "wrong package" },
-        ];
-      if (mode === "manifest")
-        fs.writeFileSync(path.join(plugin, "package.json"), '{"name":42}');
-      if (mode === "manifest-compiler")
-        fs.writeFileSync(
-          path.join(fixture.source, "package.json"),
-          '{"name":42}',
-        );
-      if (mode === "manifest-name-missing")
-        fs.writeFileSync(path.join(plugin, "package.json"), "{}");
-      if (mode === "manifest-file-missing")
-        fs.unlinkSync(path.join(plugin, "package.json"));
-      if (mode === "manifest-json")
-        fs.writeFileSync(path.join(plugin, "package.json"), "{");
-      if (mode === "replaced") {
-        const archive = loan.artifacts[0]!.archive;
-        const replacement = path.join(fixture.output, "replacement");
-        fs.writeFileSync(replacement, "authored archive");
-        fs.unlinkSync(archive);
-        fs.renameSync(replacement, archive);
-      }
-      const run = () =>
-        CompilerArtifactPreparation.prepare(request, {
-          directories: ["packages/compiler", "packages/plugin"],
-          pack: async (_repository, output) => {
-            packed.push("whole toolchain");
-            return [
-              { name: "standalone", archive: path.join(output, "all.tgz") },
-            ];
-          },
-          packPackage,
-        });
-      if (
-        [
-          "corrupt",
-          "missing",
-          "duplicate",
-          "foreign",
-          "hash",
-          "name",
-          "manifest",
-          "manifest-compiler",
-          "manifest-name-missing",
-          "manifest-file-missing",
-          "manifest-json",
-          "replaced",
-        ].includes(mode)
-      ) {
-        await assert.rejects(
-          run,
-          mode === "manifest-json"
-            ? SyntaxError
-            : mode === "missing" || mode === "manifest-file-missing"
-              ? /ENOENT/
-              : /[Bb]orrowed|Duplicate|manifest name/,
-        );
-        assert.deepEqual(packed, []);
-      } else {
-        const result = await run();
-        if (mode === "complete") {
-          assert.deepEqual(result, { toolchain: full, artifact });
-          assert.deepEqual(packed, []);
-        } else if (mode === "standalone") {
-          assert.deepEqual(packed, ["whole toolchain", "packages/evidence"]);
-          assert.equal(result.toolchain[0]!.name, "standalone");
-        } else {
-          assert.deepEqual(packed, ["packages/plugin", "packages/evidence"]);
-          assert.deepEqual(result.toolchain[0], {
-            name: "unit-compiler",
-            archive: loan.artifacts[0]!.archive,
-          });
-          assert.equal(
-            fs.readFileSync(loan.artifacts[0]!.archive, "utf8"),
-            "authored archive",
-          );
-        }
-      }
-      loan.release();
-    } catch (cause) {
-      failures.push(new Error("Preparation routing " + mode, { cause }));
-    }
-  }
-  if (failures.length)
-    throw new AggregateError(failures, "Compiler archive authority failures");
+  ledger.throwIfFailed("Compiler archive authority failures");
 }

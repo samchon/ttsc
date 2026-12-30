@@ -108,13 +108,17 @@ Keeping the discrimination inside the token is also why a path target must stay 
 
 A file target is its path inside the reference root, written with `/` or `\`. A heading target appends its anchor.
 
-An explicit `{#anchor}` suffix on the heading wins, and it must start with an ASCII letter or digit and may then contain letters, digits, `.`, `_`, `:`, and `-`. Without one, the heading becomes a lowercase slug: letters, numbers, and `_` survive, whitespace and `-` collapse to `-`, and other punctuation is dropped.
+An explicit `{#anchor}` suffix on the heading wins, and it must start with an ASCII letter or digit and may then contain letters, digits, `.`, `_`, `:`, and `-`. Without one, the heading becomes a lowercase slug: letters with their combining marks, numbers, and `_` survive, whitespace and `-` collapse to `-`, and other punctuation is dropped.
 
 Two selected headings that slug to the same target are ambiguous and need distinct explicit anchors. A source path containing whitespace cannot be addressed at all, so the rule reports it with a rename diagnostic rather than creating an impossible obligation.
 
 ### TypeScript identities
 
 A top-level identity uses its public export name, so `export { Local as Public }` is addressed as `Public`. A namespace member prepends its namespace, as in `Orders.create`. A static class member is `ClassName.member` and an instance member is `ClassName.prototype.member`, which is also how a constructor parameter property is addressed.
+
+In a declaration file that is a module, and in an ambient namespace, unmarked declarations are public as the compiler exports them. An export list or an export assignment there, `export {}` included, leaves only what is marked or listed.
+
+`export = value` gives the value no name that an import could use, so it creates no unit.
 
 File-qualified targets distinguish modules by path. Existing inline links distinguish them through imports. A re-export adds a public address and creates no second unit in the barrel file.
 

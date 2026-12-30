@@ -7,484 +7,9 @@ import (
   "sort"
   "strings"
   "unicode"
-
-  "github.com/yuin/goldmark/v2/ast"
-  "github.com/yuin/goldmark/v2/parser"
-  "github.com/yuin/goldmark/v2/text"
-  "github.com/yuin/goldmark/v2/util"
 )
 
 var explicitAnchorPattern = regexp.MustCompile(`\s*\{#([A-Za-z0-9][A-Za-z0-9._:-]*)\}\s*$`)
-
-// markdownLexicalLine keeps syntax visibility separate from original content.
-// Heading preserves inline source on its opening line and masks continuations;
-// Prose retains a non-whitespace sentinel for inline examples so a tag after
-// one cannot become line-leading metadata. Neither view changes source offsets.
-type markdownLexicalLine struct {
-  Heading string
-  Prose   string
-}
-
-// markdownRegion records a half-open range in the original UTF-8 source.
-type markdownRegion struct {
-  Start int
-  End   int
-  Block bool
-}
-
-// markdownHybridParser adds the existing HTML/MDX example carriers to a
-// CommonMark parse. It consumes the original reader instead of projecting or
-// deleting bytes, so paragraph and container boundaries remain authoritative.
-type markdownHybridParser struct {
-  Source    string
-  Protected []markdownRegion
-  Owners    []markdownRegion
-  Ends      map[ast.Node]int
-}
-
-// markdownHybridBlock is deliberately not an ast.Paragraph. Goldmark gives
-// paragraphs its own continuation policy; this node owns example continuations
-// while retaining original source segments for the standard inline parser.
-var markdownHybridBlockKind = ast.NewNodeKind("EvidenceMarkdownExample")
-
-type markdownHybridBlock struct{ ast.BaseBlock }
-
-func (block *markdownHybridBlock) Kind() ast.NodeKind          { return markdownHybridBlockKind }
-func (block *markdownHybridBlock) Dump(_ []byte) *ast.NodeDump { return ast.NewNodeDump(block, nil) }
-
-// Free block parsers run after every registered trigger parser regardless of
-// priority. Register every byte so an existing owner can precede fence/list/
-// quote openers, and a new carrier can precede the ordinary HTML block parser.
-var markdownHybridTriggers = func() []byte {
-  triggers := make([]byte, 256)
-  for index := range triggers {
-    triggers[index] = byte(index)
-  }
-  return triggers
-}()
-
-func (scan *markdownHybridParser) Trigger() []byte { return markdownHybridTriggers }
-
-func (scan *markdownHybridParser) ownerAt(position int) (markdownRegion, bool) {
-  index := sort.Search(len(scan.Owners), func(index int) bool {
-    return scan.Owners[index].End > position
-  })
-  if index < len(scan.Owners) && scan.Owners[index].Start <= position {
-    return scan.Owners[index], true
-  }
-  return markdownRegion{}, false
-}
-
-func (scan *markdownHybridParser) protectedAt(position int) (markdownRegion, bool) {
-  index := sort.Search(len(scan.Protected), func(index int) bool {
-    return scan.Protected[index].End > position
-  })
-  if index < len(scan.Protected) && scan.Protected[index].Start <= position {
-    region := scan.Protected[index]
-    if _, owned := scan.ownerAt(region.Start); !owned {
-      return region, true
-    }
-  }
-  return markdownRegion{}, false
-}
-
-// findOwners records only lexical carriers outside earlier code and comments.
-// A standard-parser code region beginning inside an already acquired hybrid
-// carrier has no authority: the hybrid carrier owns those delimiter bytes.
-func (scan *markdownHybridParser) findOwners(start int, end int) int {
-  ownerEnd := start
-  for cursor := start; cursor < end; {
-    if owner, found := scan.ownerAt(cursor); found {
-      ownerEnd = max(ownerEnd, owner.End)
-      cursor = owner.End
-      continue
-    }
-    if region, found := scan.protectedAt(cursor); found {
-      cursor = region.End
-      continue
-    }
-    if scan.Source[cursor] == '\\' && cursor+1 < len(scan.Source) {
-      cursor += 2
-      continue
-    }
-    next := markdownOpaqueEnd(scan.Source, cursor)
-    if next > cursor {
-      scan.Owners = append(scan.Owners, markdownRegion{Start: cursor, End: next})
-      ownerEnd = max(ownerEnd, next)
-      cursor = next
-      continue
-    }
-    cursor++
-  }
-  return ownerEnd
-}
-
-func (scan *markdownHybridParser) Open(_ ast.Node, reader text.Reader, _ parser.Context) (ast.Node, parser.State) {
-  _, segment := reader.PeekLine()
-  end := scan.findOwners(segment.Start, segment.Stop)
-  if end <= segment.Stop {
-    return nil, parser.NoChildren
-  }
-  node := &markdownHybridBlock{}
-  node.Init(node)
-  node.AppendSource(segment)
-  scan.Ends[node] = end
-  reader.AdvanceToEOL()
-  return node, parser.NoChildren
-}
-
-func (scan *markdownHybridParser) Continue(node ast.Node, reader text.Reader, _ parser.Context) parser.State {
-  line, segment := reader.PeekLine()
-  if util.IsBlank(line) || segment.Start >= scan.Ends[node] {
-    return parser.Close
-  }
-  scan.Ends[node] = max(scan.Ends[node], scan.findOwners(segment.Start, segment.Stop))
-  node.(ast.BlockNode).AppendSource(segment)
-  reader.AdvanceToEOL()
-  return parser.Continue | parser.NoChildren
-}
-
-func (scan *markdownHybridParser) Close(node ast.Node, _ text.Reader, _ parser.Context) {
-  delete(scan.Ends, node)
-}
-
-func (scan *markdownHybridParser) CanInterruptParagraph() bool { return true }
-func (scan *markdownHybridParser) CanAcceptIndentedLine() bool { return false }
-
-// markdownHybridCarry reacquires a known owner after a paragraph/container
-// boundary, before the bytes inside it can open an unrelated Markdown block.
-// It never acquires new owners and therefore cannot steal ordinary code blocks.
-type markdownHybridCarry struct{ Scan *markdownHybridParser }
-
-func (carry *markdownHybridCarry) Trigger() []byte { return markdownHybridTriggers }
-func (carry *markdownHybridCarry) Open(_ ast.Node, reader text.Reader, _ parser.Context) (ast.Node, parser.State) {
-  line, segment := reader.PeekLine()
-  owner, found := carry.Scan.ownerAt(segment.Start)
-  if !found || owner.Start >= segment.Start || util.IsBlank(line) {
-    return nil, parser.NoChildren
-  }
-  node := &markdownHybridBlock{}
-  node.Init(node)
-  node.AppendSource(segment)
-  carry.Scan.Ends[node] = max(owner.End, carry.Scan.findOwners(segment.Start, segment.Stop))
-  reader.AdvanceToEOL()
-  return node, parser.NoChildren
-}
-func (carry *markdownHybridCarry) Continue(node ast.Node, reader text.Reader, context parser.Context) parser.State {
-  return carry.Scan.Continue(node, reader, context)
-}
-func (carry *markdownHybridCarry) Close(node ast.Node, reader text.Reader, context parser.Context) {
-  carry.Scan.Close(node, reader, context)
-}
-func (carry *markdownHybridCarry) CanInterruptParagraph() bool { return true }
-func (carry *markdownHybridCarry) CanAcceptIndentedLine() bool { return true }
-
-type markdownHybridInline struct{ Scan *markdownHybridParser }
-
-func (inline *markdownHybridInline) Trigger() []byte { return []byte{' ', '<', '=', '`'} }
-
-func (inline *markdownHybridInline) Parse(parent ast.Node, reader text.Reader, _ parser.Context) ast.Node {
-  _, segment := reader.Position()
-  owner, found := inline.Scan.ownerAt(segment.Start)
-  if !found {
-    return nil
-  }
-  source := parent.(ast.BlockNode).Source()
-  end := min(owner.End, source[len(source)-1].Stop)
-  start := segment.Start
-  for {
-    line, segment := reader.PeekLine()
-    if line == nil {
-      break
-    }
-    if end <= segment.Stop {
-      reader.Advance(end - segment.Start)
-      break
-    }
-    reader.AdvanceLine()
-  }
-  return ast.NewRawHTML(text.NewMultiLineValueFromIndex(text.NewIndex(start, end), text.IdentityDecoder))
-}
-
-// markdownParserRegions reads code positions from the maintained CommonMark
-// parser. Containers and multiline spans use its original source positions.
-func markdownParserRegions(source string, document ast.Node, comments bool) []markdownRegion {
-  regions := []markdownRegion{}
-  ast.Walk(document, func(node ast.Node, entering bool) (ast.WalkStatus, error) {
-    if !entering {
-      return ast.WalkContinue, nil
-    }
-    switch value := node.(type) {
-    case *ast.CodeBlock:
-      start, end := value.Pos(), value.Pos()
-      for _, segment := range value.Value.Segments() {
-        end = segment.Stop
-      }
-      start = strings.LastIndexByte(source[:start], '\n') + 1
-      regions = append(regions, markdownRegion{Start: start, End: end, Block: true})
-    case *ast.CodeSpan:
-      indices := value.Value.Indices()
-      if len(indices) != 0 {
-        start, end := value.Pos(), indices[len(indices)-1].Stop
-        for end < len(source) && source[end] == '`' {
-          end++
-        }
-        regions = append(regions, markdownRegion{Start: start, End: end})
-      }
-    case *ast.HTMLBlock:
-      if comments && value.HTMLBlockKind == ast.HTMLBlockKind2 {
-        end := markdownCommentEnd(source, value.Pos())
-        regions = append(regions, markdownRegion{Start: value.Pos(), End: end})
-      }
-    case *ast.RawHTML:
-      if comments && strings.HasPrefix(source[value.Pos():], "<!--") {
-        indices := value.Value.Indices()
-        if len(indices) != 0 {
-          regions = append(regions, markdownRegion{Start: value.Pos(), End: indices[len(indices)-1].Stop})
-        }
-      }
-    }
-    return ast.WalkContinue, nil
-  })
-  sort.Slice(regions, func(left, right int) bool { return regions[left].Start < regions[right].Start })
-  return regions
-}
-
-// markdownHybridDocument parses the document again with its example carriers,
-// and returns the CommonMark parse itself when no carrier opens.
-//
-// The added parsers act only on an owner, and a line acquires one only where
-// this scan of the whole document finds one too. A document without a carrier
-// outside code and comments therefore parses to the same tree a second time.
-func markdownHybridDocument(content string, baseline ast.Node) ast.Node {
-  scan := &markdownHybridParser{Source: content, Protected: markdownParserRegions(content, baseline, true), Ends: map[ast.Node]int{}}
-  if scan.findOwners(0, len(content)); len(scan.Owners) == 0 {
-    return baseline
-  }
-  scan.Owners = nil
-  // All block entries share one receiver's ownership state. A known owner
-  // resumes before new blocks; headings acquire carriers before ATX parsing,
-  // and ordinary carriers acquire ownership after code and quote openers.
-  return parser.New(parser.WithBlockParsers(
-    util.Prioritized[parser.BlockParser](&markdownHybridCarry{Scan: scan}, 0),
-    util.Prioritized[parser.BlockParser](&markdownHybridHeading{Scan: scan}, 590),
-    util.Prioritized[parser.BlockParser](scan, 850),
-  ), parser.WithInlineParsers(util.Prioritized[parser.InlineParser](&markdownHybridInline{Scan: scan}, 50))).Parse([]byte(content))
-}
-
-// scanMarkdownRegions gives every annotation consumer the same original-byte
-// classification. A first parse preserves CommonMark ownership, and a second one
-// adds the existing permissive MDX carriers through public parser extension APIs.
-// No rendered text or normalized projection participates in source offsets.
-func scanMarkdownRegions(content string, lines []string) ([]markdownLexicalLine, [][2]int) {
-  regions := markdownParserRegions(content, markdownHybridDocument(content, parser.New().Parse([]byte(content))), false)
-  code := make([]byte, len(content))
-  for _, region := range regions {
-    kind := byte(1)
-    if region.Block {
-      kind = 2
-    }
-    for cursor := region.Start; cursor < region.End; cursor++ {
-      code[cursor] = kind
-    }
-  }
-  lexical := make([]markdownLexicalLine, len(lines))
-  spans := [][2]int{}
-  commentStart := -1
-  opaqueStart, opaqueEnd := 0, 0
-  offset := 0
-  for index, rawLine := range lines {
-    line := strings.TrimSuffix(rawLine, "\r")
-    heading, prose := []byte(line), []byte(line)
-    mask := func(start, end int, structural bool) {
-      for cursor := start; cursor < end; cursor++ {
-        prose[cursor] = ' '
-        if structural {
-          heading[cursor] = ' '
-        }
-      }
-    }
-    for cursor := 0; cursor < len(line); {
-      if commentStart >= 0 {
-        end, closed := len(line), false
-        if offset+cursor == commentStart+4 && strings.HasPrefix(line[cursor:], ">") {
-          end, closed = cursor+1, true
-        } else if offset+cursor == commentStart+4 && strings.HasPrefix(line[cursor:], "->") {
-          end, closed = cursor+2, true
-        } else if closing := strings.Index(line[cursor:], "-->"); closing >= 0 {
-          end, closed = cursor+closing+3, true
-        }
-        mask(cursor, end, true)
-        if commentStart < offset {
-          heading[cursor] = 'x'
-        }
-        cursor = end
-        if closed {
-          spans = append(spans, [2]int{commentStart, offset + end})
-          commentStart = -1
-        }
-        continue
-      }
-      if opaqueEnd > offset+cursor {
-        end := min(len(line), opaqueEnd-offset)
-        continuation := opaqueStart < offset
-        mask(cursor, end, continuation)
-        if continuation {
-          heading[cursor] = 'x'
-        }
-        prose[cursor] = 'x'
-        cursor = end
-        continue
-      }
-      if kind := code[offset+cursor]; kind != 0 {
-        end := cursor + 1
-        for end < len(line) && code[offset+end] == kind {
-          end++
-        }
-        mask(cursor, end, kind == 2)
-        prose[cursor] = 'x'
-        cursor = end
-        continue
-      }
-      if line[cursor] == '\\' && cursor+1 < len(line) && strings.ContainsRune("!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~", rune(line[cursor+1])) {
-        mask(cursor, cursor+2, false)
-        prose[cursor] = 'x'
-        cursor += 2
-        continue
-      }
-      if strings.HasPrefix(line[cursor:], "<!--") {
-        commentStart = offset + cursor
-        mask(cursor, cursor+4, true)
-        cursor += 4
-        continue
-      }
-      if end := markdownOpaqueEnd(content, offset+cursor); end > offset+cursor {
-        opaqueStart, opaqueEnd = offset+cursor, end
-        continue
-      }
-      cursor++
-    }
-    lexical[index] = markdownLexicalLine{Heading: string(heading), Prose: string(prose)}
-    offset += len(rawLine) + 1
-  }
-  return lexical, spans
-}
-
-type markdownHybridHeading struct {
-  Scan *markdownHybridParser
-}
-
-func (heading *markdownHybridHeading) Trigger() []byte { return []byte{'#'} }
-func (heading *markdownHybridHeading) Open(parent ast.Node, reader text.Reader, context parser.Context) (ast.Node, parser.State) {
-  line, segment := reader.PeekLine()
-  if _, _, found := markdownHeading(string(line)); !found {
-    return nil, parser.NoChildren
-  }
-  node, state := heading.Scan.Open(parent, reader, context)
-  if node != nil {
-    // An ATX heading owns exactly one source line. Its rendered carrier may
-    // continue, but backticks in the heading cannot pair with the next block.
-    heading.Scan.Ends[node] = segment.Stop
-  }
-  return node, state
-}
-func (heading *markdownHybridHeading) Continue(node ast.Node, reader text.Reader, context parser.Context) parser.State {
-  return heading.Scan.Continue(node, reader, context)
-}
-func (heading *markdownHybridHeading) Close(node ast.Node, reader text.Reader, context parser.Context) {
-  heading.Scan.Close(node, reader, context)
-}
-func (heading *markdownHybridHeading) CanInterruptParagraph() bool { return true }
-func (heading *markdownHybridHeading) CanAcceptIndentedLine() bool { return false }
-
-// markdownOpaqueEnd consumes supported HTML syntax and template attributes with
-// quote-aware original-byte boundaries. An unclosed rendered owner retains its
-// suffix, matching the existing permissive Markdown/MDX documentation contract.
-func markdownOpaqueEnd(content string, start int) int {
-  if strings.HasPrefix(content[start:], "={`") {
-    return markdownTemplateEnd(content, start+3)
-  }
-  if content[start] != '<' || start+1 >= len(content) {
-    return start
-  }
-  cursor := start + 1
-  closing := content[cursor] == '/'
-  if closing {
-    cursor++
-  }
-  name := cursor
-  for cursor < len(content) && (content[cursor] >= 'a' && content[cursor] <= 'z' || content[cursor] >= 'A' && content[cursor] <= 'Z' || cursor > name && (content[cursor] >= '0' && content[cursor] <= '9' || content[cursor] == '-' || content[cursor] == ':')) {
-    cursor++
-  }
-  if cursor == name {
-    return start
-  }
-  if cursor < len(content) && !strings.ContainsRune(" \t\r\n/>", rune(content[cursor])) {
-    return start
-  }
-  pre := !closing && strings.EqualFold(content[name:cursor], "pre")
-  quote := byte(0)
-  for cursor < len(content) {
-    char := content[cursor]
-    if quote != 0 {
-      if char == quote {
-        quote = 0
-      }
-      cursor++
-    } else if char == '\'' || char == '"' {
-      quote = char
-      cursor++
-    } else if strings.HasPrefix(content[cursor:], "={`") {
-      cursor = markdownTemplateEnd(content, cursor+3)
-    } else if char == '>' {
-      cursor++
-      if pre {
-        for probe := cursor; probe+6 <= len(content); probe++ {
-          if strings.EqualFold(content[probe:probe+6], "</pre>") {
-            return probe + 6
-          }
-        }
-        return len(content)
-      }
-      return cursor
-    } else if char == '<' {
-      return start
-    } else {
-      cursor++
-    }
-  }
-  if pre {
-    return len(content)
-  }
-  return start
-}
-
-// markdownCommentEnd clips a protected comment to its actual closing byte;
-// CommonMark HTML blocks may retain unrelated text from the closing line.
-func markdownCommentEnd(content string, start int) int {
-  body := start + 4
-  if strings.HasPrefix(content[body:], ">") {
-    return body + 1
-  }
-  if strings.HasPrefix(content[body:], "->") {
-    return body + 2
-  }
-  if close := strings.Index(content[body:], "-->"); close >= 0 {
-    return body + close + 3
-  }
-  return len(content)
-}
-
-func markdownTemplateEnd(content string, from int) int {
-  for cursor := from; cursor < len(content); cursor++ {
-    if content[cursor] == '\\' && cursor+1 < len(content) {
-      cursor++
-    } else if strings.HasPrefix(content[cursor:], "`}") {
-      return cursor + 2
-    }
-  }
-  return len(content)
-}
 
 // loadMarkdownInventories reads every configured Markdown population, once per
 // distinct base.
@@ -495,14 +20,9 @@ func markdownTemplateEnd(content string, from int) int {
 // between them. Two populations sharing a base share one walk, so the cost
 // tracks the roots an author declared rather than the populations they wrote.
 func loadMarkdownInventories(
-  root string,
   config graphConfig,
-  captures ...*markdownCapture,
+  capture *markdownCapture,
 ) (map[string]*artifactInventory, graphDiagnostics) {
-  capture := &markdownCapture{}
-  if len(captures) != 0 && captures[0] != nil {
-    capture = captures[0]
-  }
   inventories := map[string]*artifactInventory{}
   problems := graphDiagnostics{}
   for _, base := range configuredBases(config, artifactMarkdown) {
@@ -597,10 +117,7 @@ func loadMarkdownBase(
       return nil
     }
     relative, ok := relativeProjectPath(from, current)
-    if !ok {
-      return nil
-    }
-    if !globs.matches(relative) {
+    if !ok || !globs.matches(relative) {
       return nil
     }
     address := base.addressOf(relative)
@@ -612,7 +129,13 @@ func loadMarkdownBase(
   // consumed remain part of this Check's snapshot even if that later walk no
   // longer sees them. Reproject their original inventory and failures only
   // where this phase selects the same address.
-  for relative, captured := range capture.inventories[base.Absolute] {
+  capturedRelatives := make([]string, 0, len(capture.inventories[base.Absolute]))
+  for relative := range capture.inventories[base.Absolute] {
+    capturedRelatives = append(capturedRelatives, relative)
+  }
+  sort.Strings(capturedRelatives)
+  for _, relative := range capturedRelatives {
+    captured := capture.inventories[base.Absolute][relative]
     if _, seen := inventories[base.address(relative)]; !seen && globs.matches(relative) {
       project(relative, captured.inventory, captured.err)
     }
@@ -815,9 +338,6 @@ func scanMarkdownInventory(
   for _, match := range commentSpans {
     commentStart := match[0]
     line := commentLines.lineAt(commentStart)
-    if line <= 0 || line > len(lines) {
-      continue
-    }
     // `<!-->` and `<!--->` are complete comments with no body, so their closing
     // marker overlaps their opening one and there is nothing to parse.
     bodyStart, bodyEnd := match[0]+4, match[1]-3
@@ -828,66 +348,24 @@ func scanMarkdownInventory(
     if !mayContainEvidenceTag(comment) {
       continue
     }
+    carrier := address.tagCarrier(line, markdownHost{symbol: hostAtLine[line-1], id: hostIDAtLine[line-1]})
     for _, parsed := range parseDeclarations(comment) {
       sequence++
-      inventory.Declarations = append(inventory.Declarations, &evidenceDeclaration{
-        ID:              "markdown:" + address.Key + ":" + decimal(line+parsed.LineOffset) + ":" + decimal(sequence),
-        HostID:          hostIDAtLine[line-1],
-        SemanticHostIDs: []string{hostIDAtLine[line-1]},
-        Type:            artifactMarkdown,
-        Tag:             parsed.Tag,
-        Target:          parsed.Target,
-        Reason:          parsed.Reason,
-        Hosts:           symbolSet{hostAtLine[line-1]: true},
-        Path:            address.Display,
-        Line:            line + parsed.LineOffset,
-        Sequence:        sequence,
-      })
+      inventory.Declarations = append(inventory.Declarations, carrier.declaration(parsed, sequence))
     }
-    for _, review := range parseReviews(comment) {
-      inventory.Reviews = append(inventory.Reviews, &evidenceReview{
-        SemanticHostIDs: []string{hostIDAtLine[line-1]},
-        Reviews:         review.Reviews,
-        Type:            artifactMarkdown,
-        Target:          review.Target,
-        Fingerprint:     review.Fingerprint,
-        Description:     review.Description,
-        Path:            address.Display,
-        Line:            line + review.LineOffset,
-      })
+    for _, parsed := range parseReviews(comment) {
+      inventory.Reviews = append(inventory.Reviews, carrier.review(parsed))
     }
   }
   for position, section := range sections {
-    owner := sectionOwners[position]
+    carrier := address.tagCarrier(section.start+1, sectionOwners[position])
     regions := markdownSectionRegions(lines, lexical, section)
     for _, parsed := range parseRegionDeclarations(regions, false, 0) {
       sequence++
-      line := section.start + 1 + parsed.LineOffset
-      inventory.Declarations = append(inventory.Declarations, &evidenceDeclaration{
-        ID:              "markdown:" + address.Key + ":" + decimal(line) + ":" + decimal(sequence),
-        HostID:          owner.id,
-        SemanticHostIDs: []string{owner.id},
-        Type:            artifactMarkdown,
-        Tag:             parsed.Tag,
-        Target:          parsed.Target,
-        Reason:          parsed.Reason,
-        Hosts:           symbolSet{owner.symbol: true},
-        Path:            address.Display,
-        Line:            line,
-        Sequence:        sequence,
-      })
+      inventory.Declarations = append(inventory.Declarations, carrier.declaration(parsed, sequence))
     }
-    for _, review := range parseRegionReviews(regions, 0) {
-      inventory.Reviews = append(inventory.Reviews, &evidenceReview{
-        SemanticHostIDs: []string{owner.id},
-        Reviews:         review.Reviews,
-        Type:            artifactMarkdown,
-        Target:          review.Target,
-        Fingerprint:     review.Fingerprint,
-        Description:     review.Description,
-        Path:            address.Display,
-        Line:            section.start + 1 + review.LineOffset,
-      })
+    for _, parsed := range parseRegionReviews(regions, 0) {
+      inventory.Reviews = append(inventory.Reviews, carrier.review(parsed))
     }
   }
   assignMarkdownDigests(inventory, content, lines, digestHostIDAtLine, commentSpans)
@@ -901,6 +379,20 @@ func scanMarkdownInventory(
 type markdownHost struct {
   symbol string
   id     string
+}
+
+// tagCarrier describes the documentation that opens at a line of a document and
+// belongs to a host.
+func (address artifactAddress) tagCarrier(line int, host markdownHost) tagCarrier {
+  return tagCarrier{
+    Type:            artifactMarkdown,
+    Address:         address.Key,
+    Path:            address.Display,
+    Line:            line,
+    HostID:          host.id,
+    SemanticHostIDs: []string{host.id},
+    Hosts:           symbolSet{host.symbol: true},
+  }
 }
 
 // assignMarkdownDigests gives every unit the text it alone owns.
@@ -1218,12 +710,14 @@ func markdownHeadingIdentity(title string) (string, string) {
   return title, markdownSlug(title)
 }
 
+// markdownSlug derives the anchor of a heading that declares none. A mark
+// belongs to the letter before it: a vowel sign, or a decomposed accent.
 func markdownSlug(title string) string {
   var builder strings.Builder
   lastHyphen := false
   for _, char := range strings.ToLower(title) {
     switch {
-    case unicode.IsLetter(char), unicode.IsNumber(char), char == '_':
+    case unicode.IsLetter(char), unicode.IsMark(char), unicode.IsNumber(char), char == '_':
       builder.WriteRune(char)
       lastHyphen = false
     case char == '-' || unicode.IsSpace(char):
@@ -1268,9 +762,6 @@ func reportUnreadableMarkdownTags(
   lexical []markdownLexicalLine,
   sections []markdownAnnotationSection,
 ) {
-  if inventory == nil {
-    return
-  }
   openers := make(map[int]bool, len(sections))
   for _, section := range sections {
     openers[section.start] = true

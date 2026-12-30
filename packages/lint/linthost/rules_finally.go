@@ -36,7 +36,7 @@ func (noUnsafeFinally) Check(ctx *Context, node *shimast.Node) {
 // early and returns nil in that case.
 func walkToFinally(node *shimast.Node) *shimast.Node {
   cur := node.Parent
-  for cur != nil {
+  for {
     if isFunctionLikeKind(cur) || cur.Kind == shimast.KindSourceFile {
       return nil
     }
@@ -58,7 +58,6 @@ func walkToFinally(node *shimast.Node) *shimast.Node {
     }
     cur = cur.Parent
   }
-  return nil
 }
 
 // finallyJumpTargetsAncestor reports whether the `break` or `continue` at
@@ -108,10 +107,8 @@ func keywordOfControl(node *shimast.Node) string {
     return "break"
   case shimast.KindContinueStatement:
     return "continue"
-  case shimast.KindThrowStatement:
-    return "throw"
   }
-  return "control flow"
+  return "throw"
 }
 
 // noUselessCatch: `catch (err) { throw err; }` adds no behavior. Without a
@@ -127,11 +124,7 @@ func (noUselessCatch) Check(ctx *Context, node *shimast.Node) {
   if clause == nil || clause.VariableDeclaration == nil || clause.Block == nil {
     return
   }
-  binding := clause.VariableDeclaration.AsVariableDeclaration()
-  if binding == nil {
-    return
-  }
-  bindingName := identifierText(binding.Name())
+  bindingName := identifierText(clause.VariableDeclaration.Name())
   if bindingName == "" {
     return
   }
@@ -143,11 +136,7 @@ func (noUselessCatch) Check(ctx *Context, node *shimast.Node) {
   if stmt == nil || stmt.Kind != shimast.KindThrowStatement {
     return
   }
-  throw := stmt.AsThrowStatement()
-  if throw == nil {
-    return
-  }
-  if identifierText(stripParens(throw.Expression)) != bindingName {
+  if identifierText(stripParens(stmt.Expression())) != bindingName {
     return
   }
   // With a `finally` block the try statement still does work, so only the

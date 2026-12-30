@@ -67,9 +67,9 @@ Bundled standard libraries follow the same selection rule. Loading a library for
 
 Writes stay inside the project. `ttsc format` never leaves your own file list at all, so importing a sibling package cannot reformat it. `ttsc fix` reports on an imported source, because it prints diagnostics when the cascade settles, and applies edits only to the files your `tsconfig.json` selected. The package that owns the file fixes it from its own run.
 
-## What you don't get (yet)
+## Custom rules
 
-**Custom rule authoring inside `@ttsc/lint`** is plugin-author territory. See [Plugin Development · Walkthroughs](/docs/development/walkthroughs) for how `@ttsc/lint` is itself written.
+A separate package adds rules under its own namespace. See [Publishing Rule Contributors](/docs/lint/contributing) for its contents, and [Plugin Development · Walkthroughs](/docs/development/walkthroughs) for how `@ttsc/lint` is itself written.
 
 ## Next
 

@@ -7,10 +7,11 @@ import (
   "testing"
 )
 
-// TestContributorCannotMutateLaterInvocationOptions exercises the host adapter,
-// not only the public constructors. The first file deliberately corrupts its
-// public Context; the second file and the resolver must still observe the
-// original JSON document.
+// TestContributorCannotMutateLaterInvocationOptions verifies that a contributor
+// which writes into its options changes them for no other file.
+//
+// The host adapter hands the options of the resolver to every invocation. A
+// shared buffer would carry the write into the next file.
 //
 //  1. Run the real option-mutating contributor serially over two parsed source files.
 //  2. Require two loud observations and unchanged resolver JSON after the first context is corrupted.
@@ -36,11 +37,11 @@ func TestContributorCannotMutateLaterInvocationOptions(t *testing.T) {
   }, nil)
 
   if got, want := len(contributor.observed), 2; got != want {
-    t.Fatalf("contributor invocation count = %d, want %d", got, want)
+    t.Errorf("contributor invocation count = %d, want %d", got, want)
   }
   for i, got := range contributor.observed {
     if want := "loud"; got != want {
-      t.Fatalf("invocation %d decoded mode %q, want %q", i, got, want)
+      t.Errorf("invocation %d decoded mode %q, want %q", i, got, want)
     }
   }
   if got, want := string(raw), `{"mode":"loud"}`; got != want {

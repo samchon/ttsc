@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
-import { EventEmitter } from "node:events";
+import { EventEmitter, once } from "node:events";
 
 import { ResidentCheckProcess } from "../../../../../packages/ttsc/src/compiler/internal/ResidentCheckProcess";
 import { ResidentCheckProcessHost } from "../../../../../packages/ttsc/src/compiler/internal/ResidentCheckProcessHost";
 import type { ResidentCheckProcessOptions } from "../../../../../packages/ttsc/src/compiler/internal/ResidentCheckProcessOptions";
 import { ResidentCheckProcessPool } from "../../../../../packages/ttsc/src/compiler/internal/ResidentCheckProcessPool";
 import type { ResidentCheckProcessProtocol } from "../../../../../packages/ttsc/src/compiler/internal/ResidentCheckProcessProtocol";
+import { expireTimer } from "../../../../utils/src/internal/expireTimer";
 import { AuthoredHostProcess } from "../../internal/AuthoredHostProcess";
 import { AuthoredOwnerThread } from "../../internal/AuthoredOwnerThread";
 
@@ -24,6 +25,8 @@ import { AuthoredOwnerThread } from "../../internal/AuthoredOwnerThread";
  *    one die unused, and require the next process to open its own.
  * 4. Drive the thread's side: a host that answers and ends with a receipt, and a
  *    port retired without a host.
+ * 5. Let a host crash under a request, and let one survive its forced end: the
+ *    port names both failures and then closes.
  *
  * @evidence contracts/testing.md#behavioral-verification The production pool, client and thread entry run; the threads opened, the commands they hear, the hosts started and the receipts are observed.
  * @evidence contracts/testing.md#independent-expectations Each step states its threads, commands and replies as literals.
@@ -62,7 +65,7 @@ export async function test_resident_check_process_takes_the_owner_thread_opened_
   void dedicated.request({}).catch(() => {});
   assert.deepEqual(threads[0]!.commands, [
     { kind: "start", options: options("/first") },
-    { kind: "request", id: 1, line: "{}\n", project: "", release: false },
+    { kind: "request", id: 1, line: "{}", project: "", release: false },
   ]);
   pool.start(options("/second"));
   assert.deepEqual(taken, [threads[0], undefined]);
@@ -119,7 +122,7 @@ export async function test_resident_check_process_takes_the_owner_thread_opened_
   owned.emit("message", {
     kind: "request",
     id: 5,
-    line: "{}\n",
+    line: "{}",
     project: "",
     release: false,
   });
@@ -136,6 +139,49 @@ export async function test_resident_check_process_takes_the_owner_thread_opened_
   unused.emit("message", { kind: "retire" });
   assert.deepEqual([unused.closed, unused.replies], [1, []]);
   assert.equal(starter.hosts.length, 1);
+
+  // 5.
+  const crashed = new Port();
+  ResidentCheckProcessHost.serve(
+    crashed as never,
+    AuthoredHostProcess.starter({ line: (_, host) => host.exit(3) }).start,
+  );
+  crashed.emit("message", { kind: "start", options: options("/crashed") });
+  const lost = once(crashed, "close");
+  crashed.emit("message", {
+    kind: "request",
+    id: 6,
+    line: "{}",
+    project: "",
+    release: false,
+  });
+  await lost;
+  const exit = new Error("ttsc: resident check host exited (code 3)");
+  assert.deepEqual(crashed.replies, [
+    { kind: "error", id: 6, error: exit },
+    { kind: "terminal", closeError: exit },
+  ]);
+
+  const immortal = new Port();
+  const survivor = AuthoredHostProcess.starter({
+    deaf: true,
+    ignores: ["SIGKILL"],
+  });
+  ResidentCheckProcessHost.serve(immortal as never, survivor.start);
+  immortal.emit("message", { kind: "start", options: options("/immortal") });
+  const abandoned = once(immortal, "close");
+  immortal.emit("message", { kind: "retire" });
+  await expireTimer(1_000);
+  assert.deepEqual(survivor.hosts[0]!.signals, ["SIGKILL"]);
+  assert.deepEqual(immortal.replies, [], "nobody knows yet that it stays");
+  await expireTimer(1_000);
+  await abandoned;
+  const unjoined = new Error(
+    "ttsc: resident check host did not close after termination",
+  );
+  assert.deepEqual(immortal.replies, [
+    { kind: "terminal", joinError: unjoined, closeError: unjoined },
+  ]);
 }
 
 /** The thread's end of the protocol. */

@@ -4,9 +4,17 @@ import (
   "testing"
 )
 
-// TestUnicornPreventAbbreviationsUsesStrictBindingGrammarForCustomReplacements verifies that the identifier predicate checks literal reserved/contextual word sets, and the fixer checks authored eval_/type outputs.
+// TestUnicornPreventAbbreviationsUsesStrictBindingGrammarForCustomReplacements
+// verifies that a replacement which cannot be the name of a binding is never
+// written as it is.
 //
-// ECMAScript strict binding restrictions and TypeScript contextual keyword grammar independently distinguish invalid reserved names from valid context words.
+// A module is strict code, where `eval` and the reserved words cannot be
+// declared. A word TypeScript reserves only in some places is a normal name.
+//
+//  1. Ask for each reserved word whether it can be a binding, and require no.
+//  2. Ask for each contextual keyword, and require yes.
+//  3. Fix with `eval` and with `type` as replacements, and require `eval_`
+//     and `type` in the authored output.
 //
 // @evidence contracts/testing.md#behavioral-verification The identifier predicate checks literal reserved/contextual word sets, and the fixer checks authored eval_/type outputs.
 // @evidence contracts/testing.md#independent-expectations ECMAScript strict binding restrictions and TypeScript contextual keyword grammar independently distinguish invalid reserved names from valid context words.
@@ -22,7 +30,7 @@ func TestUnicornPreventAbbreviationsUsesStrictBindingGrammarForCustomReplacement
     "true", "try", "typeof", "var", "void", "while", "with", "yield",
   } {
     if unicornPreventAbbreviationsValidIdentifier(name) {
-      t.Fatalf("strict binding reserved word %q must not be used directly", name)
+      t.Errorf("strict binding reserved word %q must not be used directly", name)
     }
   }
   for _, name := range []string{
@@ -30,7 +38,7 @@ func TestUnicornPreventAbbreviationsUsesStrictBindingGrammarForCustomReplacement
     "number", "of", "require", "set", "string", "symbol", "type",
   } {
     if !unicornPreventAbbreviationsValidIdentifier(name) {
-      t.Fatalf("contextual TypeScript keyword %q is a valid binding name", name)
+      t.Errorf("contextual TypeScript keyword %q is a valid binding name", name)
     }
   }
 

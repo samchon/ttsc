@@ -9,6 +9,9 @@ import (
   "strings"
   "sync"
   "time"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/importnames"
+  "github.com/samchon/ttsc/packages/ttsc/driver/inputledger"
 )
 
 // importTargets resolves relative imports to files on disk for the boundary
@@ -49,6 +52,10 @@ type importTargets struct {
   work            importTargetWork
 }
 
+// importExtensions lists the endings that an import may leave out, in the order
+// in which they are tried.
+var importExtensions = append(importnames.TypeScriptExtensions[:], ".js", ".jsx", ".mjs", ".cjs")
+
 // importTargetWork counts the filesystem work of an importTargets. A proof costs
 // several questions beside its listing.
 type importTargetWork struct{ listings, proofs, stats, resolutions int }
@@ -73,7 +80,7 @@ type probedDirectory struct {
   digest uint64
   // proof is the listing's proof for as long as digest stays, or nil when the
   // directory must be read through inputs again.
-  proof   *nativeInputPredicate
+  proof   *inputledger.NativePredicate
   targets map[string]struct{}
 }
 
@@ -96,7 +103,7 @@ type directoryListing struct {
   // linked marks an entry whose target digest does not hold.
   linked bool
   // proof is what inputs recorded, if digest covers all of it.
-  proof   *nativeInputPredicate
+  proof   *inputledger.NativePredicate
   entries map[string]entryKind
   // folded holds the names without case, which a filesystem may ignore.
   folded map[string]struct{}
@@ -153,7 +160,7 @@ func (t *importTargets) stat(path string) (os.FileInfo, error) {
 func newDirectoryListing(entries []fs.DirEntry, err error) *directoryListing {
   listing := &directoryListing{entries: map[string]entryKind{}, folded: map[string]struct{}{}}
   if err != nil {
-    listing.missing = os.IsNotExist(err)
+    listing.missing = absentInput(err)
     listing.failed = !listing.missing
     return listing
   }
@@ -284,7 +291,7 @@ func (t *importTargets) currentListing(directory string) *directoryListing {
 // A replaced parent link can leave the same names in another directory.
 // Selection already confirmed the Program's directories. Check any other
 // physical spelling before listing, without adding it to the source index.
-func (t *importTargets) proofStillNames(directory string, proof *nativeInputPredicate) bool {
+func (t *importTargets) proofStillNames(directory string, proof *inputledger.NativePredicate) bool {
   if !t.confirmPaths {
     return true
   }
@@ -335,8 +342,9 @@ func (t *importTargets) currentTarget(target string) *importTarget {
 
 // probe returns the file the import path target names, with the directories it
 // read. As TypeScript does, it tries the sources a JavaScript name stands for,
-// the exact path, each appended extension and each index file. A path can end in
-// a dotted name such as `user.service`, so no ending excludes a candidate.
+// the exact path, the `.jsx` file of a `.js` name or the reverse, each appended
+// extension and each index file. A path can end in a dotted name such as
+// `user.service`, so no ending excludes a candidate.
 func (t *importTargets) probe(target string) (*importTarget, []string) {
   answer := &importTarget{query: target}
   kindOf := func(listing *directoryListing, path, name string) entryKind {
@@ -367,18 +375,21 @@ func (t *importTargets) probe(target string) (*importTarget, []string) {
   parent := filepath.Dir(target)
   read := []string{parent}
   entries, base := t.listing(parent), filepath.Base(target)
-  written := filepath.Ext(base)
-  for _, extension := range boundarySourceExtensions[written] {
-    path, name := strings.TrimSuffix(target, written)+extension, strings.TrimSuffix(base, written)+extension
-    if kindOf(entries, path, name) == entryFile {
-      return found(path), read
+  for _, source := range importnames.TypeScriptSources(target) {
+    if kindOf(entries, source, filepath.Base(source)) == entryFile {
+      return found(source), read
     }
   }
   itself := kindOf(entries, target, base)
   if itself == entryFile {
     return found(target), read
   }
-  for _, extension := range boundaryImportExtensions {
+  for _, source := range importnames.JavaScriptSources(target) {
+    if source != target && kindOf(entries, source, filepath.Base(source)) == entryFile {
+      return found(source), read
+    }
+  }
+  for _, extension := range importExtensions {
     if kindOf(entries, target+extension, base+extension) == entryFile {
       return found(target + extension), read
     }
@@ -387,7 +398,7 @@ func (t *importTargets) probe(target string) (*importTarget, []string) {
     return answer, read
   }
   read, entries = append(read, target), t.listing(target)
-  for _, extension := range boundaryImportExtensions {
+  for _, extension := range importExtensions {
     name := "index" + extension
     if path := filepath.Join(target, name); kindOf(entries, path, name) == entryFile {
       return found(path), read
@@ -537,6 +548,12 @@ func (t *importTargets) dropDirectoryTarget(directory, target string) {
 // externalReads records what one file's rules read outside its source.
 type externalReads struct {
   targets map[string]*importTarget
+  // modules holds the text of each specifier the Program was asked for.
+  modules map[string]struct{}
+  // packages holds the answer about each declaration file a rule asked for.
+  packages map[string]packageAnswer
+  // isolatedDeclarations is the answer about that option, if a rule asked.
+  isolatedDeclarations *bool
   // unwatched marks a read nothing confirms between cycles, such as of a
   // manifest or the clock, so the rules that made it run in every cycle.
   unwatched bool

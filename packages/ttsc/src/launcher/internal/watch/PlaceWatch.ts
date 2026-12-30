@@ -1,12 +1,15 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { nativeRealpath } from "../../../internal/pathIdentity/nativeRealpath";
+import { CallbackScope } from "../../../system/process/CallbackScope";
+import { attemptEach } from "../../../system/process/attemptEach";
 import type { DirectoryWatcher } from "./DirectoryWatcher";
 import { WatchPaths } from "./WatchPaths";
 import { closeWatchers } from "./closeWatchers";
 import { directoryIdentity } from "./directoryIdentity";
+import { physicalPathOf } from "./physicalPathOf";
 import { syncWatchers } from "./syncWatchers";
-import { visitWatchGroup } from "./visitWatchGroup";
 import type { watchDirectory } from "./watchDirectory";
 
 /**
@@ -39,9 +42,21 @@ export class PlaceWatch<
   /** Directories whose watch failed since an event last came from them. */
   private readonly failed = new Set<string>();
   private held: readonly Place[] = [];
-  /** The directory each watch was opened on. */
-  private readonly identities = new Map<string, string | undefined>();
-  private scheduled: NodeJS.Immediate | undefined;
+  /** Directories on a network drive whose event named a place just now. */
+  private readonly doubted = new Set<string>();
+  /** The directory each watch was opened on, and the path it opened under. */
+  private readonly identities = new Map<
+    string,
+    { identity: string | undefined; physical: string }
+  >();
+  /**
+   * Watched directories an event named themselves. One renamed in letter case
+   * alone is the same directory, but a macOS stream goes on asking for the old
+   * path and hears nothing below the new one (samchon/ttsc#3689).
+   */
+  private readonly renamed = new Set<string>();
+  private readonly callbacks: CallbackScope;
+  private cancelScheduled: (() => void) | undefined;
   /** Possible steps by folded name, with true only at exact places (#3480). */
   private readonly steps = new Map<string, boolean>();
   private readonly watchers = new Map<string, DirectoryWatcher>();
@@ -49,7 +64,11 @@ export class PlaceWatch<
   private readonly whole = new Set<string>();
 
   /** Nothing is watched before the first `settle`. */
-  public constructor(private readonly owner: Owner<Place>) {}
+  public constructor(private readonly owner: Owner<Place>) {
+    this.callbacks = new CallbackScope((error) => {
+      if (!this.closed) this.owner.onError(error);
+    });
+  }
 
   /**
    * A key for possible matches. Equality only asks for another observation.
@@ -77,9 +96,71 @@ export class PlaceWatch<
     return [...this.failed].some((directory) => !this.watchers.has(directory));
   }
 
+  /**
+   * Ask the places again if a watch failed and is not open, which opens it.
+   *
+   * @returns Whether one was closed.
+   * @evidence contracts/common.md#principled-implementation The next decision compares every place and registers what is missing, as after an event.
+   * @evidence contracts/common.md#clear-and-simple-design It joins `incomplete` with the one path that every decision takes.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts The answer tells what was closed and never that it opened.
+   * @evidence contracts/common.md#meaningful-documentation The prose states when it acts and what it answers.
+   * @evidence contracts/portability.md#os-neutral-implementation The registry of watches answers on every system.
+   * @evidence contracts/performance.md#efficient-algorithms Failed directories are visited, normally none. A decision follows only when one is closed.
+   * @evidence contracts/performance.md#reuse-equivalent-work A decision already scheduled serves this question too.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources At most one decision waits, and close cancels it.
+   */
+  public reopen(): boolean {
+    if (this.closed || !this.incomplete) return false;
+    this.schedule();
+    return true;
+  }
+
   /** Whether an event still waits to be decided. */
   public get pending(): boolean {
-    return this.scheduled !== undefined;
+    return this.cancelScheduled !== undefined;
+  }
+
+  /**
+   * Ask the places again if the topology no longer hears a directory it heard
+   * for them, which opens a watch there. A watch that failed is left to
+   * `reopen`.
+   *
+   * @evidence contracts/common.md#principled-implementation The decision compares every place before and after it opens the watch, so what moved in between is found.
+   * @evidence contracts/common.md#clear-and-simple-design It joins the topology's present answer with the one path that every decision takes.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts The topology is asked about each directory; nothing is assumed from how it changed.
+   * @evidence contracts/common.md#meaningful-documentation The prose states when to call it and what it leaves out.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation The topology answers for its own backend.
+   * @evidence contracts/performance.md#efficient-algorithms One question per distinct directory, and a decision only after a refusal.
+   * @evidence contracts/performance.md#reuse-equivalent-work A decision already scheduled serves this question too.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources At most one decision waits, and close cancels it.
+   */
+  public recheck(): void {
+    if (this.closed || this.expected.size === 0) return;
+    const hears = this.owner.hears();
+    for (const directory of this.expected.keys())
+      if (
+        !this.watchers.has(directory) &&
+        !this.failed.has(directory) &&
+        !hears(directory)
+      )
+        return this.schedule();
+  }
+
+  /**
+   * Whether an entry can be a place or lie on the way to one.
+   *
+   * @evidence contracts/common.md#principled-implementation The answer comes from the index that decides whether an event asks the places.
+   * @evidence contracts/common.md#clear-and-simple-design The topology can ask before it passes an event over.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A match claims no movement.
+   * @evidence contracts/common.md#meaningful-documentation The summary states what a match can be.
+   * @evidence contracts/portability.md#os-neutral-implementation Paths are compared folded, which can only admit one entry more.
+   * @evidence contracts/performance.md#efficient-algorithms Two lookups.
+   * @evidence contracts/performance.md#reuse-equivalent-work Every question shares the index of the present places.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Retains nothing.
+   */
+  public concerns(location: string): boolean {
+    const step = PlaceWatch.candidateKey(location);
+    return this.steps.has(step) || this.above.has(step);
   }
 
   /**
@@ -114,6 +195,12 @@ export class PlaceWatch<
    * @evidence contracts/performance.md#bound-retention-and-release-resources With no places left, discard the queued decision and all indexes. A retired handle leaves the live map before its close. A failed close cannot certify native release.
    */
   public settle(): void {
+    this.decide();
+  }
+
+  /** Settle, and tell the places that had moved when they were asked first. */
+  private decide(): readonly Place[] {
+    let first: readonly Place[] | undefined;
     let opened = true;
     let retirements: unknown[] | undefined;
     // One the system refused is not asked for again in this pass.
@@ -121,6 +208,7 @@ export class PlaceWatch<
     while (opened && !this.closed) {
       opened = false;
       const moved = this.held.filter(this.owner.moved);
+      first ??= moved;
       if (moved.length !== 0) {
         const gone = new Set(moved);
         this.held = this.held.filter((place) => !gone.has(place));
@@ -145,9 +233,14 @@ export class PlaceWatch<
       for (const directory of this.failed)
         if (!directories.has(directory)) this.failed.delete(directory);
       for (const directory of refused) directories.delete(directory);
-      for (const [directory, identity] of this.identities) {
+      for (const [directory, { identity, physical }] of this.identities) {
         const watcher = this.watchers.get(directory);
-        if (watcher !== undefined && directoryIdentity(directory) === identity)
+        if (
+          watcher !== undefined &&
+          directoryIdentity(directory) === identity &&
+          (!this.renamed.has(directory) ||
+            physicalPathOf(directory) === physical)
+        )
           continue;
         this.watchers.delete(directory);
         this.identities.delete(directory);
@@ -157,13 +250,15 @@ export class PlaceWatch<
           (retirements ??= []).push(error);
         }
       }
+      this.renamed.clear();
       try {
         syncWatchers(
           this.watchers,
           directories,
           (directory, _key, current) => {
             const identity = directoryIdentity(directory);
-            const physical = fs.realpathSync.native(directory);
+            const physical = nativeRealpath(directory);
+            let network = false;
             const watcher = this.owner.openDirectoryWatch(
               physical,
               false,
@@ -171,14 +266,24 @@ export class PlaceWatch<
                 if (!current()) return;
                 this.failed.delete(directory);
                 if (
-                  name === null ||
-                  gap === true ||
-                  this.expects(directory, physical, name)
+                  name !== null &&
+                  PlaceWatch.candidateKey(name) ===
+                    PlaceWatch.candidateKey(path.basename(physical))
                 )
+                  this.renamed.add(directory);
+                if (name === null || gap === true) {
                   this.schedule();
+                  if (network) this.askAgain(directory);
+                } else if (this.expects(directory, physical, name)) {
+                  if (network) this.doubted.add(directory);
+                  this.schedule();
+                }
               },
             );
-            this.identities.set(directory, identity);
+            this.identities.set(directory, { identity, physical });
+            // What came before the watch can still be answered as absent.
+            network = this.owner.network?.(directory) === true;
+            if (network) this.askAgain(directory);
             opened = true;
             return watcher;
           },
@@ -195,7 +300,8 @@ export class PlaceWatch<
       }
     }
     if (retirements !== undefined)
-      visitWatchGroup(retirements, (error) => this.owner.onError(error));
+      attemptEach(retirements, (error) => this.owner.onError(error));
+    return first ?? [];
   }
 
   /**
@@ -210,12 +316,18 @@ export class PlaceWatch<
     const stands =
       WatchPaths.isDirectory(directory) &&
       (opening ||
-        this.identities.get(directory) === directoryIdentity(directory));
+        this.identities.get(directory)?.identity ===
+          directoryIdentity(directory));
     if (!stands) return this.schedule();
     const again = this.failed.has(directory);
     this.failed.add(directory);
-    if (opening || again) this.owner.onError(error);
+    if (opening || again) this.owner.onError(error, "watch");
     else this.schedule();
+  }
+
+  /** Ask the places once more when no answer can be old any longer. */
+  private askAgain(directory: string): void {
+    this.owner.lookAgain?.(directory, () => this.schedule());
   }
 
   /**
@@ -225,6 +337,8 @@ export class PlaceWatch<
    * below it, so its name asks too (samchon/ttsc#2516).
    *
    * @param location The entry it names, or none when the names were lost.
+   * @param network Whether the entry lies on a network drive. A place that did
+   *   not move by the first answer is then asked again.
    * @returns Whether the entry names a place exactly. A folded match asks again
    *   without taking the event from its other owners.
    * @evidence contracts/common.md#principled-implementation The event only asks the question `settle` answers from the filesystem.
@@ -236,12 +350,13 @@ export class PlaceWatch<
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work A place is asked about its present state.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Retains nothing.
    */
-  public hear(location?: string): boolean {
+  public hear(location?: string, network?: boolean): boolean {
     if (this.expected.size === 0) return false;
-    const step =
-      location === undefined ? undefined : PlaceWatch.candidateKey(location);
-    if (step === undefined || this.steps.has(step) || this.above.has(step))
+    if (location === undefined || this.concerns(location)) {
+      if (network === true && location !== undefined)
+        this.doubted.add(path.dirname(location));
       this.schedule();
+    }
     return location !== undefined && this.steps.get(location) === true;
   }
 
@@ -260,20 +375,23 @@ export class PlaceWatch<
   public close(): void {
     if (this.closed) return;
     this.closed = true;
+    this.callbacks.close();
     this.release();
   }
 
   /** An empty observation can be followed by another question (#3526). */
   private release(): void {
-    if (this.scheduled !== undefined) clearImmediate(this.scheduled);
-    this.scheduled = undefined;
+    this.cancelScheduled?.();
+    this.cancelScheduled = undefined;
     this.held = [];
     this.expected.clear();
     this.above.clear();
     this.steps.clear();
     this.whole.clear();
     this.failed.clear();
+    this.doubted.clear();
     this.identities.clear();
+    this.renamed.clear();
     closeWatchers([this.watchers]);
   }
 
@@ -347,12 +465,32 @@ export class PlaceWatch<
   }
 
   private schedule(): void {
-    if (this.closed) return;
-    this.scheduled ??= setImmediate(() => {
-      this.scheduled = undefined;
-      this.owner.onDue?.();
-      this.settle();
+    if (this.closed || this.cancelScheduled !== undefined) return;
+    this.cancelScheduled = this.callbacks.soon("place watch", () => {
+      this.cancelScheduled = undefined;
+      const doubted = [...this.doubted];
+      this.doubted.clear();
+      let moved: readonly Place[] = [];
+      try {
+        this.owner.onDue?.();
+        moved = this.decide();
+      } catch (error) {
+        // Nothing above this turn catches it, and the watch has to go on.
+        if (!this.closed) this.owner.onError(error);
+      }
+      // One that left can be a replacement the system does not show yet.
+      if (doubted.length !== 0 && !moved.some((place) => stands(place.path)))
+        for (const directory of doubted) this.askAgain(directory);
     });
+  }
+}
+
+/** Whether anything stands at a path, even a link that leads nowhere. */
+function stands(location: string): boolean {
+  try {
+    return fs.lstatSync(location, { throwIfNoEntry: false }) !== undefined;
+  } catch {
+    return false;
   }
 }
 
@@ -362,10 +500,17 @@ type Owner<Place> = {
   hears: () => (directory: string) => boolean;
   /** Whether a place no longer answers as it did when it was given. */
   moved: (place: Place) => boolean;
+  /**
+   * Whether the system can answer for a directory from what a server said some
+   * seconds ago; never by default (samchon/ttsc#3802).
+   */
+  network?: (directory: string) => boolean;
+  /** Look once more after that time. Only a network directory needs it. */
+  lookAgain?: (directory: string, look: () => void) => void;
   /** Events are decided now, apart from any call of the owner. */
   onDue?: () => void;
-  /** A watch failed. */
-  onError: (error: unknown) => void;
+  /** Something failed. The cause is given where only a watch is missing. */
+  onError: (error: unknown, cause?: "watch") => void;
   /**
    * Renew a moved place at its freshly observed state (#3561). Return any
    * places whose state must still be checked before waiting.

@@ -18,7 +18,7 @@ import (
  *  2. Collect the configured addresses and their health.
  *  3. Assert the schema is found and addressed through the declared root.
  *
- * @evidence contracts/testing.md#behavioral-verification configuredPrismaAddressesWithHealth walks the linked schema root and returns one healthy address through ../documents.
+ * @evidence contracts/testing.md#behavioral-verification configuredPrismaAddresses walks the linked schema root and returns one healthy address through ../documents.
  * @evidence contracts/testing.md#independent-expectations One fixture schema and its literal relative spelling determine count and address without normalizing any Prisma schema.
  * @evidence contracts/testing.md#distinguishing-cases Address discovery tests filesystem walking only; it never invokes the installed Prisma parser.
  * @evidence contracts/testing.md#execution-ownership This named Go unit calls authored rule/resolver operations in one Go test process with native filesystem fixtures, without installing a consumer, compiling a native artifact or launching a product host. Symbolic-link creation uses os.Symlink; unsupported local privileges fail instead of skipping.
@@ -43,7 +43,7 @@ func TestALinkedPrismaRootCollectsItsSchemas(t *testing.T) {
       "symbol":"model"
     }
   }]}`)
-  addresses, failed, problems := configuredPrismaAddressesWithHealth(config)
+  addresses, failed, problems := configuredPrismaAddresses(config, newPrismaCapture(evidenceSession{}))
   assertNoProblems(t, problems)
   if len(failed) != 0 {
     t.Fatalf("a linked root that resolves is healthy, got %d failed", len(failed))

@@ -56,7 +56,7 @@ interface IHost {
  *
  * 1. Select the descriptor from each export form and call a factory with its
  *    context. Refuse the removed transform functions before JSON drops them,
- *    and report every thrown value with its reason.
+ *    and report every thrown value with its reason and the files it lists.
  * 2. Record each resolution of the descriptor alone, with the error of a failed
  *    one and also under Bun. Read every input again after the value was read,
  *    take the snapshot after that, and stay incomplete when the recorder is.
@@ -67,7 +67,7 @@ interface IHost {
  *
  * @evidence contracts/testing.md#behavioral-verification The complete emitted text of both programs runs unchanged, except that the static imports of the module form become parameters.
  * @evidence contracts/testing.md#independent-expectations Payloads, exit statuses and the order of recorded steps are literals of the evaluator protocol.
- * @evidence contracts/testing.md#distinguishing-cases Four export forms, prohibited keys by value and inheritance, thrown errors and strings, missing and extensionless imports with and without a TypeScript file, an unknown extension, a runtime without hooks, Bun, and complete, partial and unreadable preload graphs.
+ * @evidence contracts/testing.md#distinguishing-cases Four export forms, prohibited keys by value and inheritance, thrown errors and strings, listed files of the right and the wrong shape and behind a getter that throws, missing and extensionless imports with and without a TypeScript file, an unknown extension, a runtime without hooks, Bun, and complete, partial and unreadable preload graphs.
  * @evidence contracts/testing.md#execution-ownership A unit over one private folder; nothing is installed in this process and no process starts.
  */
 export async function test_descriptor_evaluator_programs_report_what_they_loaded(): Promise<void> {
@@ -315,6 +315,33 @@ export async function test_descriptor_evaluator_programs_report_what_they_loaded
         assert.match(printed, /\n$/);
         if (label === "a module that throws")
           assert.match(printed, /Error: module body\n +at /, "the stack stays");
+      });
+
+    // What an error says about the files that repair it never hides its reason.
+    const listing = (hostInputs: unknown) =>
+      Object.assign(new Error("refused"), { hostInputs });
+    for (const [label, value, reason, inputs] of [
+      ["a list", listing(["/a", 1, "/b"]), "refused", ["/a", "/b"]],
+      ["an empty list", listing([]), "refused", []],
+      ["no class", { hostInputs: ["/a"] }, "[object Object]", ["/a"]],
+      ["a text", listing("/a"), "refused", undefined],
+      [
+        "a member that throws",
+        Object.defineProperty(new Error("refused"), "hostInputs", {
+          get: fail(new Error("the getter")),
+        }),
+        "refused",
+        undefined,
+      ],
+      ["no value", null, "null", undefined],
+    ] as const)
+      await ledger.rowAsync(`${kind}: an error with ${label}`, async () => {
+        const { exits, payload } = await evaluate(kind, {
+          load: () => ({ default: fail(value) }),
+        });
+        assert.equal(payload.__ttscLoaderError, reason);
+        assert.deepEqual(payload.inputs, inputs);
+        assert.deepEqual(exits, [1]);
       });
 
     // 2. A getter still loads something after the factory returned.

@@ -7,21 +7,12 @@ import (
   "io"
   "os"
   "path/filepath"
-  "reflect"
-  "runtime"
-  "runtime/debug"
   "strings"
-  "sync"
   "testing"
-  "testing/synctest"
-  "time"
 
   "github.com/microsoft/TypeScript/tsc/shim/compiler/command"
   shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
-  shimtspath "github.com/microsoft/typescript-go/shim/tspath"
-  shimvfs "github.com/microsoft/typescript-go/shim/vfs"
   "github.com/microsoft/typescript-go/shim/vfs/osvfs"
-  "github.com/samchon/ttsc/packages/ttsc/driver/residentmemory"
 )
 
 // TestServeAnswersEveryRequestLine verifies each request line gets one answer,
@@ -148,12 +139,15 @@ func TestServeAnswersEveryRequestLine(t *testing.T) {
   if question(source) != "unknown" {
     t.Error("the Program of a config that is gone still answers")
   }
+  const lookups = `{"lookups":true}`
+  if gone, _ := ask(held, lookups); len(gone) != 1 || !gone[0].AnswersLookups || gone[0].Lookups != nil {
+    t.Errorf("the Program of a config that is gone names places: %+v", gone)
+  }
   held = &state{options: options}
   if question(source) != "unknown" {
     t.Error("a host that compiled nothing answers")
   }
 
-  const lookups = `{"lookups":true}`
   if unknown, _ := ask(held, lookups); len(unknown) != 1 || !unknown[0].AnswersLookups || unknown[0].Lookups != nil {
     t.Errorf("a host that compiled nothing names places: %+v", unknown)
   }
@@ -188,219 +182,9 @@ func TestServeAnswersEveryRequestLine(t *testing.T) {
   }
 }
 
-// TestServeRestsTheIdleCompilation verifies the host gives up the checkers an
-// edit in place left once no request came for the idle period, and not before
-// or after the end of its input.
-//
-//  1. Build, edit the one source in place twice and let the idle period pass
-//     but for a moment: the Program is the one the second edit left.
-//  2. Let the moment pass: another Program stands in its place, and the next
-//     request is answered from it without a load.
-//  3. Edit again, end the input and let the idle period pass: the Program is
-//     the one the host ended with.
-//
-// @evidence contracts/testing.md#behavioral-verification The actual request loop runs with the release it makes for itself, over a real project.
-// @evidence contracts/testing.md#independent-expectations residentmemory.IdlePeriod states when a host is idle; a Program keeps its checkers for life, so only another one is without them.
-// @evidence contracts/testing.md#distinguishing-cases One moment before and after the period separate a release that never comes, one that comes at once and one that drops the Program.
-// @evidence contracts/testing.md#execution-ownership In-package Go unit in a synctest bubble, so the period costs no time; no process starts.
-func TestServeRestsTheIdleCompilation(t *testing.T) {
-  root := t.TempDir()
-  config := filepath.Join(root, "tsconfig.json")
-  for file, text := range map[string]string{
-    config:                         `{"compilerOptions":{"noLib":true,"types":[],"noEmit":true},"files":["main.ts"]}`,
-    filepath.Join(root, "main.ts"): "const main = 1;\n",
-  } {
-    if err := os.WriteFile(file, []byte(text), 0o644); err != nil {
-      t.Fatal(err)
-    }
-  }
-  // Two small edits stay far below a quarter of this, so only idleness rests them.
-  ballast := make([]byte, 128<<20)
-  defer runtime.KeepAlive(ballast)
-  synctest.Test(t, func(t *testing.T) {
-    held := &state{options: shimcompiler.ResidentCompilationOptions{
-      Args:             []string{"-p", config},
-      CurrentDirectory: root,
-      LibraryDirectory: root,
-      FS:               osvfs.FS(),
-      Start:            command.Start,
-    }}
-    in, requests := io.Pipe()
-    answers, out := io.Pipe()
-    done := make(chan int)
-    go func() { done <- serve(held, in, out, io.Discard) }()
-    decoder := json.NewDecoder(answers)
-    ask := func(line string) (answer response) {
-      if _, err := io.WriteString(requests, line+"\n"); err != nil {
-        t.Fatal(err)
-      }
-      if err := decoder.Decode(&answer); err != nil {
-        t.Fatal(err)
-      }
-      synctest.Wait()
-      return answer
-    }
-    program := func() uintptr {
-      return reflect.ValueOf(held.compilation).Elem().FieldByName("program").Pointer()
-    }
-    // Only a file to check gives the rested Program its checkers back.
-    edit := func(text string) {
-      if err := os.WriteFile(filepath.Join(root, "main.ts"), []byte(text), 0o644); err != nil {
-        t.Fatal(err)
-      }
-      line, err := json.Marshal(request{Changed: []string{filepath.Join(root, "main.ts")}, Complete: true})
-      if err != nil {
-        t.Fatal(err)
-      }
-      if edited := ask(string(line)); edited.Declined || !edited.Telemetry.Reused || edited.Telemetry.ParsedFiles != 1 {
-        t.Fatalf("the edit: %+v", edited)
-      }
-    }
-    if first := ask("{}"); first.Declined || first.Telemetry.ProgramLoads != 1 {
-      t.Fatalf("the build: %+v", first)
-    }
-    // The first edit also collects what the build left.
-    edit("const main = 1.5;\n")
-    edit("const main = 2;\n")
-    built := program()
-    time.Sleep(residentmemory.IdlePeriod - time.Millisecond)
-    synctest.Wait()
-    if program() != built {
-      t.Error("the host rested before it was idle")
-    }
-    time.Sleep(time.Millisecond)
-    synctest.Wait()
-    if now := program(); now == built || now == 0 {
-      t.Errorf("the idle host holds the Program %#x, built as %#x", now, built)
-    }
-    if next := ask(`{"complete":true}`); !next.Telemetry.Reused || next.Telemetry.ProgramLoads != 1 || next.Telemetry.CheckedFiles != 0 {
-      t.Errorf("after the rest: %+v", next)
-    }
-    edit("const main = 3;\n")
-    left := program()
-    if err := requests.Close(); err != nil {
-      t.Fatal(err)
-    }
-    if code := <-done; code != 0 {
-      t.Errorf("exit status %d", code)
-    }
-    time.Sleep(residentmemory.IdlePeriod)
-    synctest.Wait()
-    if now := program(); now != left {
-      t.Errorf("a release ran after the end: %#x became %#x", left, now)
-    }
-  })
-}
-
-// TestServeKeepsAReleaseOutOfARequest verifies a release and a request that
-// meet take turns, since both move the one compilation, and that a release
-// holds up no shutdown.
-//
-//  1. Let a release start while a build reads its files: the build holds the
-//     compilation, answers, and the release rests what it built.
-//  2. End the input while a release holds the compilation: the host ends.
-//
-// @evidence contracts/testing.md#behavioral-verification The host's own release starts from inside the actual build, through the disk the build reads.
-// @evidence contracts/testing.md#independent-expectations The state is one value two goroutines change, so one of them has to wait; a rest that came before the build ended leaves the built Program unrested.
-// @evidence contracts/testing.md#distinguishing-cases A request without the lock is found free, and a release without it finds nothing to rest yet.
-// @evidence contracts/testing.md#execution-ownership In-package Go unit over a temporary project; no process starts and nothing waits for time.
-func TestServeKeepsAReleaseOutOfARequest(t *testing.T) {
-  root := t.TempDir()
-  config := filepath.Join(root, "tsconfig.json")
-  if err := os.WriteFile(config, []byte(`{"compilerOptions":{"noLib":true,"types":[],"noEmit":true},"files":["main.ts"]}`), 0o644); err != nil {
-    t.Fatal(err)
-  }
-  if err := os.WriteFile(filepath.Join(root, "main.ts"), []byte("const main = 1;\n"), 0o644); err != nil {
-    t.Fatal(err)
-  }
-  held := &state{}
-  released := make(chan struct{})
-  start := sync.OnceFunc(func() {
-    if held.mutex.TryLock() {
-      held.mutex.Unlock()
-      t.Error("the build leaves the compilation to a release")
-    }
-    go func() {
-      held.rest()
-      close(released)
-    }()
-  })
-  held.options = shimcompiler.ResidentCompilationOptions{
-    Args:             []string{"-p", config},
-    CurrentDirectory: root,
-    LibraryDirectory: root,
-    FS:               readingDisk{FS: osvfs.FS(), read: start},
-    Start:            command.Start,
-  }
-  // The request loop rests a loaded Program by itself, so only the handler runs.
-  if answer := held.handle("{}", io.Discard); answer.Declined {
-    t.Fatalf("the build: %+v", answer)
-  }
-  <-released
-  if !reflect.ValueOf(held.compilation).Elem().FieldByName("rested").Bool() {
-    t.Error("the release did not wait for the build")
-  }
-
-  held.mutex.Lock()
-  defer held.mutex.Unlock()
-  if code := serve(held, strings.NewReader(""), io.Discard, io.Discard); code != 0 {
-    t.Errorf("the end of the input: %d", code)
-  }
-}
-
-// readingDisk tells of each file before it is read.
-type readingDisk struct {
-  shimvfs.FS
-  read func()
-}
-
-func (d readingDisk) ReadFile(file shimtspath.RootedFilePath) (string, bool) {
-  d.read()
-  return d.FS.ReadFile(file)
-}
-
-// TestRunServesOnlyTheInstalledCompiler verifies the host answers for the
-// compiler whose commit it was linked with and for no other one.
-//
-//  1. Compare the module record of a build with the commit a package declares.
-//  2. Start the command with too few arguments and with a relative executable.
-//
-// @evidence contracts/testing.md#behavioral-verification The comparison and the command's own argument checks are called as Run calls them.
-// @evidence contracts/testing.md#independent-expectations Go's module reference defines the twelve digits a pseudo-version ends with.
-// @evidence contracts/testing.md#distinguishing-cases The same commit, another one, a replaced module, a release version, no module and no record.
-// @evidence contracts/testing.md#execution-ownership In-package Go unit over literal records; no process starts.
-func TestRunServesOnlyTheInstalledCompiler(t *testing.T) {
-  const commit = "715a8bf8d11b6ffac48be74167ea8caefa09e7a7"
-  record := func(modules ...*debug.Module) *debug.BuildInfo { return &debug.BuildInfo{Deps: modules} }
-  linked := &debug.Module{Path: compilerModule, Version: "v0.0.0-20261217180605-715a8bf8d11b"}
-  for _, c := range []struct {
-    name   string
-    build  *debug.BuildInfo
-    commit string
-    want   bool
-  }{
-    {"the same", record(&debug.Module{Path: "example.com/other", Version: "v1.0.0"}, linked), commit, true},
-    {"another", record(linked), "815a8bf8d11b6ffac48be74167ea8caefa09e7a7", false},
-    {"undeclared", record(linked), "", false},
-    {"replaced", record(&debug.Module{Path: linked.Path, Version: linked.Version, Replace: linked}), commit, false},
-    {"a release", record(&debug.Module{Path: compilerModule, Version: "v7.1.2"}), "v7.1.2", false},
-    {"not linked", record(), commit, false},
-    {"no record", nil, commit, false},
-  } {
-    if got := holdsCompiler(c.build, c.commit); got != c.want {
-      t.Errorf("%s: %v, want %v", c.name, got, c.want)
-    }
-  }
-  for _, args := range [][]string{{}, {"/tsc", "7.1.2", commit}, {"tsc", "7.1.2", commit, "-p"}} {
-    var out, stderr bytes.Buffer
-    if code := Run(args, strings.NewReader("{}\n"), &out, &stderr); code != 2 || out.Len() != 0 || stderr.Len() == 0 {
-      t.Errorf("%v: %d %q %q", args, code, out.String(), stderr.String())
-    }
-  }
-}
-
 // brokenStream refuses every read and write.
 type brokenStream struct{}
 
-func (brokenStream) Read([]byte) (int, error)  { return 0, errors.New("broken") }
+func (brokenStream) Read([]byte) (int, error) { return 0, errors.New("broken") }
+
 func (brokenStream) Write([]byte) (int, error) { return 0, errors.New("broken") }

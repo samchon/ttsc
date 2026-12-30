@@ -49,6 +49,7 @@ const settle = async (): Promise<void> => {
 };
 
 async function assertBroker(): Promise<void> {
+  let warnings = 0;
   const host = (
     platform: NodeJS.Platform,
     processes: ReturnType<typeof supplyHelperProcess>,
@@ -58,6 +59,7 @@ async function assertBroker(): Promise<void> {
     platform,
     resolveBinary: (): string | null => BINARY,
     spawn: processes.spawn,
+    warnMissingBinding: () => void (warnings += 1),
   });
   const windows = supplyHelperProcess();
   /** Open the broker with one watch and one drain, and record what they hear. */
@@ -153,11 +155,13 @@ async function assertBroker(): Promise<void> {
   mac.children[0]!.emit("message", { drained: true, id: 9 });
   assert.equal(drained, true, "a channel message reaches its waiter");
   mac.children[0]!.emit("exit", 0, null);
+  assert.equal(warnings, 0, "no system has missed a binding yet");
   const unbound = getWatchBroker({
     ...host("darwin", mac),
     fseventsBinding: () => null,
   });
   assert.equal(unbound.probes, false, "no binding proves no stream");
+  assert.equal(warnings, 1, "a missing binding is named");
   assert.deepEqual(mac.requests[1]!.args, ["-e", watchBrokerSource(null)]);
   mac.children[1]!.emit("exit", 0, null);
 

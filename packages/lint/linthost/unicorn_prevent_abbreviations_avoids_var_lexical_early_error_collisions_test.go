@@ -4,9 +4,17 @@ import (
   "testing"
 )
 
-// TestUnicornPreventAbbreviationsAvoidsVarLexicalEarlyErrorCollisions verifies that the real fixer checks the complete authored block/loop/catch collision output.
+// TestUnicornPreventAbbreviationsAvoidsVarLexicalEarlyErrorCollisions
+// verifies that a hoisted `var` gets a name no enclosing lexical binding
+// holds.
 //
-// JavaScript var-versus-lexical early-error restrictions independently require suffixes when scopes overlap despite nested syntax.
+// A `var` is hoisted through its enclosing blocks, and one that meets a `let`
+// or `const` of the same name there is a syntax error.
+//
+//  1. Fix a `var` inside a block, a `for...of` and a catch clause whose
+//     binding expands to the same word.
+//  2. Compare the whole output with the authored one, where each `var`
+//     carries a suffix.
 //
 // @evidence contracts/testing.md#behavioral-verification The real fixer checks the complete authored block/loop/catch collision output.
 // @evidence contracts/testing.md#independent-expectations JavaScript var-versus-lexical early-error restrictions independently require suffixes when scopes overlap despite nested syntax.

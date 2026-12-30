@@ -47,7 +47,8 @@ const BUILTIN_MODULES = new Set([
  * Extract the package name from a module specifier.
  *
  * Returns `null` for relative paths, hash imports, URL specifiers, and Node
- * built-in modules — the caller doesn't install those from npm.
+ * built-in modules — the caller doesn't install those from npm. A trailing
+ * slash, as in `punycode/`, names the npm package beside a built-in module.
  *
  * @evidence contracts/common.md#principled-implementation Prefix classification removes non-registry inputs and scoped-name slicing keeps both scope and package while discarding subpaths.
  * @evidence contracts/common.md#clear-and-simple-design One classifier isolates package identity from dependency scanning and installation.
@@ -58,7 +59,8 @@ export function packageNameFromSpecifier(specifier: string): string | null {
   const nodePrefixed = specifier.startsWith("node:");
   const bare = nodePrefixed ? specifier.slice("node:".length) : specifier;
   const first = bare.split("/")[0];
-  if (first && BUILTIN_MODULES.has(first)) return null;
+  if (first && BUILTIN_MODULES.has(first) && specifier !== `${first}/`)
+    return null;
   if (
     specifier.startsWith("#") ||
     specifier.startsWith(".") ||

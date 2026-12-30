@@ -18,6 +18,7 @@ import (
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
   "github.com/samchon/ttsc/packages/ttsc/driver/diagnosticcompletion"
+  "github.com/samchon/ttsc/packages/ttsc/driver/hostcommand"
 )
 
 // hostOptions is the parsed form of the flags accepted by the subcommands
@@ -692,9 +693,9 @@ func printTransformedSource(prog *driver.Program, file *shimast.SourceFile) (str
 }
 
 // parseHostOptions parses the standard flag set for the given subcommand name.
-// Unknown flags forwarded from the JS launcher are stripped by filterHostArgs
-// before flag.FlagSet sees them, so spurious "flag provided but not defined"
-// errors are avoided. Returns (zero, false) on any parse or validation error.
+// The launcher sends the options of the whole toolchain, and hostcommand.Filter
+// drops the ones that this command does not know. Returns (zero, false) on any
+// parse or validation error.
 func parseHostOptions(command string, args []string, stdout, stderr io.Writer) (hostOptions, bool) {
   if stdout == nil {
     stdout = io.Discard
@@ -739,7 +740,7 @@ func parseHostOptions(command string, args []string, stdout, stderr io.Writer) (
   if command == "check" {
     fs.StringVar(&checkObservationsJSON, "check-observations-json", "", "private absolute check input result path")
   }
-  if err := fs.Parse(filterDeclaredHostArgs(args, fs)); err != nil {
+  if err := fs.Parse(hostcommand.Filter(args, HostFlagAllowList, fs)); err != nil {
     return hostOptions{}, false
   }
   if provenanceJSON != "" && !filepath.IsAbs(provenanceJSON) {
@@ -765,29 +766,17 @@ func parseHostOptions(command string, args []string, stdout, stderr io.Writer) (
     fmt.Fprintln(stderr, "ttsc utility: --emit and --noEmit are mutually exclusive")
     return hostOptions{}, false
   }
-  resolvedCwd := *cwd
-  if resolvedCwd == "" {
-    var err error
-    resolvedCwd, err = os.Getwd()
-    if err != nil {
-      fmt.Fprintf(stderr, "ttsc utility: cwd: %v\n", err)
-      return hostOptions{}, false
-    }
-  }
-  if !filepath.IsAbs(resolvedCwd) {
-    abs, err := filepath.Abs(resolvedCwd)
-    if err != nil {
-      fmt.Fprintf(stderr, "ttsc utility: cwd: %v\n", err)
-      return hostOptions{}, false
-    }
-    resolvedCwd = abs
+  resolvedCwd, err := hostcommand.WorkingDirectory(*cwd, os.Getwd)
+  if err != nil {
+    fmt.Fprintf(stderr, "ttsc utility: cwd: %v\n", err)
+    return hostOptions{}, false
   }
   var diagnosticReport diagnosticcompletion.Request
   if command == "check" || command == "build" {
     diagnosticReport = diagnosticcompletion.Capture(command, args)
   }
   return hostOptions{
-    cwd:                   filepath.Clean(resolvedCwd),
+    cwd:                   resolvedCwd,
     emit:                  *emit,
     noEmit:                *noEmit,
     sourceOnly:            sourceOnly,
@@ -806,71 +795,6 @@ func parseHostOptions(command string, args []string, stdout, stderr io.Writer) (
     checkObservationsJSON: checkObservationsJSON,
     emitObservationsJSON:  emitObservationsJSON,
   }, true
-}
-
-// filterHostArgs strips flags that the Go flag set does not declare so that
-// flags forwarded from the JS launcher (e.g. tsgo-specific options) do not
-// cause flag.FlagSet to error. Flags not in the known set are consumed together
-// with their value argument when they clearly take one (no inline "=" and the
-// next token does not start with "-").
-//
-// The allow-list itself is generated from packages/ttsc/src/flags/FLAG_SCHEMA.ts
-// (see flags_gen.go); editing it means editing the schema and re-running
-// `pnpm format`, not patching this file.
-func filterHostArgs(args []string) []string {
-  return filterDeclaredHostArgs(args, nil)
-}
-
-// filterDeclaredHostArgs supplements unknown names with actual local flags.
-// Public flags retain the generated schema's established filtering semantics;
-// nil preserves the legacy filter's declaration and invocation contract.
-func filterDeclaredHostArgs(args []string, local *flag.FlagSet) []string {
-  filtered := make([]string, 0, len(args))
-  for i := 0; i < len(args); i++ {
-    current := args[i]
-    if current == "--" {
-      break
-    }
-    if !strings.HasPrefix(current, "--") {
-      filtered = append(filtered, current)
-      continue
-    }
-    name, hasInlineValue := flagName(current)
-    takesValue, ok := HostFlagAllowList[name]
-    if !ok && local != nil {
-      if declared := local.Lookup(name); declared != nil {
-        boolean, isBoolean := declared.Value.(interface{ IsBoolFlag() bool })
-        takesValue = !isBoolean || !boolean.IsBoolFlag()
-        ok = true
-      }
-    }
-    if ok {
-      filtered = append(filtered, current)
-      if takesValue && !hasInlineValue && i+1 < len(args) {
-        i++
-        filtered = append(filtered, args[i])
-      }
-      continue
-    }
-    if !hasInlineValue && i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
-      i++
-    }
-  }
-  return filtered
-}
-
-// flagName strips the leading "--" from a flag argument, lower-cases the
-// result, and reports whether the flag carries an inline value (i.e. the
-// argument contains "=").
-//
-// Lower-casing is the same normalization `normalizeFlagToken` in
-// packages/ttsc/src/flags/FLAG_SCHEMA.ts applies, and the generated
-// HostFlagAllowList keys are produced by it, so this layer recognises exactly
-// the spellings the launcher and the compiler do.
-func flagName(arg string) (string, bool) {
-  name := strings.TrimPrefix(arg, "--")
-  before, _, found := strings.Cut(name, "=")
-  return strings.ToLower(before), found
 }
 
 // loadUtilityProgram parses plugins JSON, sets the linked-plugin environment

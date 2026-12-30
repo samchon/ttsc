@@ -1,9 +1,10 @@
 package linthost
 
 import (
+  "cmp"
   "encoding/json"
   "regexp"
-  "sort"
+  "slices"
   "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
@@ -36,7 +37,7 @@ type formatSortImportsOptions struct {
   CaseSensitive            bool     `json:"caseSensitive"`
   CombineTypeAndValue      bool     `json:"combineTypeAndValue"`
   UnsafeSortRuntimeImports bool     `json:"unsafeSortRuntimeImports"`
-  EndOfLine                *string  `json:"endOfLine"`
+  EndOfLine                string   `json:"endOfLine"`
 }
 
 // defaultImportOrder is used when the user supplies no `order`: Node built-ins,
@@ -78,16 +79,9 @@ func (formatSortImports) Visits() []shimast.Kind {
 }
 
 func (formatSortImports) Check(ctx *Context, node *shimast.Node) {
-  if ctx == nil || ctx.File == nil {
-    return
-  }
   opts := loadSortImportsOptions(ctx)
   src := ctx.File.Text()
-  statements := ctx.File.Statements
-  if statements == nil {
-    return
-  }
-  imports := collectLeadingImports(authoredNodes(statements.Nodes))
+  imports := collectLeadingImports(authoredNodes(ctx.File.Statements.Nodes))
   spans := computeStatementSpans(src, imports, true)
   rewritten := make([]bool, len(imports))
   for _, run := range statementRuns(spans, func(int) bool { return true }) {
@@ -176,24 +170,18 @@ type sortImportsGroup struct {
 
 var formatSortImportsOptionsCache = newRuleOptionsCache(func(rawPayload json.RawMessage) (resolvedSortImportsOptions, error) {
   var raw formatSortImportsOptions
-  if len(rawPayload) > 0 {
-    _ = json.Unmarshal(rawPayload, &raw)
-  }
+  // The decoder skips an option of a wrong type and reads the others.
+  _ = decodeRuleOptions(rawPayload, &raw)
   order := raw.Order
   if len(order) == 0 {
     order = defaultImportOrder
   }
-  groups := parseImportOrder(order)
-  eol := "\n"
-  if raw.EndOfLine != nil && *raw.EndOfLine == "crlf" {
-    eol = "\r\n"
-  }
   return resolvedSortImportsOptions{
-    groups:                   groups,
+    groups:                   parseImportOrder(order),
     caseSensitive:            raw.CaseSensitive,
     combineTypeAndValue:      raw.CombineTypeAndValue,
     unsafeSortRuntimeImports: raw.UnsafeSortRuntimeImports,
-    eol:                      eol,
+    eol:                      lineBreakNamed(raw.EndOfLine),
   }, nil
 })
 
@@ -205,7 +193,9 @@ func loadSortImportsOptions(ctx *Context) resolvedSortImportsOptions {
 // parseImportOrder turns the raw `order` array into resolved groups. "" entries
 // fold into the next group's sepBefore flag. A third-party catch-all is
 // injected at the front when the user omitted one so unmatched specifiers
-// always land in a real group rather than after every explicit one.
+// always land in a real group rather than after every explicit one. An entry that
+// is no regular expression is skipped, and the separator before it goes to the
+// next group.
 func parseImportOrder(order []string) []sortImportsGroup {
   groups := make([]sortImportsGroup, 0, len(order))
   pendingSep := false
@@ -214,11 +204,8 @@ func parseImportOrder(order []string) []sortImportsGroup {
       pendingSep = true
       continue
     }
-    group, ok := compileImportOrderGroup(pat)
-    if !ok {
-      // Bad regex: skip the group rather than failing the entire run.
-      // Users see "no match" behavior instead of a crash; a stray
-      // separator in front of the skipped group carries to the next.
+    group, err := compileImportOrderGroup(pat)
+    if err != nil {
       continue
     }
     group.sepBefore = pendingSep
@@ -232,31 +219,25 @@ func parseImportOrder(order []string) []sortImportsGroup {
 }
 
 // compileImportOrderGroup resolves one non-separator `order` entry into a
-// group. The bool is false only when a regex entry fails to compile.
-func compileImportOrderGroup(pat string) (sortImportsGroup, bool) {
+// group.
+func compileImportOrderGroup(pat string) (sortImportsGroup, error) {
   switch {
   case pat == builtinModulesPlaceholder:
-    return sortImportsGroup{raw: pat, builtin: true}, true
+    return sortImportsGroup{raw: pat, builtin: true}, nil
   case pat == thirdPartyModulesPlaceholder:
-    return sortImportsGroup{raw: pat, thirdParty: true}, true
+    return sortImportsGroup{raw: pat, thirdParty: true}, nil
   case strings.HasPrefix(pat, typesPlaceholderPrefix):
     rest := strings.TrimPrefix(pat, typesPlaceholderPrefix)
     group := sortImportsGroup{raw: pat, typesOnly: true}
     if rest == "" {
-      return group, true
+      return group, nil
     }
     compiled, err := regexp.Compile(rest)
-    if err != nil {
-      return sortImportsGroup{}, false
-    }
     group.pattern = compiled
-    return group, true
+    return group, err
   default:
     compiled, err := regexp.Compile(pat)
-    if err != nil {
-      return sortImportsGroup{}, false
-    }
-    return sortImportsGroup{raw: pat, pattern: compiled}, true
+    return sortImportsGroup{raw: pat, pattern: compiled}, err
   }
 }
 
@@ -284,7 +265,7 @@ func matchGroup(groups []sortImportsGroup, specifier string, typeOnly bool) int 
         thirdPartyIdx = i
       }
     case g.builtin:
-      if isBuiltinModule(specifier) {
+      if isNodeModule(specifier) {
         return i
       }
     case g.typesOnly:
@@ -298,42 +279,31 @@ func matchGroup(groups []sortImportsGroup, specifier string, typeOnly bool) int 
   return thirdPartyIdx
 }
 
-// nodeBuiltinModules contains the exact Node.js built-in identifiers available
-// without the node: prefix. Subpaths are distinct modules, not arbitrary
-// descendants of a built-in basename. Prefix-only modules are handled separately.
-var nodeBuiltinModules = map[string]struct{}{
-  "_http_agent": {}, "_http_client": {}, "_http_common": {},
-  "_http_incoming": {}, "_http_outgoing": {}, "_http_server": {},
-  "_stream_duplex": {}, "_stream_passthrough": {}, "_stream_readable": {},
-  "_stream_transform": {}, "_stream_wrap": {}, "_stream_writable": {},
-  "_tls_common": {}, "_tls_wrap": {},
-  "assert": {}, "async_hooks": {}, "buffer": {}, "child_process": {},
-  "assert/strict": {},
-  "cluster":       {}, "console": {}, "constants": {}, "crypto": {},
-  "dgram": {}, "diagnostics_channel": {}, "dns": {}, "domain": {},
-  "dns/promises": {}, "events": {}, "fs": {}, "fs/promises": {},
-  "http": {}, "http2": {}, "https": {},
-  "inspector": {}, "module": {}, "net": {}, "os": {}, "path": {},
-  "inspector/promises": {}, "path/posix": {}, "path/win32": {},
-  "perf_hooks": {}, "process": {}, "punycode": {}, "querystring": {},
-  "readline": {}, "repl": {}, "stream": {}, "string_decoder": {},
-  "readline/promises": {}, "stream/consumers": {}, "stream/promises": {},
-  "stream/web": {}, "sys": {}, "timers": {}, "timers/promises": {},
-  "tls": {}, "trace_events": {},
-  "tty": {}, "url": {}, "util": {}, "v8": {}, "vm": {}, "wasi": {},
-  "util/types": {}, "worker_threads": {}, "zlib": {},
+// moduleRank is the place of a declaration among its sorted neighbors: its
+// group, and within the group the text of its module specifier.
+type moduleRank struct {
+  group int
+  key   string
 }
 
-// isBuiltinModule reports whether the specifier names a Node.js built-in
-// module. `node:fs`, `fs`, and `fs/promises` all qualify.
-func isBuiltinModule(specifier string) bool {
-  switch specifier {
-  case "node:sea", "node:sqlite", "node:test", "node:test/reporters":
-    return true
+func rankModule(groups []sortImportsGroup, specifier string, typeOnly, caseSensitive bool) moduleRank {
+  return moduleRank{group: matchGroup(groups, specifier, typeOnly), key: foldCase(specifier, caseSensitive)}
+}
+
+func (r moduleRank) compare(other moduleRank) int {
+  return cmp.Or(cmp.Compare(r.group, other.group), cmp.Compare(r.key, other.key))
+}
+
+// gapTo returns what stands between two sorted declarations: a line break, and
+// a blank line where the order sets one between their groups. A group that no
+// declaration fell into still counts, so `[A, "", B]` with an empty A and B
+// that both fall through to a later group gives one blank line.
+func (r moduleRank) gapTo(next moduleRank, groups []sortImportsGroup, eol, indent string) string {
+  between := groups[r.group+1 : next.group+1]
+  if slices.ContainsFunc(between, func(group sortImportsGroup) bool { return group.sepBefore }) {
+    return eol + eol + indent
   }
-  name := strings.TrimPrefix(specifier, "node:")
-  _, ok := nodeBuiltinModules[name]
-  return ok
+  return eol + indent
 }
 
 // specifierListHasCommentTrivia returns true when the source around and
@@ -349,9 +319,6 @@ func specifierListHasCommentTrivia(src string, braces *shimast.Node, specifiers 
   }
   previous := open + 1
   for _, specifier := range specifiers {
-    if specifier == nil {
-      return true
-    }
     start := shimscanner.SkipTrivia(src, specifier.Pos())
     if start < previous || specifier.End() < start || specifier.End() > close ||
       !isSpecifierGap(src[previous:start]) {
@@ -373,15 +340,8 @@ func isSpecifierGap(text string) bool {
 // as runtime-bearing so a parser change cannot silently weaken the guard.
 func importsHaveRuntimeEvaluation(imports []*shimast.Node) bool {
   for _, decl := range imports {
-    if decl == nil {
-      return true
-    }
     imp := decl.AsImportDeclaration()
-    if imp == nil || imp.ImportClause == nil {
-      return true
-    }
-    clause := imp.ImportClause.AsImportClause()
-    if clause == nil || clause.PhaseModifier != shimast.KindTypeKeyword {
+    if imp.ImportClause == nil || imp.ImportClause.AsImportClause().PhaseModifier != shimast.KindTypeKeyword {
       return true
     }
   }
@@ -448,11 +408,10 @@ type siDecl struct {
 // siEntry is a (possibly merged) import declaration ready to be grouped,
 // sorted, and emitted.
 type siEntry struct {
-  group     int
   specifier string
-  sortKey   string
   typeOnly  bool
   text      string
+  rank      moduleRank
 }
 
 // buildSortedImportBlock returns the canonical group/sort/merge representation
@@ -471,47 +430,19 @@ func buildSortedImportBlock(file *shimast.SourceFile, imports []*shimast.Node, s
   }
   entries := mergeImportDecls(decls, opts)
   for i := range entries {
-    entries[i].group = matchGroup(opts.groups, entries[i].specifier, entries[i].typeOnly)
-    entries[i].sortKey = foldCase(entries[i].specifier, opts.caseSensitive)
+    entries[i].rank = rankModule(opts.groups, entries[i].specifier, entries[i].typeOnly, opts.caseSensitive)
   }
-  sort.SliceStable(entries, func(i, j int) bool {
-    if entries[i].group != entries[j].group {
-      return entries[i].group < entries[j].group
-    }
-    return entries[i].sortKey < entries[j].sortKey
-  })
+  slices.SortStableFunc(entries, func(a, b siEntry) int { return a.rank.compare(b.rank) })
 
   var b strings.Builder
   indent := statementIndent(file, spans[0].start)
-  prevGroup := entries[0].group
   for i, e := range entries {
     if i > 0 {
-      if e.group != prevGroup && separatorBetween(opts.groups, prevGroup, e.group) {
-        // A blank line between groups is two line endings.
-        b.WriteString(opts.eol)
-        b.WriteString(opts.eol)
-      } else {
-        b.WriteString(opts.eol)
-      }
-      b.WriteString(indent)
+      b.WriteString(entries[i-1].rank.gapTo(e.rank, opts.groups, opts.eol, indent))
     }
     b.WriteString(e.text)
-    prevGroup = e.group
   }
   return b.String()
-}
-
-// separatorBetween reports whether a blank line should sit between two
-// consecutive (in sorted output) groups. Groups skipped because they had no
-// imports still contribute their sepBefore flag, so `[A, "", B]` with an empty
-// A and B that both fall through to a later group collapses to one blank line.
-func separatorBetween(groups []sortImportsGroup, prev, curr int) bool {
-  for k := prev + 1; k <= curr && k < len(groups); k++ {
-    if groups[k].sepBefore {
-      return true
-    }
-  }
-  return false
 }
 
 // parseImportDecl captures the merge-relevant shape of one import declaration.
@@ -522,9 +453,6 @@ func parseImportDecl(src string, decl *shimast.Node) siDecl {
     semicolon: strings.HasSuffix(importStatementText(src, decl), ";"),
   }
   imp := decl.AsImportDeclaration()
-  if imp == nil {
-    return out
-  }
   // A comment anywhere in the rebuilt import prefix (`import [type] [D] [, { … }]
   // from `) would be lost when renderMergedDecl reconstructs the statement
   // field-by-field. Flag it so mergeKey keeps the declaration unmergeable and
@@ -565,9 +493,6 @@ func parseImportDecl(src string, decl *shimast.Node) siDecl {
     return out
   }
   clause := imp.ImportClause.AsImportClause()
-  if clause == nil {
-    return out
-  }
   out.typeOnly = clause.PhaseModifier == shimast.KindTypeKeyword
   out.defaultName = identifierText(clause.Name())
   if clause.NamedBindings == nil {
@@ -577,18 +502,8 @@ func parseImportDecl(src string, decl *shimast.Node) siDecl {
     out.namespace = true
     return out
   }
-  if clause.NamedBindings.Kind != shimast.KindNamedImports {
-    return out
-  }
-  named := clause.NamedBindings.AsNamedImports()
-  if named == nil || named.Elements == nil {
-    return out
-  }
-  for _, spec := range named.Elements.Nodes {
+  for _, spec := range clause.NamedBindings.AsNamedImports().Elements.Nodes {
     s := spec.AsImportSpecifier()
-    if s == nil {
-      continue
-    }
     start := shimscanner.SkipTrivia(src, spec.Pos())
     imported := s.PropertyName
     if imported == nil {
@@ -733,7 +648,7 @@ func renderMergedDecl(group []siDecl, opts resolvedSortImportsOptions) (string, 
   }
   if len(specs) > 0 {
     b.WriteString("{ ")
-    b.WriteString(strings.Join(specs, ", "))
+    b.WriteString(joinSpecifiers(specs))
     b.WriteString(" }")
   }
   b.WriteString(" from ")
@@ -751,15 +666,11 @@ func renderMergedDecl(group []siDecl, opts resolvedSortImportsOptions) (string, 
 // binding cannot be both a value and a type import — and ordered value before
 // type, then by name. It reports false when one local name stands for two
 // imported names: dropping either would hide the author's error.
-func collectMergedSpecs(group []siDecl, mergedTypeOnly, caseSensitive bool) ([]string, bool) {
-  type spec struct {
-    name     string
-    imported string
-    isType   bool
-    text     string
-  }
+func collectMergedSpecs(group []siDecl, mergedTypeOnly, caseSensitive bool) ([]specifierEntry, bool) {
   index := make(map[string]int)
-  items := make([]spec, 0)
+  // imported holds the imported name of each entry.
+  var imported []string
+  var entries []specifierEntry
   for _, d := range group {
     for _, s := range d.named {
       text := s.text
@@ -774,71 +685,45 @@ func collectMergedSpecs(group []siDecl, mergedTypeOnly, caseSensitive bool) ([]s
         text = "type " + text
         isType = true
       }
-      cur := spec{name: s.sortKey, imported: s.imported, isType: isType, text: text}
+      cur := specifierEntry{key: foldCase(s.sortKey, caseSensitive), isType: isType, text: text}
       if at, dup := index[s.sortKey]; dup {
-        if items[at].imported != cur.imported {
+        if imported[at] != s.imported {
           return nil, false
         }
-        if items[at].isType && !cur.isType {
-          items[at] = cur
+        if entries[at].isType && !cur.isType {
+          entries[at] = cur
         }
         continue
       }
-      index[s.sortKey] = len(items)
-      items = append(items, cur)
+      index[s.sortKey] = len(entries)
+      entries = append(entries, cur)
+      imported = append(imported, s.imported)
     }
   }
-  sort.SliceStable(items, func(i, j int) bool {
-    if items[i].isType != items[j].isType {
-      return !items[i].isType
-    }
-    return foldCase(items[i].name, caseSensitive) < foldCase(items[j].name, caseSensitive)
-  })
-  texts := make([]string, len(items))
-  for i, it := range items {
-    texts[i] = it.text
-  }
-  return texts, true
+  slices.SortStableFunc(entries, specifierEntry.compare)
+  return entries, true
 }
 
 // importStatementText returns the import declaration's source text,
 // stripped of any leading whitespace/comment trivia.
 func importStatementText(src string, decl *shimast.Node) string {
   start := shimscanner.SkipTrivia(src, decl.Pos())
-  end := decl.End()
-  if start < 0 || start > end || end > len(src) {
-    return ""
-  }
-  return src[start:end]
+  return src[start:decl.End()]
 }
 
 // moduleSpecifierText returns the unquoted module specifier of an
 // ImportDeclaration, or "" when the AST shape is unexpected.
 func moduleSpecifierText(decl *shimast.Node) string {
-  if decl == nil {
-    return ""
-  }
-  imp := decl.AsImportDeclaration()
-  if imp == nil || imp.ModuleSpecifier == nil {
-    return ""
-  }
-  return stringLiteralText(imp.ModuleSpecifier)
+  return stringLiteralText(decl.AsImportDeclaration().ModuleSpecifier)
 }
 
 // moduleSpecifierRaw returns the module specifier's source text including its
 // surrounding quotes, so a merged declaration preserves the original quote
 // style.
 func moduleSpecifierRaw(src string, decl *shimast.Node) string {
-  imp := decl.AsImportDeclaration()
-  if imp == nil || imp.ModuleSpecifier == nil {
-    return ""
-  }
-  start := shimscanner.SkipTrivia(src, imp.ModuleSpecifier.Pos())
-  end := imp.ModuleSpecifier.End()
-  if start < 0 || start > end || end > len(src) {
-    return ""
-  }
-  return src[start:end]
+  spec := decl.AsImportDeclaration().ModuleSpecifier
+  start := shimscanner.SkipTrivia(src, spec.Pos())
+  return src[start:spec.End()]
 }
 
 // foldCase lowercases `s` unless case-sensitive ordering was requested.
@@ -859,34 +744,34 @@ type specifierEntry struct {
   text   string
 }
 
+func (e specifierEntry) compare(other specifierEntry) int {
+  if e.isType != other.isType {
+    if other.isType {
+      return -1
+    }
+    return 1
+  }
+  return cmp.Compare(e.key, other.key)
+}
+
 // reportNamedSpecifierSort reports a fix when an import's `{ a, b }` list
 // is out of alphabetical order. The local binding name is the sort key.
 func reportNamedSpecifierSort(ctx *Context, decl *shimast.Node, caseSensitive bool) {
   imp := decl.AsImportDeclaration()
-  if imp == nil || imp.ImportClause == nil {
+  if imp.ImportClause == nil {
     return
   }
   clause := imp.ImportClause.AsImportClause()
-  if clause == nil || clause.NamedBindings == nil {
-    return
-  }
-  if clause.NamedBindings.Kind != shimast.KindNamedImports {
-    return
-  }
-  named := clause.NamedBindings.AsNamedImports()
-  if named == nil || named.Elements == nil {
+  if clause.NamedBindings == nil || clause.NamedBindings.Kind != shimast.KindNamedImports {
     return
   }
   edit, ok := sortedSpecifierListEdit(
     ctx.File.Text(),
     clause.NamedBindings,
-    named.Elements.Nodes,
+    clause.NamedBindings.AsNamedImports().Elements.Nodes,
     caseSensitive,
     func(spec *shimast.Node) (string, bool, bool) {
       s := spec.AsImportSpecifier()
-      if s == nil {
-        return "", false, false
-      }
       name := identifierText(s.Name())
       return name, s.IsTypeOnly, name != ""
     },
@@ -929,24 +814,17 @@ func sortedSpecifierListEdit(
       text:   src[start:spec.End()],
     })
   }
-  less := func(i, j int) bool {
-    if entries[i].isType != entries[j].isType {
-      return !entries[i].isType
-    }
-    return entries[i].key < entries[j].key
-  }
-  if sort.SliceIsSorted(entries, less) {
+  if slices.IsSortedFunc(entries, specifierEntry.compare) {
     return TextEdit{}, false
   }
-  sort.SliceStable(entries, less)
+  slices.SortStableFunc(entries, specifierEntry.compare)
   firstStart := shimscanner.SkipTrivia(src, specifiers[0].Pos())
   lastEnd := specifiers[len(specifiers)-1].End()
-  return TextEdit{Pos: firstStart, End: lastEnd, Text: joinSortedSpecifiers(entries)}, true
+  return TextEdit{Pos: firstStart, End: lastEnd, Text: joinSpecifiers(entries)}, true
 }
 
-// joinSortedSpecifiers returns the specifier texts joined with ", " in their
-// already-sorted order. The caller owns the sort; this is a formatting step only.
-func joinSortedSpecifiers(entries []specifierEntry) string {
+// joinSpecifiers returns the texts of the specifiers with ", " between them.
+func joinSpecifiers(entries []specifierEntry) string {
   texts := make([]string, len(entries))
   for i, e := range entries {
     texts[i] = e.text

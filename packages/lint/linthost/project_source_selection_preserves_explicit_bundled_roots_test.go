@@ -8,6 +8,7 @@ import (
   "slices"
   "testing"
 
+  shimast "github.com/microsoft/typescript-go/shim/ast"
   "github.com/microsoft/typescript-go/shim/bundled"
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
 )
@@ -16,10 +17,17 @@ import (
 // explicitly selected virtual library remains owned while other compiler
 // libraries remain outside the project's read and write populations.
 //
-// @evidence contracts/testing.md#behavioral-verification Actual Program loading includes multiple bundled libraries, but both source projections retain exactly the authored main.ts and explicitly selected lib.es5.d.ts, once each; writable findings retain the selected library and reject a loaded unselected library.
+// An official library has an address and no file. A rule that took it for a file
+// of the project would report on, and rewrite, what nobody can edit.
+//
+//  1. Load a project whose `files` name its own source and one library.
+//  2. Require exactly those two from each list of the project's sources.
+//  3. Pass findings of the named library, of another loaded one and without a file, and require the first alone.
+//
+// @evidence contracts/testing.md#behavioral-verification Actual Program loading includes multiple bundled libraries, but every source projection retains exactly the authored main.ts and explicitly selected lib.es5.d.ts, once each; writable findings retain the selected library and reject a loaded unselected library and a report without a file.
 // @evidence contracts/testing.md#independent-expectations The authored files list independently selects one native source and one official bundled address; literal lib.es5.d.ts and main.ts identities establish membership rather than a second projection algorithm.
 // @evidence contracts/testing.md#distinguishing-cases Explicit bundled-root inclusion contrasts other demonstrably loaded bundled libraries; the native main.ts control preserves ordinary ownership. Separate native-alias cases own physical spelling equivalence.
-// @evidence contracts/testing.md#execution-ownership This public Go unit requires embedded libraries and invokes both source projections and the writable guard in process over temporary config/source inputs, without an installed package, product subprocess or native build. Native noembed ownership belongs to the native source-selection units.
+// @evidence contracts/testing.md#execution-ownership This public Go unit requires embedded libraries and invokes the source projections and the writable guard in process over temporary config/source inputs, without an installed package, product subprocess or native build. Native noembed ownership belongs to the native source-selection units.
 func TestProjectSourceSelectionPreservesExplicitBundledRoots(t *testing.T) {
   root := t.TempDir()
   library := shimtspath.ResolveFile(bundled.LibPath(), "lib.es5.d.ts")
@@ -50,12 +58,14 @@ func TestProjectSourceSelectionPreservesExplicitBundledRoots(t *testing.T) {
   if bundledFiles < 2 {
     t.Fatalf("negative-control libraries were not loaded: %d", bundledFiles)
   }
-  for _, name := range []string{"lint", "write"} {
+  for name, sources := range map[string]func() []*shimast.SourceFile{
+    "lint":  prog.userSourceFiles,
+    "write": prog.projectSourceFiles,
+    "workspace": func() []*shimast.SourceFile {
+      return prog.partitionWorkspaceLintSources(func(string, bool) (string, bool) { return "", true }).consumer
+    },
+  } {
     var files []string
-    sources := prog.userSourceFiles
-    if name == "write" {
-      sources = prog.projectSourceFiles
-    }
     for _, file := range sources() {
       files = append(files, filepath.ToSlash(string(file.FileName())))
     }
@@ -68,7 +78,7 @@ func TestProjectSourceSelectionPreservesExplicitBundledRoots(t *testing.T) {
   if selected.File == nil || excluded == nil {
     t.Fatal("selected and unselected writable controls must both be loaded")
   }
-  if got := prog.projectWritableFindings([]*Finding{selected, excluded}); len(got) != 1 || got[0] != selected {
+  if got := prog.projectWritableFindings([]*Finding{selected, excluded, {Message: "a report without a file"}}); len(got) != 1 || got[0] != selected {
     t.Errorf("writable findings=%v, want only the explicitly selected bundled library", got)
   }
 }

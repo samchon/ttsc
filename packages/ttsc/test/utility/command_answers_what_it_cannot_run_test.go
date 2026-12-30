@@ -2,7 +2,6 @@ package ttsc_test
 
 import (
   "bytes"
-  "slices"
   "strings"
   "testing"
 
@@ -20,6 +19,8 @@ import (
 //  1. Give the dispatcher the arguments of each row under two package names.
 //  2. Require the status, the whole output and the start of the report, which
 //     is all of it when the row ends it with a line break.
+//  3. Ask a program that has no stamped version for it, as those that ttsc
+//     compiles from their sources.
 //
 // @evidence contracts/testing.md#behavioral-verification The dispatcher of all standalone utility hosts runs with the real build, transform and check behind it.
 // @evidence contracts/testing.md#independent-expectations Each status and report is an authored literal of the command contract.
@@ -66,35 +67,9 @@ func TestUtilityCommandAnswersWhatItCannotRun(t *testing.T) {
       }
     }
   }
-}
 
-// TestUtilityFilterHostArgsKeepsWhatTheHostDeclares verifies which arguments of
-// the launcher reach the flag parser of a utility host.
-//
-// The launcher sends the flags of the whole toolchain. An unknown one ends the
-// host with a usage error, and a declared one that is dropped or cut is silently
-// ignored.
-//
-//  1. Filter each argument list.
-//  2. Require the exact arguments that are left.
-//
-// @evidence contracts/testing.md#behavioral-verification The filter that every utility command applies runs on each list.
-// @evidence contracts/testing.md#independent-expectations Each remaining list is an authored literal.
-// @evidence contracts/testing.md#distinguishing-cases An unknown flag loses a separate value but not a following flag, a declared one keeps its value even when that starts with dashes, and nothing after the delimiter passes.
-// @evidence contracts/testing.md#execution-ownership An in-process Go unit over literal arguments; no project is loaded and no process starts.
-func TestUtilityFilterHostArgsKeepsWhatTheHostDeclares(t *testing.T) {
-  const forwarded = `--tsgo-args=["--strict","--target","es2020"]`
-  for _, row := range []struct{ args, want []string }{
-    {
-      []string{"--cwd", "/project", "--cache-dir", ".ttsc", "--emit", "--binary=/tsgo", "--plugins-json", "[]", "src/main.ts", "--", "--cwd", "/other"},
-      []string{"--cwd", "/project", "--emit", "--plugins-json", "[]", "src/main.ts"},
-    },
-    {[]string{"--cwd=/project", forwarded, "--plugins-json=[]"}, []string{"--cwd=/project", forwarded, "--plugins-json=[]"}},
-    {[]string{"--cache-dir", "--emit"}, []string{"--emit"}},
-    {[]string{"--outDir", "--emit"}, []string{"--outDir", "--emit"}},
-  } {
-    if got := utilityFilterHostArgs(row.args); !slices.Equal(got, row.want) {
-      t.Errorf("%q leaves %q, want %q", row.args, got, row.want)
-    }
+  var output, report bytes.Buffer
+  if status := utility.RunCommandWithIO("NAME", "", []string{"version"}, &output, &report); status != 0 || output.String() != "NAME dev\n" || report.Len() != 0 {
+    t.Errorf("a program without a stamped version answers %d, %q, %q", status, &output, &report)
   }
 }

@@ -3,22 +3,24 @@ import { pluginSourceCovers } from "ttsc/plugin-source";
 
 import type { TtscProjectSpellings } from "../filesystem/TtscProjectSpellings";
 import type { TtscTransformFilesystemOperations } from "../filesystem/TtscTransformFilesystemOperations";
-import { createHostPathIdentityContext } from "../filesystem/createHostPathIdentityContext";
+import { createWatchPathIdentityContext } from "../filesystem/createWatchPathIdentityContext";
 import { normalizeHostInputName } from "../filesystem/normalizeHostInputName";
 import { pathIdentityKey } from "../filesystem/pathIdentityKey";
 import { relativeToProject } from "../filesystem/relativeToProject";
-import { hostInputRealpath } from "../inputs/hostInputRealpath";
 import { missingPathProbe } from "../inputs/missingPathProbe";
 import type { TtscProjectMutationTracker } from "./TtscProjectMutationTracker";
 import type { TtscTrackedInputScope } from "./TtscTrackedInputScope";
 import { registerBrokeredMutationTracker } from "./broker/registerBrokeredMutationTracker";
 import { usesWatchBroker } from "./broker/usesWatchBroker";
 import { closeDirectoryWatches } from "./closeDirectoryWatches";
-import { coveringWatchRoot } from "./coveringWatchRoot";
+import { createPathAliasMatcher } from "./createPathAliasMatcher";
+import {
+  type HostWatchLocation,
+  foldHostWatchLocations,
+} from "./foldHostWatchLocations";
 import { openDirectoryWatch } from "./openDirectoryWatch";
-import { pathTraversesSymbolicLink } from "./pathTraversesSymbolicLink";
-import { recordProjectChange } from "./recordProjectChange";
-import { recordProjectMutation } from "./recordProjectMutation";
+import { qualifyAuthoritativeHostInputs } from "./qualifyAuthoritativeHostInputs";
+import { recordTrackerEvent } from "./recordTrackerEvent";
 import { settleOpenedDirectoryWatches } from "./settleOpenedDirectoryWatches";
 import { trackedInputScope } from "./trackedInputScope";
 import { watchLocationIdentity } from "./watchLocationIdentity";
@@ -71,12 +73,13 @@ const MAX_HOST_INPUT_WATCH_SCOPES = 16;
  *   identities; lexical aliases and junctions
  *   cannot certify quiet old physical targets as current inputs.
  *   Unicode spelling and native alternate names cannot be excluded merely by
- *   comparing event code units with the indexed names.
+ *   comparing event code units with the indexed names. An existing object is
+ *   compared by its file id with the tracked names it could share.
  * @evidence contracts/performance.md#efficient-algorithms
  *   Sets and directory maps index inputs, scopes and ancestors; shared ancestry
  *   walks avoid rescanning common components. Event classification follows its
  *   ancestor chain plus relevant scoped roots instead of reopening the graph.
- *   Name uncertainty scans event text and uses indexed location flags; withdrawn
+ *   Name uncertainty scans event text and looks up the watched names; withdrawn
  *   authority incurs the owning validators' current native metadata work.
  *   Each named event has a call-local identity transaction for its path and
  *   directory; native resolution and directory-case observation are repeated
@@ -123,15 +126,21 @@ export async function createHostInputMutationTracker(
    * An event's re-check always observes afresh.
    */
   caseSensitive?: TtscTransformFilesystemOperations["caseSensitive"],
+  /**
+   * Registers the watches with the isolated broker, on a system whose own
+   * watches run there (`usesWatchBroker`).
+   */
+  register:
+    | typeof registerBrokeredMutationTracker
+    | undefined = usesWatchBroker(filesystem)
+    ? registerBrokeredMutationTracker
+    : undefined,
 ): Promise<TtscProjectMutationTracker> {
   const paths =
     (filesystem.platform ?? process.platform) === "win32"
       ? path.win32
       : path.posix;
-  const identities = createHostPathIdentityContext(
-    filesystem,
-    caseSensitive ?? filesystem.caseSensitive,
-  );
+  const identities = createWatchPathIdentityContext(filesystem, caseSensitive);
   // The project root in both of its spellings: an input the compiler reported
   // physically is the project's as much as one spelled as the project was
   // named, and the root's observer is opened once, under the name.
@@ -143,63 +152,13 @@ export async function createHostInputMutationTracker(
           spelling: paths.resolve(preferredRoot),
         };
   const internalRoot = internal?.spelling;
-  const linkedAncestors = new Map<string, boolean>();
-  const authoritative = new Set(
-    [...covered]
-      .map((input) => paths.resolve(input))
-      .filter((input) => {
-        // An unmeasured directory policy cannot certify equivalence between
-        // reported event spellings and inputs. Preserve metadata validation.
-        if (identities.caseSensitive(paths.dirname(input)) === undefined) {
-          return false;
-        }
-        // A link between the input and the directory watched for it, whose
-        // observer follows it: the project root for an input inside the
-        // project, the input's own nearest existing directory outside it. The
-        // watched directory and its ancestors are re-checked by identity on
-        // every delivery instead (`verifyLocations`), so a link there
-        // withdraws the tracker rather than moving the input silently. Native
-        // temporary roots and linked workspaces can have aliases above them.
-        const watched =
-          internal !== undefined &&
-          relativeToProject(input, internal, filesystem.platform) !== undefined
-            ? internalRoot
-            : filesystem.exists(input)
-              ? paths.dirname(input)
-              : missingPathProbe(input, filesystem).directory;
-        if (
-          pathTraversesSymbolicLink(input, filesystem, linkedAncestors, watched)
-        ) {
-          return false;
-        }
-        try {
-          // A lexical symlink can keep its own directory silent while a target
-          // elsewhere changes or appears. Its joined metadata proof must stay
-          // on the validation path, including while the link is broken.
-          const lexical = filesystem.lstat(input);
-          if (
-            lexical.isSymbolicLink() ||
-            (lexical.isFile() && lexical.nlink > 1n)
-          )
-            return false;
-        } catch (error) {
-          let missing = false;
-          try {
-            const code = (error as NodeJS.ErrnoException | undefined)?.code;
-            missing = code === "ENOENT" || code === "ENOTDIR";
-          } catch {}
-          if (!missing) return false;
-          // A genuinely absent lexical path is covered by its nearest existing
-          // ancestor and remains eligible for notification proof.
-        }
-        const target = hostInputRealpath(input, filesystem);
-        return (
-          target === null ||
-          pathIdentityKey(target, identities) ===
-            pathIdentityKey(input, identities)
-        );
-      }),
-  );
+  const authoritative = qualifyAuthoritativeHostInputs({
+    covered,
+    filesystem,
+    identities,
+    internal,
+    paths,
+  });
   // Every tracked path with its event scope. A missing input is tracked as its
   // first missing component, whose creation can arrive through any descendant.
   const tracked = new Map<string, Set<TtscTrackedInputScope>>();
@@ -222,22 +181,7 @@ export async function createHostInputMutationTracker(
       ancestors.add(pathIdentityKey(parent, identities));
     }
   };
-  const locationsByDirectory = new Map<
-    string,
-    {
-      directory: string;
-
-      /** Entry names the watch reports, or every entry when absent. */
-      names?: Set<string>;
-      recursive?: boolean;
-
-      /** A requested Unicode spelling may have an ASCII native event alias. */
-      uncertainNames?: true;
-
-      /** Some input reaches this directory through another spelling. */
-      aliased?: true;
-    }
-  >();
+  const locationsByDirectory = new Map<string, HostWatchLocation>();
   // The directories below `internalRoot` its recursive observer must hear, for
   // a backend that watches directory by directory (samchon/ttsc#1389): every
   // directory leading to a tracked path, a `children` path itself, and all of
@@ -276,7 +220,6 @@ export async function createHostInputMutationTracker(
     directory: string,
     name: string | undefined,
     recursive: boolean,
-    uncertainNames: boolean = false,
   ): void => {
     const directoryIdentity = identities.resolve(directory);
     let location = locationsByDirectory.get(directoryIdentity.key);
@@ -291,13 +234,6 @@ export async function createHostInputMutationTracker(
     if (recursive) location.recursive = true;
     if (paths.resolve(directory) !== directoryIdentity.path)
       location.aliased = true;
-    if (
-      uncertainNames ||
-      /[^\x00-\x7f]/.test(directory) ||
-      (name !== undefined && /[^\x00-\x7f]/.test(name))
-    ) {
-      location.uncertainNames = true;
-    }
     if (name === undefined) {
       // Some input needs every entry of this directory reported.
       delete location.names;
@@ -327,12 +263,7 @@ export async function createHostInputMutationTracker(
       internalRoot !== undefined &&
       relativeToProject(absolute, internal, filesystem.platform) !== undefined
     ) {
-      watchDirectory(
-        internalRoot,
-        undefined,
-        true,
-        /[^\x00-\x7f]/.test(probed),
-      );
+      watchDirectory(internalRoot, undefined, true);
       admitInternal(probed, scope);
       continue;
     }
@@ -359,53 +290,14 @@ export async function createHostInputMutationTracker(
     }
   }
   if (locationsByDirectory.size > MAX_HOST_INPUT_WATCH_SCOPES) {
-    // One package spreads its declarations over many directories. One recursive
-    // watch on the packages' common root hears all of them, and a replaced
-    // directory on the way is a rename the classifier reads as a mutation. A
-    // directory reached through a link keeps its own watch, whose location is
-    // verified: the root's watch does not hear the link move.
-    const packages = new Map<string, boolean>();
-    const folded = new Map<
-      string,
-      { key: string; directory: string; uncertainNames?: true }[]
-    >();
-    for (const [key, location] of locationsByDirectory) {
-      if (
-        location.aliased === true ||
-        location.directory === internal?.physical
-      )
-        continue;
-      const covering = coveringWatchRoot(
-        location.directory,
-        internal?.physical,
-        packages,
-        filesystem,
-      );
-      if (covering === undefined) continue;
-      const members = folded.get(covering) ?? [];
-      members.push({ key, ...location });
-      folded.set(covering, members);
-    }
-    for (const [covering, members] of folded) {
-      if (members.length < 2) continue;
-      for (const member of members) {
-        locationsByDirectory.delete(member.key);
-        // A directory-level backend watches the way down to each member.
-        for (
-          let directory = member.directory;
-          directory !== covering;
-          directory = paths.dirname(directory)
-        )
-          internalDirectories.add(pathIdentityKey(directory, identities));
-      }
-      locationsByDirectory.set(pathIdentityKey(covering, identities), {
-        directory: covering,
-        recursive: true,
-        ...(members.some((member) => member.uncertainNames === true)
-          ? { uncertainNames: true }
-          : {}),
-      });
-    }
+    foldHostWatchLocations({
+      filesystem,
+      identities,
+      internal,
+      internalDirectories,
+      locationsByDirectory,
+      paths,
+    });
   }
   const locations = [...locationsByDirectory.values()];
   const tracker: TtscProjectMutationTracker = {
@@ -458,16 +350,10 @@ export async function createHostInputMutationTracker(
       }
     }
   };
-  /**
-   * The one event decision both backends share, so the in-process listener and
-   * the watch broker cannot disagree about the same event (samchon/ttsc#1384).
-   * A rename-only tracker drops every other event before it is classified, and
-   * an event the backend could not attribute to a name may concern any input
-   * below the watched directory, so it always counts.
-   */
-  // Whether a path names an existing object that no other name can reach:
+  // Whether a path names an existing object with one entry in the file system:
   // not a link, and not a file with a second hard link, whose writes could
-  // land on a tracked input without an event on its name.
+  // land on a tracked input without an event on its name. The one entry can
+  // still answer to several names, which `namesTracked` tells.
   const distinctExistingObject = (location: string): boolean => {
     try {
       const stats = filesystem.lstat(location);
@@ -476,6 +362,18 @@ export async function createHostInputMutationTracker(
       return false;
     }
   };
+  const namesTracked = createPathAliasMatcher(
+    () => tracked.keys(),
+    identities,
+    filesystem,
+  );
+  /**
+   * The event decision of this tracker, for both backends
+   * (`recordTrackerEvent`). A rename-only tracker drops every other event
+   * before it is classified, and an event the backend could not attribute to a
+   * name may concern any input below the watched directory, so it always
+   * counts.
+   */
   const classify = (
     directory: string,
     filename: string | null,
@@ -489,7 +387,7 @@ export async function createHostInputMutationTracker(
     const rename = eventType === "rename";
     if (events === "rename" && !rename) return undefined;
     const changed = paths.resolve(directory, filename);
-    const current = createHostPathIdentityContext(filesystem);
+    const current = createWatchPathIdentityContext(filesystem);
     const key = pathIdentityKey(changed, identities);
     if (
       key !== pathIdentityKey(changed, current) ||
@@ -507,7 +405,7 @@ export async function createHostInputMutationTracker(
       pathIdentityKey(directory, identities),
     );
     if (
-      (/[^\x00-\x7f]/.test(filename) || location?.uncertainNames === true) &&
+      /[^\x00-\x7f]/.test(filename) &&
       location?.names?.has(
         normalizeHostInputName(
           filename,
@@ -515,8 +413,9 @@ export async function createHostInputMutationTracker(
         ),
       ) !== true
     ) {
-      // A different Unicode spelling, or an ASCII alias of a Unicode input,
-      // needs native metadata. It does not establish a membership mutation.
+      // A different Unicode spelling needs native metadata. It does not
+      // establish a membership mutation. An ASCII alias of a Unicode input is
+      // told below by the object that both names lead to.
       tracker.unverified = true;
       return undefined;
     }
@@ -554,21 +453,24 @@ export async function createHostInputMutationTracker(
         return "mutation";
       }
     }
-    // An object that exists now resolves to its own identity under every alias,
-    // so one that is neither a link nor a second name of a file, and resolves
-    // to nothing tracked above, is a different object. A recursive backend
-    // (macOS, Windows) hears every write below the project root, and
-    // withdrawing authority for each sent every later delivery past its
-    // notifications.
-    if (distinctExistingObject(changed)) return undefined;
-    // A missing native alias cannot be recovered by current realpath. Neither
-    // ASCII spelling nor OS name proves this event unrelated to a tracked path.
-    // Keep exact metadata validation without inventing a membership mutation.
+    // An existing object that is neither a link nor a second name of a file,
+    // and that no tracked name leads to, is a different object. Its key alone
+    // does not tell: an input recorded while it was missing keeps the spelling
+    // it was asked by, and a file system can return the spelling it was given.
+    // A recursive backend (macOS, Windows) hears every write below the project
+    // root, and withdrawing authority for each sent every later delivery past
+    // its notifications.
+    if (distinctExistingObject(changed) && !namesTracked(changed, directory))
+      return undefined;
+    // Another name of a tracked path can have changed that path. A missing
+    // native alias cannot be recovered by current realpath. Neither ASCII
+    // spelling nor OS name proves this event unrelated to a tracked path. Keep
+    // exact metadata validation without inventing a membership mutation.
     tracker.unverified = true;
     return undefined;
   };
-  if (usesWatchBroker(filesystem)) {
-    await registerBrokeredMutationTracker(
+  if (register !== undefined) {
+    await register(
       tracker,
       locations.map((location) => ({
         directory: location.directory,
@@ -598,16 +500,15 @@ export async function createHostInputMutationTracker(
         openDirectoryWatch(
           filesystem,
           location.directory,
-          (eventType, filename) => {
-            const verdict = classify(location.directory, filename, eventType);
-            const changed =
-              filename === null
-                ? location.directory
-                : paths.join(location.directory, filename);
-            if (verdict === "mutation") recordProjectMutation(tracker, changed);
-            else if (verdict === "change")
-              recordProjectChange(tracker, changed);
-          },
+          (eventType, filename) =>
+            recordTrackerEvent(
+              tracker,
+              { classify },
+              location.directory,
+              filename,
+              eventType,
+              paths,
+            ),
           () => {
             tracker.failed = true;
           },

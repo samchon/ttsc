@@ -3,7 +3,6 @@ import path from "node:path";
 import type { ResolvedTtscUnpluginOptions } from "../options/ResolvedTtscUnpluginOptions";
 import { TtscPrecompilation } from "./TtscPrecompilation";
 import type { TtscTransformResult } from "./TtscTransformResult";
-import { createAliasPaths } from "./alias/createAliasPaths";
 import { TERMINAL_TRANSFORM_GENERATIONS } from "./cache/TERMINAL_TRANSFORM_GENERATIONS";
 import { TRANSFORM_CACHE_CASE_POLICIES } from "./cache/TRANSFORM_CACHE_CASE_POLICIES";
 import { TRANSFORM_CACHE_DEPENDENCY_WITNESSES } from "./cache/TRANSFORM_CACHE_DEPENDENCY_WITNESSES";
@@ -14,7 +13,6 @@ import type { TtscCachedProjectTransform } from "./cache/TtscCachedProjectTransf
 import type { TtscTransformCache } from "./cache/TtscTransformCache";
 import { TtscTransformPredecessors } from "./cache/TtscTransformPredecessors";
 import { awaitOrEvict } from "./cache/awaitOrEvict";
-import { createTransformCacheKey } from "./cache/createTransformCacheKey";
 import { disposeCachedTransform } from "./cache/disposeCachedTransform";
 import { evictGeneration } from "./cache/evictGeneration";
 import { replaysTerminalGeneration } from "./cache/replaysTerminalGeneration";
@@ -177,7 +175,7 @@ async function runTransformTtsc(
         }),
     tsconfig,
   };
-  const aliasPaths = createAliasPaths(aliases, hooks?.notice);
+  const aliasPaths = routing.aliasPaths(aliases, hooks?.notice);
   if (!preparing && cache !== undefined) {
     sessionEnd?.throwIfAborted();
     TtscPrecompilation.start(cache, options, aliasPaths, (entry, text) => {
@@ -196,12 +194,10 @@ async function runTransformTtsc(
   const compilerEnvironment = resolveCompilerEnvironment(
     options.runExternalCode,
   );
-  const key = createTransformCacheKey({
+  const key = routing.cacheKey({
     aliasPaths,
     compilerEnvironment,
     compilerOptions: options.compilerOptions,
-    filesystem,
-    identities: routing.identities,
     plugins: options.plugins,
     projectRoot: selectedProjectRoot,
     tsconfig,
@@ -354,6 +350,7 @@ async function runTransformTtsc(
         source,
         environment: compilerEnvironment,
         reportDivergence: !preparing,
+        notice: hooks?.notice,
       });
       if (action === "retry") {
         continue;
@@ -410,6 +407,7 @@ async function runTransformTtsc(
         currentFile: file,
         currentSource: source,
         reportDivergence: !preparing,
+        notice: hooks?.notice,
         // Stamp the pass this compile was started for, not the one it happens
         // to finish in: a boundary crossed mid-compile leaves the generation
         // belonging to the earlier pass, so the next pass re-proves it.

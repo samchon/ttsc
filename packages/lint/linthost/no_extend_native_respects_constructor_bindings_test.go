@@ -2,15 +2,18 @@ package linthost
 
 import "testing"
 
-// TestNoExtendNativeRespectsConstructorBindings distinguishes the native
-// constructor from a parameter, local declaration or module binding.
+// TestNoExtendNativeRespectsConstructorBindings verifies that a local binding
+// named like a native constructor is not taken for the native one.
 //
-// Native prototype writes affect shared globals. A local constructor named
-// Array owns a different prototype and is outside the prohibition.
+// A write to a native prototype changes an object that the whole program
+// shares. A local `Array` owns a prototype of its own.
 //
-// 1. Run the actual rule on authored lexical shadows and native controls.
-// 2. Require shadows to remain silent and native writes to report once.
-// 3. Preserve type-only augmentation and explicit exceptions as controls.
+//  1. Lint writes to the prototype of a shadowed name: parameter, local
+//     variable, class, catch binding and module binding.
+//  2. Require silence for each, and one finding for each write to the real
+//     one.
+//  3. Require one finding beside a type-only augmentation, and silence for an
+//     exempted name.
 //
 // @evidence contracts/testing.md#behavioral-verification Named cases execute no-extend-native on lexical constructor shadows and native constructor writes and assert literal finding counts.
 // @evidence contracts/testing.md#independent-expectations ECMAScript lexical declarations bind the local Array rather than the global native constructor; an interface alone introduces no replacement runtime value. ESLint's no-extend-native resolves references from the global scope.

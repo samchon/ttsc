@@ -37,6 +37,10 @@ func TestSourceMapCorrectorRefusesUnreadableMaps(t *testing.T) {
       {"one.js.map", `{"sources":["../src/one.ts"]}`, invalid},
       {"one.js.map", `{"sources":["../src/one.ts"],"mappings":"AA"}`, invalid},
       {"one.js.map", `{"sources":["other.ts"],"mappings":"AA"}`, ""},
+      {"one.js.map", `{"sources":["https://example.com/one.ts?raw"],"mappings":"AA"}`, ""},
+      {"one.js.map", `{"mappings":"","sources":["../src/one.ts"],"sourcesContent":{}}`, invalid},
+      // The first segment names a second source, which the map does not list.
+      {"one.js.map", `{"mappings":"ACAA","sources":["../src/one.ts"]}`, ""},
       {"stranger.js.map", "{}", unknown},
       {"one.js", trailer + "!", ""},
       // A source without content keeps none.

@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { stableStringify } from "../transform/utils/stableStringify";
 import type { TtscProjectRegistration } from "../transform/watch/TtscProjectRegistration";
 import { watchInputEvidenceMatchesDisk } from "../transform/watch/watchInputEvidenceMatchesDisk";
 import type { TtscProjectRecord } from "./TtscProjectRecord";
@@ -152,23 +153,15 @@ function difference(
 
 /** What a compile depends on beside its input files, as comparable text. */
 function scope(record: TtscProjectRecord): string {
-  return JSON.stringify(
-    [
-      record.root,
-      record.tsconfig,
-      record.compilerArguments,
-      record.environmentInputs,
-      record.membership?.policy,
-      record.recoveryTree,
-      record.workspaceReplayRequired,
-    ],
-    (_key, value: unknown) =>
-      value !== null && typeof value === "object" && !Array.isArray(value)
-        ? Object.entries(value)
-            .filter(([, member]) => member !== undefined)
-            .sort(([left], [right]) => (left < right ? -1 : 1))
-        : value,
-  );
+  return stableStringify([
+    record.root,
+    record.tsconfig,
+    record.compilerArguments,
+    record.environmentInputs,
+    record.membership?.policy,
+    record.recoveryTree,
+    record.workspaceReplayRequired,
+  ]);
 }
 
 function inputsOf(

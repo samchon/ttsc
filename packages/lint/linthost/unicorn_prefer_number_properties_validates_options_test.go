@@ -6,12 +6,16 @@ import (
   "testing"
 )
 
-// TestUnicornPreferNumberPropertiesValidatesOptions locks the public option
-// schema: only the boolean checkInfinity / checkNaN keys are accepted, and the
-// checker requirement survives every valid shape.
+// TestUnicornPreferNumberPropertiesValidatesOptions verifies that only the
+// boolean keys `checkInfinity` and `checkNaN` are accepted.
 //
-// 1. Construct the actual engine for the authored valid and invalid option payloads.
-// 2. Assert configuration errors, checker requirement and invalid-rule dispatch exclusion.
+// A misspelled key or a value of another type would otherwise leave the
+// default in force without a word.
+//
+//  1. Build the engine with each valid payload and require the type checker
+//     to stay requested.
+//  2. Build it with each invalid payload.
+//  3. Compare the configuration error, and require the rule not to run.
 //
 // @evidence contracts/testing.md#behavioral-verification The actual options validator accepts supported booleans and rejects malformed payloads instead of silently disabling the rule.
 // @evidence contracts/testing.md#independent-expectations The public checkInfinity/checkNaN boolean schema independently establishes the literal valid/invalid option forms.
@@ -31,10 +35,10 @@ func TestUnicornPreferNumberPropertiesValidatesOptions(t *testing.T) {
       Options: RuleOptionsMap{unicornPreferNumberPropertiesRuleName: options},
     })
     if err := engine.ConfigError(); err != nil {
-      t.Fatalf("valid options %s were rejected: %v", options, err)
+      t.Errorf("valid options %s were rejected: %v", options, err)
     }
     if !engine.NeedsTypeChecker() {
-      t.Fatalf("valid options %s lost the checker requirement", options)
+      t.Errorf("valid options %s lost the checker requirement", options)
     }
   }
 
@@ -55,10 +59,10 @@ func TestUnicornPreferNumberPropertiesValidatesOptions(t *testing.T) {
     })
     err := engine.ConfigError()
     if err == nil || !strings.Contains(err.Error(), test.want) {
-      t.Fatalf("invalid options %s mismatch: want %q, got %v", test.options, test.want, err)
+      t.Errorf("invalid options %s mismatch: want %q, got %v", test.options, test.want, err)
     }
-    if _, active := engine.EnabledRules()[unicornPreferNumberPropertiesRuleName]; active {
-      t.Fatalf("invalid options entered the dispatch table: %v", engine.EnabledRules())
+    if _, active := engine.enabled[unicornPreferNumberPropertiesRuleName]; active {
+      t.Errorf("invalid options %s entered the dispatch table: %v", test.options, engine.enabled)
     }
   }
 }

@@ -8,9 +8,10 @@ import (
 /**
  * Verifies a real directory resolves to the directory it is.
  *
- * The case above judges spellings, which only a path nothing has made real can
- * be judged by. A directory that exists is the other half, and it is asked the
- * other question: an absent path ends every chain at its first `os.Lstat`,
+ * TestAPathWithNoLinkResolvesToItsOwnSpelling judges spellings, which only a
+ * path that nothing has made real can be judged by. A directory that exists is
+ * the other half, and it is asked the other question: an absent path ends every
+ * chain at its first `os.Lstat`,
  * while a present one walks the resolver's whole body at every component. What
  * it must answer is the same directory, not the same string — a platform whose
  * temporary directory sits behind a link of its own, as macOS's `/var` does,
@@ -27,7 +28,7 @@ import (
  */
 func TestARealDirectoryResolvesToTheDirectoryItIs(t *testing.T) {
   directory := t.TempDir()
-  resolved, ok := resolveLinkedPath(directory)
+  resolved, ok := resolveLinkedPath(directory, evidenceInputReader{})
   if !ok {
     t.Fatalf("resolving '%s' must settle", directory)
   }

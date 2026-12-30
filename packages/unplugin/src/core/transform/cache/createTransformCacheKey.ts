@@ -6,7 +6,6 @@ import type { TtscTransformFilesystemOperations } from "../filesystem/TtscTransf
 import { createHostPathIdentityContext } from "../filesystem/createHostPathIdentityContext";
 import { pathIdentityKey } from "../filesystem/pathIdentityKey";
 import { compilerEnvironmentIdentity } from "../tsconfig/compilerEnvironmentIdentity";
-import { stableStringify } from "../utils/stableStringify";
 
 /**
  * Build the key one project generation is cached under.
@@ -29,8 +28,9 @@ import { stableStringify } from "../utils/stableStringify";
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Returns a string and retains nothing.
  * @evidence contracts/performance.md#efficient-algorithms
  *   Three payload serializations preserve supported JSON order; the outer
- *   fixed-field manifest sorts only its own keys and serializes their text
- *   again, with escaping/output space proportional to the payload text.
+ *   fixed-field manifest emits its six literal keys in canonical alphabetical
+ *   order directly via JSON.stringify without intermediate key sorting, with
+ *   escaping/output space proportional to the payload text.
  *   One path-identity transaction for config and root observes uncached native
  *   aliases, ancestors and directory case policy; that work is not constant
  *   or bounded by option size alone. The caller builds this key per delivery.
@@ -61,10 +61,10 @@ export function createTransformCacheKey(props: {
 }): string {
   const identities =
     props.identities ?? createHostPathIdentityContext(props.filesystem);
-  return stableStringify({
+  return JSON.stringify({
     aliasPaths: JSON.stringify(props.aliasPaths),
-    compilerOptions: JSON.stringify(props.compilerOptions),
     compilerEnvironment: compilerEnvironmentIdentity(props.compilerEnvironment),
+    compilerOptions: JSON.stringify(props.compilerOptions),
     plugins: JSON.stringify(props.plugins),
     projectRoot: pathIdentityKey(
       props.projectRoot ?? path.dirname(props.tsconfig),

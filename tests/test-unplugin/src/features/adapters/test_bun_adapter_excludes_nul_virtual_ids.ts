@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import unpluginBun from "../../../../../packages/unplugin/src/bun";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { captureBunLoader } from "../../internal/adapter-bun/captureBunLoader";
 
@@ -40,13 +41,17 @@ export async function test_bun_adapter_excludes_nul_virtual_ids(): Promise<void>
     "runtime",
   );
 
+  const ledger = new TestFailureLedger();
+
   for (const file of [
     "ordinary.ts",
     "ordinary.tsx",
     "ordinary.mts",
     "ordinary.cts",
   ]) {
-    assert.equal(options.filter.test(`/project/src/${file}`), true, file);
+    ledger.row(`accept ${file}`, () =>
+      assert.equal(options.filter.test(`/project/src/${file}`), true, file),
+    );
   }
   for (const file of [
     "ordinary.js",
@@ -58,7 +63,9 @@ export async function test_bun_adapter_excludes_nul_virtual_ids(): Promise<void>
     "ordinary.css",
     "\0virtual.ts",
   ]) {
-    assert.equal(options.filter.test(`/project/src/${file}`), false, file);
+    ledger.row(`reject ${file}`, () =>
+      assert.equal(options.filter.test(`/project/src/${file}`), false, file),
+    );
   }
 
   const root = TestProject.tmpdir("adapter-source-unit-");
@@ -68,12 +75,15 @@ export async function test_bun_adapter_excludes_nul_virtual_ids(): Promise<void>
     [".mts", "ts"],
     [".cts", "ts"],
   ] as const) {
-    const file = path.join(root, `loader${extension}`);
-    const source = "export const value = 1;\n";
-    fs.writeFileSync(file, source, "utf8");
-    assert.deepEqual(await loader({ path: file }), {
-      contents: source,
-      loader: expected,
+    await ledger.rowAsync(`load ${extension}`, async () => {
+      const file = path.join(root, `loader${extension}`);
+      const source = "export const value = 1;\n";
+      fs.writeFileSync(file, source, "utf8");
+      assert.deepEqual(await loader({ path: file }), {
+        contents: source,
+        loader: expected,
+      });
     });
   }
+  ledger.throwIfFailed("Bun adapter filter and parser checks failed");
 }

@@ -42,8 +42,7 @@ export function persist(): void {}
   }
   loader := newTypeScriptLoader("", typescript)
   states, problems := materializeClaimStates(anchoredGraph("", config),
-    map[string]*artifactInventory{}, map[string]*artifactInventory{"prisma/schema.prisma": inventory},
-    map[string]*artifactInventory{}, typescript, loader)
+    graphInventories{Prisma: map[string]*artifactInventory{"prisma/schema.prisma": inventory}, TypeScript: typescript}, loader)
   messages := append(problems, evaluateEvidenceGraph(states, loader)...)
   assertProblemContains(t, messages, "Hidden evidence target 'prisma:Ledger'")
   assertProblemContains(t, messages, "carries '@internal' in its documentation comment")

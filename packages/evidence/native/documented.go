@@ -3,6 +3,7 @@ package evidence
 import (
   "encoding/json"
   "errors"
+  "slices"
   "sort"
   "strings"
 
@@ -20,10 +21,9 @@ import (
 // an undocumented export contributes nothing. A checklist instead keeps every
 // selected host's obligation, including hosts without a block. This rule checks
 // the documentation itself in either mode.
-type documentedRule struct{}
-
-type documentedOptions struct {
-  Symbol json.RawMessage `json:"symbol"`
+type documentedRule struct {
+  cache   *fileRuleCleanCache
+  options *documentedOptionsCache
 }
 
 func (documentedRule) Name() string { return documentedRuleName }
@@ -38,22 +38,16 @@ func (documentedRule) VisitsDeclarationFiles() bool { return false }
 
 func (documentedRule) FileCacheScope() rule.FileCacheScope { return rule.FileCacheAST }
 
-func (documentedRule) ValidateOptions(raw json.RawMessage) error {
-  _, problems := documentedOptionsMemo.decode(raw)
+func (ruleImpl documentedRule) ValidateOptions(raw json.RawMessage) error {
+  _, problems := ruleImpl.options.decode(raw)
   if len(problems) == 0 {
     return nil
   }
   return errors.New(strings.Join(problems, "; "))
 }
 
-func (documentedRule) Check(ctx *rule.Context, node *shimast.Node) {
-  if ctx == nil || ctx.File == nil || node == nil {
-    return
-  }
-  if node.Kind != shimast.KindSourceFile {
-    return
-  }
-  selected, problems := documentedOptionsMemo.decode(ctx.Options)
+func (ruleImpl documentedRule) Check(ctx *rule.Context, node *shimast.Node) {
+  selected, problems := ruleImpl.options.decode(ctx.Options)
   if len(problems) != 0 {
     for _, problem := range problems {
       if !firstDocumentedCycleDiagnostic(ctx, problem) {
@@ -64,11 +58,11 @@ func (documentedRule) Check(ctx *rule.Context, node *shimast.Node) {
     return
   }
   selectedMask := documentedSelectionMask(selected)
-  if missingMask, checked := fileRuleCache.documentedMissingMask(ctx.File); checked && missingMask&selectedMask == 0 {
+  if missingMask, checked := ruleImpl.cache.documentedMissingMask(ctx.File); checked && missingMask&selectedMask == 0 {
     return
   }
   var missingMask uint8
-  for _, host := range fileRuleCache.documentedHosts(ctx.File) {
+  for _, host := range ruleImpl.cache.documentedHosts(ctx.File) {
     blocks := host.documentation(ctx.File)
     if len(blocks.Content) != 0 {
       continue
@@ -95,7 +89,7 @@ func (documentedRule) Check(ctx *rule.Context, node *shimast.Node) {
         ". An '@evidence' tag is only ever read from a JSDoc block, so without one this declaration can never cite anything. Add a '/** ... */' block above it.",
     )
   }
-  fileRuleCache.recordDocumentedMissingMask(ctx.File, missingMask)
+  ruleImpl.cache.recordDocumentedMissingMask(ctx.File, missingMask)
 }
 
 // firstDocumentedCycleDiagnostic deduplicates configuration failures through
@@ -107,9 +101,6 @@ func (documentedRule) Check(ctx *rule.Context, node *shimast.Node) {
 // coordinate through; reporting in every visited file is deliberately safer
 // than suppressing a configuration failure across an unknown later cycle.
 func firstDocumentedCycleDiagnostic(ctx *rule.Context, message string) bool {
-  if ctx == nil {
-    return false
-  }
   result := ctx.ProjectResult(graphRuleName)
   cycle, ok := result.State.(*graphCycleState)
   if !ok || cycle == nil {
@@ -118,22 +109,22 @@ func firstDocumentedCycleDiagnostic(ctx *rule.Context, message string) bool {
   return cycle.Diagnostics.first(documentedRuleName + "\x00" + message)
 }
 
-func init() { rule.Register(documentedRule{}) }
-
 func decodeDocumentedOptions(raw json.RawMessage) (symbolSet, []string) {
-  options := documentedOptions{}
+  var symbolRaw json.RawMessage
   if len(strings.TrimSpace(string(raw))) != 0 {
-    if err := json.Unmarshal(raw, &options); err != nil {
+    object, problem := decodeObject(raw, "configuration")
+    if problem != "" {
       return nil, []string{
         "Invalid evidence/documented configuration: expected an ITtscEvidenceDocumentedConfig object, or a bare severity for the default selection.",
       }
     }
-    if problems := rejectUnknownDocumentedFields(raw); len(problems) != 0 {
+    if problems := rejectUnknownFields(object, []string{"symbol"}, documentedRuleName, "configuration"); len(problems) != 0 {
       return nil, problems
     }
+    symbolRaw = object["symbol"]
   }
   selected, problems := decodeSymbols(
-    options.Symbol,
+    symbolRaw,
     artifactTypeScript,
     false,
     documentedRuleName,
@@ -143,21 +134,6 @@ func decodeDocumentedOptions(raw json.RawMessage) (symbolSet, []string) {
     return nil, problems
   }
   return selected, nil
-}
-
-func rejectUnknownDocumentedFields(raw json.RawMessage) []string {
-  object, problem := decodeObject(raw, "configuration")
-  if problem != "" {
-    return []string{
-      "Invalid evidence/documented configuration: expected an ITtscEvidenceDocumentedConfig object, or a bare severity for the default selection.",
-    }
-  }
-  return rejectUnknownFields(
-    object,
-    []string{"symbol"},
-    documentedRuleName,
-    "configuration",
-  )
 }
 
 // documentedHost is one public identity that must carry a JSDoc block.
@@ -197,14 +173,8 @@ func (host documentedHost) documentation(
   file *shimast.SourceFile,
 ) documentationBlocks {
   blocks := documentationBlocks{}
-  if host.Node == nil {
-    return blocks
-  }
   content := file.Text()
   for _, doc := range host.Node.JSDoc(file) {
-    if doc == nil || doc.Pos() < 0 || doc.End() > len(content) {
-      continue
-    }
     if comment, _ := documentationBlock(content, doc); jsdocHasContent(comment) {
       blocks.Content = append(blocks.Content, doc)
       continue
@@ -232,35 +202,21 @@ func documentedHosts(file *shimast.SourceFile) []documentedHost {
     Type:      artifactTypeScript,
     UnitNodes: map[string][]*shimast.Node{},
   }
-  supported := map[*shimast.Node]symbolSet{}
-  collectTypeScriptStatements(
-    file,
-    file.Statements,
-    nil,
-    "",
-    inventory,
-    supported,
-    map[string]*evidenceUnit{},
-    file.IsDeclarationFile,
-    false,
-    false,
-    "",
-  )
+  scan := newTypeScriptScan(file, inventory)
+  scan.collect(false)
   hosts := make([]documentedHost, 0, len(inventory.Units))
   for _, unit := range inventory.Units {
     if unit.Hidden != "" {
       continue
     }
-    nodes := hostNodesOf(inventory.UnitNodes[unit.ID], supported, unit.Symbol)
-    if len(nodes) == 0 {
-      continue
+    if nodes := hostNodesOf(inventory.UnitNodes[unit.ID], scan.hosts, unit.Symbol); len(nodes) != 0 {
+      hosts = append(hosts, documentedHost{
+        Node:    nodes[0],
+        Nodes:   nodes,
+        Symbol:  unit.Symbol,
+        Targets: []string{unit.Target},
+      })
     }
-    hosts = append(hosts, documentedHost{
-      Node:    nodes[0],
-      Nodes:   nodes,
-      Symbol:  unit.Symbol,
-      Targets: []string{unit.Target},
-    })
   }
   sort.Slice(hosts, func(left int, right int) bool {
     return hosts[left].Node.Pos() < hosts[right].Node.Pos()
@@ -357,16 +313,5 @@ func sharedVariableStatement(host documentedHost) *shimast.Node {
 // would pass a comment the graph cannot read, which is the silence this rule
 // exists to remove.
 func jsdocHasContent(comment string) bool {
-  comment = strings.TrimSpace(comment)
-  comment = strings.TrimPrefix(comment, "/**")
-  comment = strings.TrimPrefix(comment, "/*")
-  comment = strings.TrimSuffix(comment, "*/")
-  for _, line := range strings.Split(comment, "\n") {
-    line = strings.TrimSpace(line)
-    line = strings.TrimSpace(strings.TrimPrefix(line, "*"))
-    if line != "" {
-      return true
-    }
-  }
-  return false
+  return slices.ContainsFunc(documentationLines(comment), func(line string) bool { return line != "" })
 }

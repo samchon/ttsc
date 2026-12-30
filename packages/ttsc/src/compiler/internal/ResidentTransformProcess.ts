@@ -1,13 +1,13 @@
-import type { ChildProcess } from "node:child_process";
-import { type Interface, createInterface } from "node:readline";
-
 import { E2ETrace } from "../../internal/E2ETrace";
-import { HostProcessStart } from "./HostProcessStart";
+import { HostProcessStart } from "../../system/process/HostProcessStart";
+import { LineHost } from "../../system/process/LineHost";
+import { LineRequests } from "../../system/process/LineRequests";
+import type { StartHostProcess } from "../../system/process/StartHostProcess";
+import { StartedChild } from "../../system/process/StartedChild";
 import type { ResidentReplyKind } from "./ResidentReplyKind";
 import type { ResidentTransformProcessOptions } from "./ResidentTransformProcessOptions";
+import { ResidentTransformReply } from "./ResidentTransformReply";
 import type { ResidentTransformRequestOptions } from "./ResidentTransformRequestOptions";
-import { ResidentTransformRequests } from "./ResidentTransformRequests";
-import type { StartHostProcess } from "./StartHostProcess";
 
 /**
  * Async client for the long-lived `utility-host serve` process.
@@ -24,10 +24,8 @@ import type { StartHostProcess } from "./StartHostProcess";
  * not await startup compilation or certify a custom host's caching behavior.
  *
  * The caller owns disposal. Live requests have no deadline; queue population
- * and reply-line size depend on the caller and host, without a fixed cap. When
- * a pipe of the host ends or breaks, the waiting requests settle at the child's
- * close with its panic text, exit code or signal, or after one second when no
- * close comes.
+ * and reply-line size depend on the caller and host, without a fixed cap.
+ * `LineHost` tells the cause that settles the requests of a lost host.
  *
  * @evidence contracts/common.md#principled-implementation FIFO ownership follows the host's ordered request loop; malformed framing retires all slots, while a valid object with an invalid operation shape consumes and rejects only its own slot.
  * @evidence contracts/common.md#clear-and-simple-design The client owns one child, line reader, queue and terminal state; reply validation and settlement are private transport responsibilities distinct from the service's project policy.
@@ -39,21 +37,17 @@ import type { StartHostProcess } from "./StartHostProcess";
  * @evidence contracts/performance.md#bound-retention-and-release-resources Consumed slots release callbacks, settlement removes abort listeners, and retirement clears outstanding state, the ending timer and closes pipes. Stderr has a fixed tail cap, but pending calls and line bytes are uncapped and OS signaling may fail to terminate the child.
  */
 export class ResidentTransformProcess {
-  private readonly child: ChildProcess;
-  private readonly reader: Interface;
-  private readonly requests = new ResidentTransformRequests();
-  private stderr = "";
-  /** Set while the client waits for the cause of a host's end. */
-  private ending: NodeJS.Timeout | undefined;
+  private readonly host: LineHost;
+  private readonly requests = new LineRequests<
+    ResidentReplyKind,
+    Record<string, unknown>
+  >();
 
   public constructor(
     options: ResidentTransformProcessOptions,
     start: StartHostProcess = HostProcessStart.alone(HostProcessStart.lock),
-    private readonly grace: number = TERMINATION_GRACE_MS,
+    grace?: number,
   ) {
-    // Default stdio is "pipe" for stdin/stdout/stderr, which is exactly what the
-    // line protocol needs; spelling it out as a string[] would not narrow to
-    // StdioOptions, so it is left implicit.
     const nativeArgs = [...options.args];
     const trace = E2ETrace.begin(
       options.binary,
@@ -61,42 +55,23 @@ export class ResidentTransformProcess {
       options,
       "resident-transform",
     );
-    this.child = start(options.binary, nativeArgs, {
-      cwd: options.cwd,
-      env: options.env,
-      windowsHide: true,
+    this.host = new LineHost({
+      child: StartedChild.start(() => {
+        // Every stream is a pipe by default.
+        const child = start(options.binary, nativeArgs, {
+          cwd: options.cwd,
+          env: options.env,
+          windowsHide: true,
+        });
+        E2ETrace.asynchronous(trace, child);
+        return child;
+      }),
+      failed: (error) => this.retire(error),
+      graceMs: grace,
+      line: (line) => this.read(line),
+      name: "ttsc: resident transform host",
+      stderr: "tail",
     });
-    E2ETrace.asynchronous(trace, this.child);
-    const stdout = this.child.stdout;
-    const stdin = this.child.stdin;
-    if (stdout === null || stdin === null) {
-      this.child.kill();
-      throw new Error("ttsc: resident transform host has no stdio pipes");
-    }
-    this.reader = createInterface({ input: stdout });
-    // Readline repeats an error of its input, which nobody else would hear.
-    this.reader.on("error", (error) => this.end(error));
-    this.reader.on("line", (line) => this.onLine(line));
-    // Drive completion off stdout's end, not the process "exit" event: every
-    // buffered "line" is delivered before "close", so a reply that arrived just
-    // before the host exited still resolves its request instead of racing the
-    // exit-time rejection.
-    this.reader.on("close", () => this.end());
-    this.child.stderr?.on("data", (chunk: Buffer | string) => {
-      const text = typeof chunk === "string" ? chunk : chunk.toString("utf8");
-      // Keep only the tail: stderr is consulted for the crash message, and a
-      // long resident session can write diagnostics on every failed update.
-      this.stderr = (this.stderr + text).slice(-STDERR_TAIL_LIMIT);
-    });
-    this.child.on("error", (error) => this.fail(error));
-    // A dead host's pipes emit "error" (EPIPE on POSIX, often ECONNRESET on
-    // Windows). Without these listeners Node turns a pipe error into an uncaught
-    // exception that crashes the whole consumer process; route them through
-    // end() (stderr is non-critical) so a pipe death fails in-flight requests
-    // instead, and also closes the window where stdin.destroyed has not flipped.
-    stdin.on("error", (error) => this.end(error));
-    stdout.on("error", (error) => this.end(error));
-    this.child.stderr?.on("error", () => {});
   }
 
   /**
@@ -132,15 +107,11 @@ export class ResidentTransformProcess {
     }
     const { signal } = options;
     if (signal?.aborted) return Promise.reject(cancelledError(signal));
-    const stdin = this.child.stdin!;
-    if (stdin.destroyed)
-      this.end(new Error("ttsc: resident transform host stdin is closed"));
     let line: string;
     try {
-      const json = JSON.stringify(payload);
-      if (json === undefined)
+      line = JSON.stringify(payload);
+      if (line === undefined)
         throw new Error("ttsc: resident transform request has no JSON value");
-      line = `${json}\n`;
     } catch (error) {
       return Promise.reject(asError(error));
     }
@@ -149,36 +120,26 @@ export class ResidentTransformProcess {
     if (this.requests.failure !== undefined)
       return Promise.reject(this.requests.failure);
     if (signal?.aborted) return Promise.reject(cancelledError(signal));
-    return new Promise<Record<string, unknown>>((resolve, reject) => {
-      const pending = this.requests.add(
-        kind,
-        resolve,
-        reject,
+    const reply = this.requests.add(
+      kind,
+      signal && {
         signal,
-        (request) => this.cancel(request, signal!),
-      );
-      if (signal?.aborted) {
-        pending.abort!();
-        return;
-      }
-      // An ending host reads nothing. The request waits with the others for the
-      // cause.
-      if (this.ending !== undefined) return;
-      const unwritten = (error: Error): void =>
-        this.end(
-          new Error(
-            `ttsc: resident transform host could not write a request: ${error.message}`,
+        reason: () => cancelledError(signal),
+        // Nobody stops a host in the middle of a request, so it ends.
+        cancelled: () =>
+          this.retire(
+            new Error(
+              `ttsc: resident transform host retired after another request was cancelled${abortDetail(
+                signal,
+              )}${stderrSuffix(this.host.stderr)}`,
+            ),
           ),
-        );
-      try {
-        stdin.write(line, (error) => {
-          if (error !== null && error !== undefined && !pending.settled)
-            unwritten(error);
-        });
-      } catch (error) {
-        unwritten(asError(error));
-      }
-    });
+      },
+    );
+    // A host that ends takes no line. The request waits with the others for the
+    // cause.
+    this.host.write(line);
+    return reply;
   }
 
   /**
@@ -201,113 +162,58 @@ export class ResidentTransformProcess {
     if (this.requests.failure !== undefined) return;
     // If the host already died, reject with its real exit error (stderr + exit
     // code) rather than a bland "disposed" message.
-    this.fail(
-      this.child.exitCode !== null || this.child.signalCode !== null
-        ? this.exitError()
+    this.retire(
+      this.host.exit !== undefined
+        ? this.host.reason()
         : new Error("ttsc: resident transform host disposed"),
     );
   }
 
-  private onLine(line: string): void {
-    if (this.requests.accept(line)) this.terminate();
-  }
-
   /**
-   * Fail with the host's own cause after one of its pipes ended or broke.
-   *
-   * A dying host closes its pipes before Node learns its exit code, and stdout
-   * can end before the panic text is read from stderr. The child's `close`
-   * comes after all of them, so the waiting requests settle there. A host that
-   * lives on, or a descendant that holds its stderr, never lets `close` come;
-   * the grace period bounds the wait for those.
-   *
-   * @param broken The pipe's error, which stays the cause unless the host turns
-   *   out to have died of something else.
+   * Give one line to the request it answers. A line that is no reply, or that
+   * nobody asked for, leaves no place certain and ends the host. A reply of
+   * another operation rejects its own request alone.
    */
-  private end(broken?: Error): void {
-    if (this.requests.failure !== undefined || this.ending !== undefined)
+  private read(line: string): void {
+    const text = line.trim();
+    if (text.length === 0) return;
+    const kind = this.requests.current;
+    if (kind === undefined) {
+      this.retire(
+        new Error("ttsc: resident transform host sent an unsolicited reply"),
+      );
       return;
-    const settle = (): void => {
-      const died =
-        this.child.signalCode !== null || (this.child.exitCode ?? 0) !== 0;
-      this.fail(broken === undefined || died ? this.exitError() : broken);
-    };
-    this.ending = setTimeout(settle, this.grace);
-    this.child.once("close", settle);
-  }
-
-  private fail(error: Error): void {
-    if (!this.requests.retire(error)) return;
-    this.terminate();
-  }
-
-  private cancel(pending: PendingRequest, signal: AbortSignal): void {
-    if (pending.settled) return;
-    this.requests.settle(pending, cancelledError(signal));
-    this.fail(
-      new Error(
-        `ttsc: resident transform host retired after another request was cancelled${abortDetail(
-          signal,
-        )}${stderrSuffix(this.stderr)}`,
-      ),
-    );
-  }
-
-  private terminate(): void {
-    clearTimeout(this.ending);
-    this.reader.close();
-    this.child.stdout?.destroy();
-    this.child.stderr?.destroy();
-    const stdin = this.child.stdin;
-    if (stdin !== null && !stdin.destroyed) stdin.destroy();
-    if (this.child.exitCode !== null || this.child.signalCode !== null) return;
-    try {
-      this.child.kill();
-    } catch {
-      // A failed cooperative signal does not cancel the forced attempt.
     }
-    const force = setTimeout(() => {
-      if (this.child.exitCode !== null || this.child.signalCode !== null) {
-        return;
-      }
-      try {
-        this.child.kill("SIGKILL");
-      } catch {
-        // The host exited between the liveness check and the forced signal.
-      }
-    }, this.grace);
-    force.unref();
-    this.child.once("exit", () => clearTimeout(force));
+    const reply = ResidentTransformReply.parse(text);
+    if (reply === undefined)
+      this.retire(
+        new Error(
+          `ttsc: resident transform host sent a malformed reply: ${echoLine(text)}`,
+        ),
+      );
+    else
+      this.requests.answer(
+        ResidentTransformReply.isValid(reply, kind)
+          ? reply
+          : new Error(
+              `ttsc: resident transform host sent an invalid ${kind} reply: ${echoLine(text)}`,
+            ),
+      );
   }
 
-  private exitError(): Error {
-    const detail = this.stderr.trim();
-    if (detail.length !== 0) {
-      return new Error(detail);
-    }
-    // Read the child's own exit fields (set synchronously by Node) so the
-    // message is accurate even before this instance's "exit" handler would run.
-    const code = this.child.exitCode;
-    const signalCode = this.child.signalCode;
-    if (code === null && signalCode === null)
-      return new Error("ttsc: resident transform host closed its output");
-    const signal = signalCode === null ? "" : `, signal ${signalCode}`;
-    return new Error(
-      `ttsc: resident transform host exited (code ${code ?? "null"}${signal})`,
-    );
+  private retire(error: Error): void {
+    if (this.requests.retire(error)) this.host.abandon();
   }
 }
 
-/** Cap on retained stderr so a long-lived host cannot grow it without bound. */
-const STDERR_TAIL_LIMIT = 64 * 1024;
+/** Cap on how much of an offending line an error message echoes back. */
+const REPLY_ECHO_LIMIT = 200;
 
-/**
- * How long an ending host may take to tell its cause, and a cooperative one to
- * shut down before it is forced.
- */
-const TERMINATION_GRACE_MS = 1_000;
-
-type PendingRequest = ReturnType<ResidentTransformRequests["add"]>;
+function echoLine(line: string): string {
+  return line.length > REPLY_ECHO_LIMIT
+    ? `${line.slice(0, REPLY_ECHO_LIMIT)}…`
+    : line;
+}
 
 function cancelledError(signal: AbortSignal): Error {
   const error = new Error(
@@ -318,8 +224,7 @@ function cancelledError(signal: AbortSignal): Error {
 }
 
 function abortDetail(signal: AbortSignal): string {
-  const reason = signal.reason;
-  if (reason === undefined) return "";
+  const reason: unknown = signal.reason;
   try {
     return `: ${reason instanceof Error ? reason.message : String(reason)}`;
   } catch {

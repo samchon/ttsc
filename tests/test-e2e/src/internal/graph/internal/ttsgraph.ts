@@ -296,14 +296,6 @@ export class TtsgraphClient {
     if (this.failure !== undefined) throw this.failure;
   }
 
-  /**
-   * A failed caller policy or lost transport may still have a native input
-   * reader.
-   */
-  inputsHaveUnconfirmedReaders(): boolean {
-    return this.unconfirmedTransport;
-  }
-
   /** Refuse filesystem edits until the experiment establishes actual child EOF. */
   assertInputMutationAllowed(): void {
     if (this.unconfirmedTransport)

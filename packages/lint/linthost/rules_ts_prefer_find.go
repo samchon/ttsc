@@ -16,6 +16,10 @@
 package linthost
 
 import (
+  "math"
+  "slices"
+  "strings"
+
   shimast "github.com/microsoft/typescript-go/shim/ast"
 )
 
@@ -35,78 +39,95 @@ func (preferFind) Check(ctx *Context, node *shimast.Node) {
   if ctx.Checker == nil {
     return
   }
-  switch node.Kind {
-  case shimast.KindElementAccessExpression:
-    access := node.AsElementAccessExpression()
-    // Index must be the literal `0`.
-    if !preferFindIsZeroLiteral(access.ArgumentExpression) {
-      return
-    }
-    // A write replaces an entry of the filtered array, which `find` has not.
-    if !preferFindIsArrayFilterCall(ctx, access.Expression) || isWrittenReference(skipParents(node)) {
-      return
-    }
-    ctx.Report(node, preferFindMessage)
-  case shimast.KindCallExpression:
-    call := node.AsCallExpression()
-    // Match `<filter-call>.at(0)`.
-    receiver, method, ok := promisePropertyAccessParts(call.Expression)
-    if !ok || method != "at" {
-      return
-    }
-    if len(call.Arguments.Nodes) != 1 {
-      return
-    }
-    if !preferFindIsZeroLiteral(call.Arguments.Nodes[0]) {
-      return
-    }
-    if !preferFindIsArrayFilterCall(ctx, receiver) {
-      return
-    }
-    ctx.Report(node, preferFindMessage)
+  list, index, readsFirst := preferFindEntry(node)
+  if list == nil {
+    return
   }
+  filtered := preferFindFilteredLists(list)
+  if len(filtered) == 0 {
+    return
+  }
+  value, kind, known := constantValue(ctx, index)
+  if !known || !readsFirst(value, kind) {
+    return
+  }
+  // A write replaces an entry of the filtered array, which `find` has not.
+  if node.Kind == shimast.KindElementAccessExpression && isWrittenReference(skipParents(node)) {
+    return
+  }
+  // `list?.filter(f)[0]` becomes `list?.find(f)`, so a missing list is fine.
+  if slices.ContainsFunc(filtered, func(receiver *shimast.Node) bool {
+    t := ctx.Checker.GetTypeAtLocation(receiver)
+    return !noForInArrayIsArrayLike(ctx.Checker, t) || !typeDeclares(ctx.Checker, t, "find")
+  }) {
+    return
+  }
+  ctx.Report(node, preferFindMessage)
 }
 
 const preferFindMessage = "Prefer `.find(predicate)` over `.filter(predicate)[0]` / `.filter(predicate).at(0)` — `find` short-circuits on the first match and avoids materializing the full filtered array."
 
-// preferFindIsZeroLiteral reports whether `node` (after stripping
-// parens) is the numeric literal `0` — the only index `find` can
-// replace. `+0` and `0` are both accepted; `-0` is rejected because it
-// is technically a separate value at the language level even though
-// `arr[-0]` resolves the same. Keeps the rule's noise floor narrow.
-func preferFindIsZeroLiteral(node *shimast.Node) bool {
-  node = stripParens(node)
-  if node.Kind == shimast.KindPrefixUnaryExpression {
-    prefix := node.AsPrefixUnaryExpression()
-    return prefix.Operator == shimast.KindPlusToken && numericLiteralText(prefix.Operand) == "0"
+// preferFindEntry returns the list and the index of `list[index]` and
+// `list.at(index)`, with the function that tells whether the value of the index
+// means the first entry. As upstream, it passes over `list?.[0]` and
+// `list?.at(0)`.
+func preferFindEntry(node *shimast.Node) (list, index *shimast.Node, readsFirst func(value, kind string) bool) {
+  if node.Kind == shimast.KindElementAccessExpression {
+    if hasQuestionDot(node) {
+      return nil, nil, nil
+    }
+    return node.Expression(), node.AsElementAccessExpression().ArgumentExpression, preferFindKeyIsZero
   }
-  return numericLiteralText(node) == "0"
+  receiver, method, ok := memberParts(node.Expression())
+  if !ok || method != "at" || len(node.Arguments()) != 1 || hasQuestionDot(stripParens(node.Expression())) {
+    return nil, nil, nil
+  }
+  return receiver, node.Arguments()[0], preferFindTruncatesToZero
 }
 
-// preferFindIsArrayFilterCall reports whether `node` (after stripping
-// parens) is a `<receiver>.filter(predicate)` CallExpression whose
-// receiver type is provably an array or tuple. Mirrors the shape used
-// by `prefer-includes` for `.indexOf(x)`: a user type with a custom
-// `filter` method should NOT trigger the rule.
-func preferFindIsArrayFilterCall(ctx *Context, node *shimast.Node) bool {
+// preferFindKeyIsZero reports whether a value is the key "0" between brackets:
+// `0`, `-0`, `0n` and `"0"`.
+func preferFindKeyIsZero(value, kind string) bool {
+  return value == "0" || kind == "bigint" && value == "0n"
+}
+
+// preferFindTruncatesToZero reports whether `at` takes a value for 0. It cuts the
+// fraction off, and what is no number counts as 0.
+func preferFindTruncatesToZero(value, kind string) bool {
+  switch kind {
+  case "null":
+    return true
+  case "boolean":
+    return value == "false"
+  case "bigint":
+    value = strings.TrimSuffix(value, "n")
+  }
+  number, known := javaScriptNumberOf(value)
+  return !known || math.Abs(number) < 1
+}
+
+// preferFindFilteredLists returns the objects on which node calls `filter`: one
+// for a call, and one for each branch of a `?:`. It returns nothing when node may
+// be something else. A call without a predicate is no filter.
+func preferFindFilteredLists(node *shimast.Node) []*shimast.Node {
   node = stripParens(node)
-  if node.Kind != shimast.KindCallExpression {
-    return false
+  switch node.Kind {
+  case shimast.KindBinaryExpression:
+    if binary := node.AsBinaryExpression(); binary.OperatorToken.Kind == shimast.KindCommaToken {
+      return preferFindFilteredLists(binary.Right)
+    }
+  case shimast.KindConditionalExpression:
+    conditional := node.AsConditionalExpression()
+    whenTrue, whenFalse := preferFindFilteredLists(conditional.WhenTrue), preferFindFilteredLists(conditional.WhenFalse)
+    if len(whenTrue) != 0 && len(whenFalse) != 0 {
+      return append(whenTrue, whenFalse...)
+    }
+  case shimast.KindCallExpression:
+    if receiver, method, ok := memberParts(node.Expression()); ok && method == "filter" && len(node.Arguments()) != 0 && !hasQuestionDot(node) {
+      return []*shimast.Node{receiver}
+    }
   }
-  call := node.AsCallExpression()
-  receiver, method, ok := promisePropertyAccessParts(call.Expression)
-  if !ok || method != "filter" {
-    return false
-  }
-  // `.filter` accepts an optional `thisArg`, so require at least one
-  // argument (the predicate) — a zero-arg call would not parse on the
-  // real lib.es5 declaration and is conservatively skipped.
-  if len(call.Arguments.Nodes) == 0 {
-    return false
-  }
-  // `list?.filter(f)[0]` becomes `list?.find(f)`, so a missing list is fine.
-  t := ctx.Checker.GetTypeAtLocation(receiver)
-  return noForInArrayIsArrayLike(ctx.Checker, t) && typeDeclares(ctx.Checker, t, "find")
+  return nil
 }
 
 func init() {

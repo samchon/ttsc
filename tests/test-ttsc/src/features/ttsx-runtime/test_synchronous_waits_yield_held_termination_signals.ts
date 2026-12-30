@@ -4,12 +4,12 @@ import os from "node:os";
 import path from "node:path";
 
 import { RuntimeBuildAdmission } from "../../../../../packages/ttsc/src/compiler/internal/build/RuntimeBuildAdmission";
-import { HeldTerminationSignals } from "../../../../../packages/ttsc/src/internal/HeldTerminationSignals";
 import { OwnedSynchronousProcess } from "../../../../../packages/ttsc/src/internal/OwnedSynchronousProcess";
+import { createLockPause } from "../../../../../packages/ttsc/src/internal/createLockPause";
 import { DependencyBuildAdmission } from "../../../../../packages/ttsc/src/launcher/internal/runtime/DependencyBuildAdmission";
-import { acquireDependencyBuildLock } from "../../../../../packages/ttsc/src/launcher/internal/runtime/acquireDependencyBuildLock";
-import { releaseDependencyBuildLock } from "../../../../../packages/ttsc/src/launcher/internal/runtime/releaseDependencyBuildLock";
-import { PluginBuildLockProtocol } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginBuildLockProtocol";
+import { ttsxLock } from "../../../../../packages/ttsc/src/launcher/internal/runtime/ttsxLock";
+import { HeldTerminationSignals } from "../../../../../packages/ttsc/src/system/process/HeldTerminationSignals";
+import { AuthoredLock } from "../../internal/AuthoredLock";
 
 /**
  * Verifies every shared synchronous wait for another process sets the held
@@ -37,24 +37,16 @@ export async function test_synchronous_waits_yield_held_termination_signals(): P
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "ttsc-held-signals-"));
   try {
     const lockDir = path.join(root, "dependency.lock");
-    const lease = acquireDependencyBuildLock(lockDir);
-    assert.ok(lease !== null, "the test holds the dependency lock");
+    const lease = AuthoredLock.acquire(ttsxLock(lockDir));
     try {
       // A producer that ended, so the build admission returns after one look.
       const produced = path.join(root, "build.lock");
-      assert.ok(acquireDependencyBuildLock(produced) !== null);
-      const record = path.join(produced, "current", "owner.json");
-      fs.writeFileSync(
-        record,
-        JSON.stringify({
-          ...JSON.parse(fs.readFileSync(record, "utf8")),
-          pid: 2_147_483_646,
-        }),
-      );
+      AuthoredLock.abandon(ttsxLock(produced));
 
       // 2. Each shared wait sets the held listener aside until the loop turns.
       const waits: [string, () => void][] = [
-        ["plugin build lock sleep", () => PluginBuildLockProtocol.sleepSync(1)],
+        ["pause of a lock wait", () => createLockPause()(1)],
+        ["plain sleep", () => HeldTerminationSignals.sleep(1)],
         [
           "runtime build admission",
           () => assert.equal(RuntimeBuildAdmission.enter(produced), "retry"),
@@ -99,7 +91,7 @@ export async function test_synchronous_waits_yield_held_termination_signals(): P
         }
       }
     } finally {
-      releaseDependencyBuildLock(lockDir, lease);
+      ttsxLock(lockDir).release(lease);
     }
   } finally {
     fs.rmSync(root, { recursive: true, force: true });

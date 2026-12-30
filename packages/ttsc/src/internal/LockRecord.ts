@@ -2,7 +2,10 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
-import { HeldTerminationSignals } from "./HeldTerminationSignals";
+import type { LockFiles } from "../system/lock/LockFiles";
+import { isMissingPathError } from "../system/path/isMissingPathError";
+import { HeldTerminationSignals } from "../system/process/HeldTerminationSignals";
+import { ProcessIdentity } from "../system/process/ProcessIdentity";
 
 /**
  * The records a lock generation, an observer or a reader keeps in its
@@ -17,7 +20,7 @@ import { HeldTerminationSignals } from "./HeldTerminationSignals";
  * nothing.
  *
  * @evidence contracts/common.md#principled-implementation Publication follows a complete write, so lost contents can only come from a crash between the write and its flush, which also ended the writer.
- * @evidence contracts/common.md#clear-and-simple-design The plugin and the dependency lock use the same two record names, so one namespace answers for both.
+ * @evidence contracts/common.md#clear-and-simple-design Every directory lock and every reader of a plugin binary uses the same two record names, so one namespace answers for all.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Only lost contents count; every other unusable record keeps its owner.
  * @evidence contracts/common.md#meaningful-documentation The prose states how the contents are lost and why that is proof.
  * @evidence contracts/portability.md#os-neutral-implementation Both ways in which native filesystems present unwritten contents are recognized, without asking for the platform.
@@ -26,6 +29,12 @@ import { HeldTerminationSignals } from "./HeldTerminationSignals";
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The operations hold a descriptor only while they read.
  */
 export namespace LockRecord {
+  /** File inside a generation that holds its id. */
+  export const GENERATION = "generation";
+
+  /** File inside a generation, an observer or a reader naming its process. */
+  export const OWNER = "owner.json";
+
   /**
    * The generation id recorded in `directory`, or `null` when it is missing,
    * unreadable or malformed.
@@ -43,17 +52,20 @@ export namespace LockRecord {
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work A generation directory can move between calls, so an earlier read cannot answer a later one.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The descriptor is closed before the function returns.
    */
-  export function generation(directory: string): string | null {
+  export function generation(
+    directory: string,
+    files: LockFiles = fs,
+  ): string | null {
     let descriptor: number;
     try {
-      descriptor = fs.openSync(path.join(directory, "generation"), "r");
+      descriptor = files.openSync(path.join(directory, GENERATION), "r");
     } catch {
       return null;
     }
     try {
-      const text = fs.readFileSync(descriptor, "utf8");
+      const text = files.readFileSync(descriptor, "utf8");
       if (EMPTIED.test(text)) {
-        const { ino, mtimeNs } = fs.fstatSync(descriptor, { bigint: true });
+        const { ino, mtimeNs } = files.fstatSync(descriptor, { bigint: true });
         return crypto
           .createHash("sha256")
           .update(`${ino}:${mtimeNs}`)
@@ -61,51 +73,62 @@ export namespace LockRecord {
           .slice(0, 32);
       }
       const id = text.trim();
-      return /^[0-9a-f]{32}$/.test(id) ? id : null;
+      return isGeneration(id) ? id : null;
     } catch {
       return null;
     } finally {
-      fs.closeSync(descriptor);
+      files.closeSync(descriptor);
     }
   }
 
   /**
-   * Confirm the current generation before retiring a lock (#3387, #3468). A
-   * read can straddle a replacement. Retry immediately, then allow the plugin
-   * lock's contention window. Return null only for a missing directory.
+   * Whether a value is spelled as the id of a generation: 32 lowercase
+   * hexadecimal digits.
    *
+   * @evidence contracts/common.md#principled-implementation The id is part of paths, so nothing but the digits a lock writes may pass.
+   * @evidence contracts/common.md#clear-and-simple-design One pattern serves the ids of files, of records and of callers.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Another value is no id, also when it is close to one.
+   * @evidence contracts/common.md#meaningful-documentation The summary states the spelling.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation The digits mean the same on every system.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms One pattern over at most 33 characters.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The test is cheaper than any memory of it.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Nothing is retained.
+   */
+  export function isGeneration(value: unknown): value is string {
+    return typeof value === "string" && /^[0-9a-f]{32}$/.test(value);
+  }
+
+  /**
+   * Confirm the current generation before retiring a lock (#3387, #3468). A
+   * read can straddle a replacement. Retry immediately, then for a tenth of a
+   * second. Return null only for a missing directory.
+   *
+   * @param label The kind of lock, for the error.
    * @evidence contracts/common.md#principled-implementation Only a missing path or a usable id settles the question. Persistent uncertainty throws before any rename.
-   * @evidence contracts/common.md#clear-and-simple-design Both lock protocols use the same confirmation and choose their own diagnostic label.
+   * @evidence contracts/common.md#clear-and-simple-design Every lock uses the same confirmation and states only its name for the error.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Time alone never authorizes a rename.
    * @evidence contracts/common.md#meaningful-documentation The summary distinguishes disappearance from a read failure.
    * @evidence contracts/portability.md#os-neutral-implementation Node reports missing paths and missing ancestors. The shared wait yields held termination signals.
    * @evidence contracts/performance.md#efficient-algorithms A readable id costs one read. The existing inspection policy permits twenty more reads, the first immediate and the rest five milliseconds apart.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each read concerns a replaceable directory.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources Each read closes its descriptor. Only contention allocates a wait cell and the call retains nothing.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Each read closes its descriptor, and the call retains nothing.
    */
   export function current(
     directory: string,
-    kind: "plugin" | "dependency",
-    look: (directory: string) => string | null = generation,
+    label: string,
+    files: LockFiles = fs,
   ): string | null {
-    let cell: Int32Array | undefined;
     for (let attempt = 0; ; ++attempt) {
-      const id = look(directory);
+      const id = generation(directory, files);
       if (id !== null) return id;
       try {
-        fs.statSync(directory);
+        files.statSync(directory);
       } catch (error) {
-        const code = (error as NodeJS.ErrnoException).code;
-        if (code === "ENOENT" || code === "ENOTDIR") return null;
+        if (isMissingPathError(error)) return null;
       }
       if (attempt === UNREADABLE_LOOKS)
-        throw new Error(
-          `ttsc ${kind} build lock has no valid generation: ${directory}`,
-        );
-      if (attempt !== 0) {
-        cell ??= new Int32Array(new SharedArrayBuffer(4));
-        HeldTerminationSignals.wait(cell, 0, 0, 5);
-      }
+        throw new Error(`${label} has no valid generation: ${directory}`);
+      if (attempt !== 0) HeldTerminationSignals.sleep(5);
     }
   }
 
@@ -122,9 +145,9 @@ export namespace LockRecord {
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work The directory can change hands between calls.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The synchronous reads retain nothing.
    */
-  export function lost(directory: string): boolean {
-    return ["generation", "owner.json"].some((name) =>
-      emptied(path.join(directory, name)),
+  export function lost(directory: string, files: LockFiles = fs): boolean {
+    return [GENERATION, OWNER].some((name) =>
+      emptied(path.join(directory, name), files),
     );
   }
 
@@ -140,16 +163,119 @@ export namespace LockRecord {
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work The file can change between calls.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The synchronous read retains nothing.
    */
-  export function emptied(file: string): boolean {
+  export function emptied(file: string, files: LockFiles = fs): boolean {
     try {
-      return EMPTIED.test(fs.readFileSync(file, "utf8"));
+      return EMPTIED.test(files.readFileSync(file, "utf8"));
     } catch {
       return false;
     }
+  }
+
+  /**
+   * What a holder, an observer or a reader wrote about itself. An observer and
+   * a reader state their process alone.
+   *
+   * @evidence contracts/common.md#principled-implementation The process decides who may be asked about an end, and the generation decides which lock the record speaks for.
+   * @evidence contracts/common.md#clear-and-simple-design One form serves the three kinds of records, because they differ only in what they leave out.
+   * @evidenceExclude contracts/common.md#prohibited-implementation-shortcuts A type runs nothing.
+   * @evidence contracts/common.md#meaningful-documentation Each member states its meaning and who omits it.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation The identity owns what depends on the system.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms A type runs nothing.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work A type runs nothing.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources A type holds nothing.
+   */
+  export interface IOwner extends ProcessIdentity.IOwner {
+    /** The generation that the holder took. */
+    generation?: string;
+
+    /** What the holder writes once its work ended; older holders omit it. */
+    completionNonce?: string;
+
+    /** Whether the system frees the holder's file with it (`LockHolder`). */
+    held: boolean;
+
+    /** When the holder took the generation, for messages alone. */
+    startedAt?: string;
+  }
+
+  /**
+   * The owner recorded in `directory`, or `null` when no readable record names
+   * a process there. That does not prove the process ended.
+   *
+   * @evidence contracts/common.md#principled-implementation A record without a usable process answers nothing, and a malformed id is left out instead of being compared.
+   * @evidence contracts/common.md#clear-and-simple-design One reader serves held generations, tombstones, observers and readers of a binary.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Every failure is the same `null`, which each caller takes for an owner that may live.
+   * @evidence contracts/common.md#meaningful-documentation The summary states what `null` does not prove.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation The record is text, and `ProcessIdentity` owns the identity.
+   * @evidence contracts/performance.md#efficient-algorithms One small read and one parse.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The directory can change hands between calls.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The synchronous read retains nothing.
+   */
+  export function owner(
+    directory: string,
+    files: LockFiles = fs,
+  ): IOwner | null {
+    try {
+      const record = JSON.parse(
+        files.readFileSync(path.join(directory, OWNER), "utf8"),
+      ) as Record<string, unknown>;
+      const identity = ProcessIdentity.read(record);
+      if (identity === null) return null;
+      return {
+        ...identity,
+        ...(isGeneration(record.generation)
+          ? { generation: record.generation }
+          : {}),
+        ...(isGeneration(record.completionNonce)
+          ? { completionNonce: record.completionNonce }
+          : {}),
+        held: record.held === true,
+        ...(typeof record.startedAt === "string"
+          ? { startedAt: record.startedAt }
+          : {}),
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Whether the process recorded in `directory` can be given up where its
+   * record only protects history or a payload (`ProcessIdentity.expired`).
+   *
+   * @evidence contracts/common.md#principled-implementation The age of the record's own file decides for a process that nobody here can ask.
+   * @evidence contracts/common.md#clear-and-simple-design The place of the record's file is known here, so no caller builds it.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts The rule itself stays with `ProcessIdentity`.
+   * @evidence contracts/common.md#meaningful-documentation The summary states where the answer may be used.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation `ProcessIdentity` owns what depends on the system.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms One question to the shared rule.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work A process can end between calls.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Nothing is retained.
+   */
+  export function expired(owner: IOwner, directory: string): boolean {
+    return ProcessIdentity.expired(owner, path.join(directory, OWNER));
+  }
+
+  /**
+   * Name an owner for a message.
+   *
+   * @evidence contracts/common.md#principled-implementation A person finds the process by its id, its host and its start.
+   * @evidence contracts/common.md#clear-and-simple-design One text serves every message about a lock.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A missing start is left out.
+   * @evidenceExclude contracts/common.md#meaningful-documentation The summary states the whole purpose.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation The text repeats the record.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms One short text.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work One short text.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Nothing is retained.
+   */
+  export function describe(owner: IOwner): string {
+    const started =
+      owner.startedAt === undefined ? "" : ` started at ${owner.startedAt}`;
+    return `pid ${owner.pid} on ${owner.hostname}${started}`;
   }
 }
 
 const EMPTIED = /^\0*$/;
 
-/** The plugin lock's inspection budget also applies at release (#3387). */
+/** Looks after the first one, for a look and for a release alike (#3387). */
 const UNREADABLE_LOOKS = 20;

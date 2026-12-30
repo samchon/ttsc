@@ -23,6 +23,8 @@ import { AuthoredCompiler } from "../../internal/AuthoredCompiler";
  * 2. Fail each stage by its status, by a signal and by a refused start.
  * 3. Join the inputs of a check and a transform that agree, that differ because a
  *    file moved between them, and that the check did not report.
+ * 4. Tell the project's identity only to a program that asks for it, and accept a
+ *    later proof of an input only while no stage read it without one.
  *
  * @evidence contracts/testing.md#behavioral-verification The production transform runs whole; the plugin load and the programs are supplied and record each request.
  * @evidence contracts/testing.md#independent-expectations The programs of each row follow from the authored plugins. Fingerprints are SHA-256 over bytes this test wrote.
@@ -362,8 +364,8 @@ export function test_in_memory_transform_runs_each_stage_once_and_keeps_every_pr
     hostInputRealpaths: { [rules]: rules },
     hostInputs: [rules],
   };
-  const join = (check: ITtscLoadedNativePlugin, during?: () => void) =>
-    transform([check, compile], {
+  const join = (checks: ITtscLoadedNativePlugin[], during?: () => void) =>
+    transform([...checks, compile], {
       "compile transform": {
         during,
         envelope: {
@@ -374,7 +376,7 @@ export function test_in_memory_transform_runs_each_stage_once_and_keeps_every_pr
       },
       "lint check": { envelope: proven },
     });
-  const stands = join(reads);
+  const stands = join([reads]);
   assert.deepEqual(
     { ...stands.environmentInputs },
     { MODE: "check", TARGET: null },
@@ -386,15 +388,28 @@ export function test_in_memory_transform_runs_each_stage_once_and_keeps_every_pr
   assert.deepEqual(Object.keys(stands.hostInputProofFailures ?? {}), [rules]);
   assert.equal(stands.observationsComplete, undefined);
 
-  const moves = join(reads, () => fs.writeFileSync(rules, '{"strict":1}'));
+  const moves = join([reads], () => fs.writeFileSync(rules, '{"strict":1}'));
   assert.ok(moves.hostInputs!.includes(rules), "it is an input still");
   assert.equal(moves.hostInputHashes![rules], undefined);
   assert.equal(moves.hostInputProofFailures, undefined, "nothing excuses it");
 
   // A check that reports no input leaves the view of its sources unproved.
-  const silent = join(lint);
+  const silent = join([lint]);
   assert.equal(silent.graph?.compilationSnapshot, undefined);
   assert.deepEqual({ ...silent.environmentInputs }, { TARGET: null });
+  // So does one of two, whichever comes first.
+  for (const checks of [
+    [reads, audit],
+    [audit, reads],
+  ]) {
+    const partial = join(checks);
+    assert.deepEqual(log, [
+      ...checks.map(({ name }) => `${name} check`),
+      "compile transform",
+    ]);
+    assert.deepEqual(partial.graph?.inputHashes, graph.inputHashes);
+    assert.equal(partial.graph?.compilationSnapshot, undefined);
+  }
   assert.equal(
     transform([lint], { "lint check": { status: 3 } }).observationsComplete,
     false,
@@ -457,5 +472,41 @@ export function test_in_memory_transform_runs_each_stage_once_and_keeps_every_pr
       );
     });
   }
+
+  // 4.
+  transform(
+    [{ ...lint, capabilities: { projectContextArgs: true } }, compile],
+    {},
+    { pluginConfigDir: at("src") },
+  );
+  const [asks, silentOne] = requests.map((request) =>
+    option(request, "--project-context-json="),
+  );
+  assert.equal(JSON.parse(asks!).pluginConfigOrigin, at("src"));
+  assert.equal(silentOne, undefined);
+
+  const proof = {
+    hostInputHashes: { [rules]: digest(fs.readFileSync(rules, "utf8")) },
+    hostInputRealpaths: { [rules]: rules },
+    hostInputs: [rules],
+  };
+  const unread = { hostInputHashes: {}, hostInputRealpaths: {} };
+  for (const [name, declared, expected] of [
+    ["the check did not read it", [], proof.hostInputHashes[rules]],
+    ["the check read it without a proof", [rules], undefined],
+  ] as const)
+    ledger.row(`an input the load left to a later stage: ${name}`, () => {
+      const answer = transform(
+        [reads, compile],
+        {
+          "compile transform": { envelope: proof },
+          "lint check": { envelope: { ...unread, hostInputs: declared } },
+        },
+        {},
+        { deferredHostInputs: [rules], hostInputs: [rules] },
+      );
+      assert.ok(answer.hostInputs!.includes(rules));
+      assert.equal(answer.hostInputHashes![rules], expected);
+    });
   ledger.throwIfFailed("In-memory transforms ran or answered wrongly");
 }

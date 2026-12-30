@@ -1,13 +1,18 @@
 import type {
   BinaryExpression,
+  BindingElement,
   Block,
   ConditionalExpression,
   Expression,
   ForInitializer,
   Identifier,
+  ImportAttributes,
   JSDocTypeLiteral,
   ModifierLike,
+  ModuleBody,
+  ModuleDeclaration,
   Node,
+  ObjectLiteralElement,
   SourceFile,
   Statement,
   TypeNode,
@@ -90,6 +95,7 @@ export class TsPrinter {
   private memo_?: {
     containsClosingOpener: Map<object, boolean>;
     endsWithTypeAssertion: Map<Expression, boolean>;
+    exposesIn: Map<Expression, boolean>;
     hasOpenLess: Map<Expression, boolean>;
     literalKindOfBinaryPlus: Map<Expression, string | undefined>;
     startsWithOpener: Map<Expression, boolean>;
@@ -180,6 +186,7 @@ export class TsPrinter {
     this.memo_ = {
       containsClosingOpener: new Map(),
       endsWithTypeAssertion: new Map(),
+      exposesIn: new Map(),
       hasOpenLess: new Map(),
       literalKindOfBinaryPlus: new Map(),
       startsWithOpener: new Map(),
@@ -510,6 +517,27 @@ export class TsPrinter {
     );
   }
 
+  /**
+   * The name of a module declaration and what follows it. A declaration as the
+   * body of another one continues its name: `namespace A.B { ... }`.
+   */
+  private moduleName(node: ModuleDeclaration): Doc {
+    const body: ModuleBody | undefined = node.body;
+    return concat([
+      this.emit(node.name),
+      body === undefined
+        ? ";"
+        : body.kind === "ModuleDeclaration"
+          ? concat([".", this.withComments(body, this.moduleName(body))])
+          : concat([" ", this.emit(body)]),
+    ]);
+  }
+
+  /** The `with { ... }` behind the module specifier of an import or export. */
+  private attributes(attributes: ImportAttributes | undefined): Doc {
+    return attributes ? concat([" ", this.emit(attributes)]) : "";
+  }
+
   private optType(type: Node | undefined): Doc {
     return type ? concat([": ", this.emit(type)]) : "";
   }
@@ -622,7 +650,9 @@ export class TsPrinter {
       case "ObjectLiteralExpression":
         return this.delim(
           "{",
-          node.properties.map((p) => this.emit(p, assignmentTarget)),
+          node.properties.map((_, index) =>
+            this.objectLiteralElement(node.properties, index, assignmentTarget),
+          ),
           "}",
           {
             space: true,
@@ -843,7 +873,11 @@ export class TsPrinter {
           "]",
         ]);
       case "TypeQueryNode":
-        return concat(["typeof ", this.emit(node.exprName)]);
+        return concat([
+          "typeof ",
+          this.emit(node.exprName),
+          this.typeArguments(node.typeArguments),
+        ]);
       case "ExpressionWithTypeArguments":
         // heritage clauses take a LeftHandSideExpression: `class A extends
         // (X || Y) {}` does not parse without the parentheses, and a bare comma
@@ -1097,6 +1131,7 @@ export class TsPrinter {
             ? concat([this.emit(node.importClause), " from "])
             : "",
           this.emit(node.moduleSpecifier),
+          this.attributes(node.attributes),
           ";",
         ]);
       case "ImportClause": {
@@ -1137,6 +1172,7 @@ export class TsPrinter {
           node.moduleSpecifier
             ? concat([" from ", this.emit(node.moduleSpecifier)])
             : "",
+          this.attributes(node.attributes),
           ";",
         ]);
       case "NamedExports":
@@ -1333,8 +1369,7 @@ export class TsPrinter {
             : node.flags === NodeFlags.Namespace
               ? "namespace "
               : "module ",
-          this.emit(node.name),
-          node.body ? concat([" ", this.emit(node.body)]) : ";",
+          this.moduleName(node),
         ]);
       case "ModuleBlock":
         return this.statementBlock(node.statements.map((s) => this.emit(s)));
@@ -1585,7 +1620,9 @@ export class TsPrinter {
       case "ObjectBindingPattern":
         return this.delim(
           "{",
-          node.elements.map((e) => this.emit(e)),
+          node.elements.map((_, index) =>
+            this.objectBindingElement(node.elements, index),
+          ),
           "}",
           {
             space: true,
@@ -1927,10 +1964,7 @@ export class TsPrinter {
             ? concat([this.emit(node.importClause), " from "])
             : "",
           this.emit(node.moduleSpecifier),
-          // `@import { a } from "m" with { type: "json" }` — the same trailing
-          // form an import declaration uses, which is why the attributes node
-          // emits itself here rather than being unwrapped.
-          node.attributes ? concat([" ", this.emit(node.attributes)]) : "",
+          this.attributes(node.attributes),
           this.jsDocComment(node.comment),
         ]);
       case "JSDocTemplateTag":
@@ -2198,7 +2232,9 @@ export class TsPrinter {
    * Whether the printed expression ends with an `as` or `satisfies` type.
    *
    * The walk follows the operand slots the printer writes last and without a
-   * delimiter, and skips an operand it parenthesizes.
+   * delimiter, and skips an operand it parenthesizes. A unary operator
+   * parenthesizes an assertion, and a conditional or a `yield` stands in
+   * parentheses of its own wherever this is asked.
    */
   private endsWithTypeAssertion(expression: Expression): boolean {
     expression = this.skipPartiallyEmittedExpressions(expression);
@@ -2219,33 +2255,6 @@ export class TsPrinter {
             false,
             expression.left,
           ) && this.endsWithTypeAssertion(expression.right);
-        break;
-      case "PrefixUnaryExpression":
-        result =
-          this.isUnaryExpression(expression.operand) &&
-          this.endsWithTypeAssertion(expression.operand);
-        break;
-      case "AwaitExpression":
-      case "TypeOfExpression":
-      case "VoidExpression":
-      case "DeleteExpression":
-      case "TypeAssertion":
-        result =
-          this.isUnaryExpression(expression.expression) &&
-          this.endsWithTypeAssertion(expression.expression);
-        break;
-      case "ConditionalExpression":
-        result =
-          this.expressionPrecedence(expression.whenFalse) >
-            ExpressionPrecedence.Comma &&
-          this.endsWithTypeAssertion(expression.whenFalse);
-        break;
-      case "YieldExpression":
-        result =
-          expression.expression !== undefined &&
-          this.expressionPrecedence(expression.expression) >
-            ExpressionPrecedence.Comma &&
-          this.endsWithTypeAssertion(expression.expression);
         break;
       default:
         result = false;
@@ -2457,27 +2466,17 @@ export class TsPrinter {
     }
   }
 
+  /**
+   * Associativity of a right operand whose precedence equals its operator's.
+   * Only a binary expression, an arrow, a comma list or an assertion can share
+   * a precedence with a binary operator.
+   */
   private expressionAssociativity(expression: Expression): Associativity {
-    expression = this.skipPartiallyEmittedExpressions(expression);
-    switch (expression.kind) {
-      case "NewExpression":
-        return expression.arguments === undefined
-          ? Associativity.Right
-          : Associativity.Left;
-      case "PrefixUnaryExpression":
-      case "TypeOfExpression":
-      case "VoidExpression":
-      case "DeleteExpression":
-      case "AwaitExpression":
-      case "ConditionalExpression":
-      case "YieldExpression":
-      case "ArrowFunction":
-        return Associativity.Right;
-      case "BinaryExpression":
-        return this.binaryOperatorAssociativity(expression.operator);
-      default:
-        return Associativity.Left;
-    }
+    return expression.kind === "BinaryExpression"
+      ? this.binaryOperatorAssociativity(expression.operator)
+      : expression.kind === "ArrowFunction"
+        ? Associativity.Right
+        : Associativity.Left;
   }
 
   private binaryOperatorPrecedence(operator: SyntaxKind): ExpressionPrecedence {
@@ -2864,15 +2863,6 @@ export class TsPrinter {
   }
 
   /**
-   * Whether the printed expression holds an `in` operator that no bracket,
-   * parenthesis or other delimiter encloses, so a `for` header would read it as
-   * the start of `for...in`.
-   */
-  private exposesIn(expression: Expression): boolean {
-    return this.exposes(expression, (op) => op === SyntaxKind.InKeyword, true);
-  }
-
-  /**
    * Whether anywhere in the printed subtree a `>`, `>>` or `>>>` operator is
    * followed by `(` or a template.
    *
@@ -2931,7 +2921,13 @@ export class TsPrinter {
     );
   }
 
-  /** Whether the printed text of the expression opens with `(` or a template. */
+  /**
+   * Whether the printed text of the expression opens with `(` or a template.
+   *
+   * It is asked of a right operand of `>` that keeps no parentheses, and of the
+   * leftmost nodes of that operand, so an arrow, a conditional, a comma list
+   * and an assertion never arrive here.
+   */
   private startsWithOpener(expression: Expression): boolean {
     expression = this.skipPartiallyEmittedExpressions(expression);
     const cache = this.memo_?.startsWithOpener;
@@ -2944,16 +2940,6 @@ export class TsPrinter {
       case "NoSubstitutionTemplateLiteral":
         result = true;
         break;
-      case "ArrowFunction":
-        result =
-          (expression.modifiers?.length ?? 0) === 0 &&
-          (expression.typeParameters?.length ?? 0) === 0;
-        break;
-      case "CommaListExpression":
-        result =
-          expression.elements.length !== 0 &&
-          this.startsWithOpener(expression.elements[0]!);
-        break;
       case "BinaryExpression":
         result =
           this.binaryOperandNeedsParentheses(
@@ -2963,20 +2949,6 @@ export class TsPrinter {
             undefined,
             expression.right,
           ) || this.startsWithOpener(expression.left);
-        break;
-      case "ConditionalExpression":
-        result =
-          this.expressionPrecedence(expression.condition) <=
-            ExpressionPrecedence.Conditional ||
-          this.endsWithTypeAssertion(expression.condition) ||
-          this.startsWithOpener(expression.condition);
-        break;
-      case "AsExpression":
-      case "SatisfiesExpression":
-        result =
-          this.expressionPrecedence(expression.expression) <
-            ExpressionPrecedence.Relational ||
-          this.startsWithOpener(expression.expression);
         break;
       case "PostfixUnaryExpression":
         result =
@@ -3037,6 +3009,12 @@ export class TsPrinter {
       result =
         this.expressionPrecedence(expression.whenFalse) >
           ExpressionPrecedence.Comma && this.hasOpenLess(expression.whenFalse);
+    } else if (expression.kind === "YieldExpression") {
+      result =
+        expression.expression !== undefined &&
+        this.expressionPrecedence(expression.expression) >
+          ExpressionPrecedence.Comma &&
+        this.hasOpenLess(expression.expression);
     } else if (expression.kind === "ArrowFunction") {
       result =
         expression.body.kind !== "Block" &&
@@ -3096,11 +3074,138 @@ export class TsPrinter {
                   this.parenthesizedExpression(element.expression),
                 ]),
               )
-            : this.parenthesizedExpression(element);
+            : this.closedLess(element, assignmentTarget);
         }
       }
       return this.expressionForDisallowedComma(element, assignmentTarget);
     });
+  }
+
+  /**
+   * Parenthesize an expression that leaves a `<` open. The default of a
+   * destructuring target takes the parentheses alone, because the grammar
+   * refuses a parenthesized target that carries one.
+   */
+  private closedLess(expression: Expression, assignmentTarget: boolean): Doc {
+    if (assignmentTarget) {
+      if (expression.kind === "PartiallyEmittedExpression")
+        return this.withComments(
+          expression,
+          this.closedLess(expression.expression, assignmentTarget),
+        );
+      if (
+        expression.kind === "BinaryExpression" &&
+        expression.operator === SyntaxKind.EqualsToken
+      )
+        return this.withComments(
+          expression,
+          concat([
+            this.emit(expression.left, true),
+            " = ",
+            this.parenthesizedExpression(expression.right),
+          ]),
+        );
+    }
+    return this.parenthesizedExpression(expression);
+  }
+
+  /**
+   * Emit one member of an object literal, parenthesizing a value that leaves a
+   * `<` open when a later name closes it.
+   */
+  private objectLiteralElement(
+    properties: readonly ObjectLiteralElement[],
+    index: number,
+    assignmentTarget: boolean,
+  ): Doc {
+    const property: ObjectLiteralElement = properties[index]!;
+    const value: Expression | undefined =
+      property.kind === "PropertyAssignment"
+        ? property.initializer
+        : property.kind === "ShorthandPropertyAssignment"
+          ? property.objectAssignmentInitializer
+          : property.kind === "SpreadAssignment"
+            ? property.expression
+            : undefined;
+    if (
+      value === undefined ||
+      !this.hasOpenLess(value) ||
+      !this.laterNameClosesTypeList(properties, index)
+    )
+      return this.emit(property, assignmentTarget);
+    return this.withComments(
+      property,
+      concat([
+        property.kind === "PropertyAssignment"
+          ? concat([this.emit(property.name), ": "])
+          : property.kind === "ShorthandPropertyAssignment"
+            ? concat([this.emit(property.name), " = "])
+            : "...",
+        this.closedLess(value, assignmentTarget),
+      ]),
+    );
+  }
+
+  /** The same for one element of an object binding pattern. */
+  private objectBindingElement(
+    elements: readonly BindingElement[],
+    index: number,
+  ): Doc {
+    const element: BindingElement = elements[index]!;
+    return element.initializer !== undefined &&
+      this.hasOpenLess(element.initializer) &&
+      this.laterNameClosesTypeList(elements, index)
+      ? this.withComments(
+          element,
+          concat([
+            element.propertyName
+              ? concat([this.emit(element.propertyName), ": "])
+              : "",
+            this.emit(element.name),
+            " = ",
+            this.parenthesizedExpression(element.initializer),
+          ]),
+        )
+      : this.emit(element);
+  }
+
+  /**
+   * Whether a computed name after `index` closes a type list that a `<` before
+   * it opened.
+   *
+   * TypeScript reads `{ x: a < b, [c > (d)]: 1 }` as the call `a<b, [c>(d)`,
+   * because its type parser recovers from the missing `]`. Only shorthand names
+   * can stand between, since any other member holds a token that ends the
+   * list.
+   */
+  private laterNameClosesTypeList(
+    members: readonly (ObjectLiteralElement | BindingElement)[],
+    index: number,
+  ): boolean {
+    for (let next: number = index + 1; next < members.length; ++next) {
+      const member = members[next]!;
+      if (
+        member.kind === "ShorthandPropertyAssignment"
+          ? member.objectAssignmentInitializer === undefined
+          : member.kind === "BindingElement" &&
+            member.propertyName === undefined &&
+            member.initializer === undefined &&
+            member.dotDotDotToken === undefined &&
+            member.name.kind === "Identifier"
+      )
+        continue;
+      const name: Node | undefined =
+        member.kind === "BindingElement"
+          ? member.propertyName
+          : member.kind === "SpreadAssignment"
+            ? undefined
+            : member.name;
+      return (
+        name?.kind === "ComputedPropertyName" &&
+        this.containsClosingOpener(name)
+      );
+    }
+    return false;
   }
 
   /**
@@ -3118,30 +3223,33 @@ export class TsPrinter {
   }
 
   /**
-   * The walk behind {@link exposesIn}: whether an operator selected by `hit`
-   * sits in the printed expression with no delimiter around it.
+   * Whether the printed expression holds an `in` operator that no parenthesis
+   * or other delimiter encloses, so a `for` header would read it as the start
+   * of `for...in`.
    *
    * The walk follows the operand positions the printer writes without a
    * delimiter and skips an operand it parenthesizes. The consequent of a
    * conditional is not followed, because that slot admits `in`. Array literal
-   * elements are followed only when `crossArrays` is set.
+   * elements are followed, because the TypeScript parser keeps the no-`in`
+   * context inside their brackets, although ECMAScript lifts it there.
    */
-  private exposes(
-    expression: Expression,
-    hit: (operator: SyntaxKind) => boolean,
-    crossArrays: boolean,
-  ): boolean {
-    const next = (child: Expression): boolean =>
-      this.exposes(child, hit, crossArrays);
+  private exposesIn(expression: Expression): boolean {
+    const next = (child: Expression): boolean => this.exposesIn(child);
     expression = this.skipPartiallyEmittedExpressions(expression);
+    const cache = this.memo_?.exposesIn;
+    const cached = cache?.get(expression);
+    if (cached !== undefined) return cached;
+    let result: boolean;
     switch (expression.kind) {
       case "BinaryExpression":
-        return (
-          hit(expression.operator) ||
+        result =
+          expression.operator === SyntaxKind.InKeyword ||
           (!this.binaryOperandNeedsParentheses(
             expression.operator,
             expression.left,
             true,
+            undefined,
+            expression.right,
           ) &&
             next(expression.left)) ||
           (!this.binaryOperandNeedsParentheses(
@@ -3150,98 +3258,93 @@ export class TsPrinter {
             false,
             expression.left,
           ) &&
-            next(expression.right))
-        );
+            next(expression.right));
+        break;
       case "ConditionalExpression":
-        return (
+        result =
           (this.expressionPrecedence(expression.condition) >
             ExpressionPrecedence.Conditional &&
             next(expression.condition)) ||
           (this.expressionPrecedence(expression.whenFalse) >
             ExpressionPrecedence.Comma &&
-            next(expression.whenFalse))
-        );
+            next(expression.whenFalse));
+        break;
       case "CommaListExpression":
-        return expression.elements.some((element) => next(element));
       case "ArrayLiteralExpression":
-        // The TypeScript parser keeps the no-`in` context inside brackets of
-        // an array literal, although ECMAScript lifts it there.
-        return (
-          crossArrays && expression.elements.some((element) => next(element))
-        );
+        result = expression.elements.some((element) => next(element));
+        break;
       case "SpreadElement":
-        return next(expression.expression);
+        result = next(expression.expression);
+        break;
       case "PropertyAccessExpression":
       case "ElementAccessExpression":
       case "CallExpression":
       case "NonNullExpression":
-        return (
+        result =
           !this.leftSideNeedsParentheses(expression.expression, false) &&
-          next(expression.expression)
-        );
+          next(expression.expression);
+        break;
       case "PropertyAccessChain":
       case "ElementAccessChain":
       case "CallChain":
       case "NonNullChain":
-        return (
+        result =
           !this.leftSideNeedsParentheses(expression.expression, true) &&
-          next(expression.expression)
-        );
+          next(expression.expression);
+        break;
       case "TaggedTemplateExpression":
-        return (
+        result =
           !this.leftSideNeedsParentheses(expression.tag, false) &&
-          next(expression.tag)
-        );
+          next(expression.tag);
+        break;
       case "PostfixUnaryExpression":
-        return (
+        result =
           this.isLeftHandSideExpression(expression.operand) &&
-          next(expression.operand)
-        );
+          next(expression.operand);
+        break;
       case "NewExpression":
-        return (
+        result =
           !this.newExpressionTargetNeedsParentheses(expression.expression) &&
-          next(expression.expression)
-        );
+          next(expression.expression);
+        break;
       case "ArrowFunction":
-        return (
+        result =
           expression.body.kind !== "Block" &&
           !this.expressionNeedsConciseBodyParentheses(expression.body) &&
-          next(expression.body)
-        );
+          next(expression.body);
+        break;
       case "YieldExpression":
-        return (
+        result =
           expression.expression !== undefined &&
           this.expressionPrecedence(expression.expression) >
             ExpressionPrecedence.Comma &&
-          next(expression.expression)
-        );
+          next(expression.expression);
+        break;
       case "AsExpression":
       case "SatisfiesExpression":
-        return (
+        result =
           this.expressionPrecedence(expression.expression) >=
-            ExpressionPrecedence.Relational && next(expression.expression)
-        );
+            ExpressionPrecedence.Relational && next(expression.expression);
+        break;
       case "PrefixUnaryExpression":
       case "AwaitExpression":
       case "TypeOfExpression":
       case "VoidExpression":
       case "DeleteExpression":
-      case "TypeAssertion":
-        return (
-          this.isUnaryExpression(
-            expression.kind === "PrefixUnaryExpression"
-              ? expression.operand
-              : expression.expression,
-          ) &&
-          next(
-            expression.kind === "PrefixUnaryExpression"
-              ? expression.operand
-              : expression.expression,
-          )
-        );
+      case "TypeAssertion": {
+        const operand =
+          expression.kind === "PrefixUnaryExpression"
+            ? expression.operand
+            : expression.expression;
+        result = this.isUnaryExpression(operand) && next(operand);
+        break;
+      }
       default:
-        return false;
+        result = false;
+        break;
     }
+    cache?.set(expression, result);
+    return result;
   }
 
   /**
@@ -3258,35 +3361,26 @@ export class TsPrinter {
       : this.emit(expression);
   }
 
+  /** The caller parenthesizes a chain, so no optional form arrives here. */
   private decoratorExposesElementAccess(expression: Expression): boolean {
     expression = this.skipPartiallyEmittedExpressions(expression);
     let receiver: Expression;
-    let optionalChain: boolean;
     switch (expression.kind) {
       case "ElementAccessExpression":
-      case "ElementAccessChain":
         return true;
       case "PropertyAccessExpression":
       case "NonNullExpression":
       case "CallExpression":
         receiver = expression.expression;
-        optionalChain = false;
-        break;
-      case "PropertyAccessChain":
-      case "NonNullChain":
-      case "CallChain":
-        receiver = expression.expression;
-        optionalChain = true;
         break;
       case "TaggedTemplateExpression":
         receiver = expression.tag;
-        optionalChain = false;
         break;
       default:
         return false;
     }
     return (
-      !this.leftSideNeedsParentheses(receiver, optionalChain) &&
+      !this.leftSideNeedsParentheses(receiver, false) &&
       this.decoratorExposesElementAccess(receiver)
     );
   }
@@ -3378,7 +3472,7 @@ export class TsPrinter {
       comment.kind === SyntaxKind.SingleLineCommentTrivia ||
       comment.hasLeadingNewLine === true ||
       comment.hasTrailingNewLine === true ||
-      /[\r\n]/.test(comment.text)
+      /[\r\n\u2028\u2029]/.test(comment.text)
     );
   }
 
@@ -3527,13 +3621,15 @@ const templateText = (node: { text: string; rawText?: string }): string =>
  * raw template line terminators to LF; a lone LF is legal template text and
  * stays literal.
  */
+const NEEDS_TEMPLATE_ESCAPE = /[\\`\r]|\$\{/;
+const TEMPLATE_ESCAPE = /\\|`|\$\{|\r\n?/g;
+
 const escapeTemplateText = (text: string): string =>
-  text
-    .replace(/\\/g, "\\\\")
-    .replace(/`/g, "\\`")
-    .replace(/\$\{/g, "\\${")
-    .replace(/\r\n/g, "\\r\\n")
-    .replace(/\r/g, "\\r");
+  NEEDS_TEMPLATE_ESCAPE.test(text)
+    ? text.replace(TEMPLATE_ESCAPE, (match) =>
+        match === "\r\n" ? "\\r\\n" : match === "\r" ? "\\r" : `\\${match}`,
+      )
+    : text;
 
 /**
  * Whether a JSX text child means the same thing with a line break and
@@ -3557,11 +3653,19 @@ const isBreakSafeJsxText = (text: string): boolean =>
  * the pinned native JSX decoder replaces numeric surrogate entities with
  * U+FFFD. Well-formed pairs pass through as one code point.
  */
+const PLAIN_DOUBLE_JSX = /^[^"&<\x00-\x1f\x7f\u2028\u2029]*$/;
+const PLAIN_SINGLE_JSX = /^[^'&<\x00-\x1f\x7f\u2028\u2029]*$/;
+const SURROGATE_UNIT = /[\ud800-\udfff]/;
+const PLAIN_DOUBLE_STRING = /^[^"\\\x00-\x1f\x7f\u2028\u2029\ud800-\udfff]*$/;
+const PLAIN_SINGLE_STRING = /^[^'\\\x00-\x1f\x7f\u2028\u2029\ud800-\udfff]*$/;
+
 const escapeJsxAttribute = (text: string, singleQuote?: boolean): string => {
   const quote = singleQuote === true ? "'" : '"';
+  if ((singleQuote === true ? PLAIN_SINGLE_JSX : PLAIN_DOUBLE_JSX).test(text))
+    return quote + text + quote;
   let escaped = "";
   for (const ch of text) {
-    const code = ch.codePointAt(0) ?? 0;
+    const code = ch.codePointAt(0)!;
     if (ch === "&") escaped += "&amp;";
     else if (ch === quote) escaped += quote === '"' ? "&quot;" : "&apos;";
     else if (ch === "<") escaped += "&lt;";
@@ -3574,6 +3678,7 @@ const escapeJsxAttribute = (text: string, singleQuote?: boolean): string => {
 
 /** Code-point iteration joins valid pairs and leaves only unpaired units here. */
 const hasLoneSurrogate = (text: string): boolean => {
+  if (!SURROGATE_UNIT.test(text)) return false;
   for (const ch of text) {
     const code = ch.codePointAt(0)!;
     if (code >= 0xd800 && code <= 0xdfff) return true;
@@ -3600,6 +3705,12 @@ const hasLoneSurrogate = (text: string): boolean => {
  */
 const escapeString = (text: string, singleQuote?: boolean): string => {
   const quote = singleQuote === true ? "'" : '"';
+  if (
+    (singleQuote === true ? PLAIN_SINGLE_STRING : PLAIN_DOUBLE_STRING).test(
+      text,
+    )
+  )
+    return `${quote}${text}${quote}`;
   let escaped = "";
   for (const ch of text) {
     if (ch === "\\") {
@@ -3611,7 +3722,7 @@ const escapeString = (text: string, singleQuote?: boolean): string => {
       continue;
     }
     // The inactive quote is ordinary text and stays as written.
-    const code = ch.codePointAt(0) ?? 0;
+    const code = ch.codePointAt(0)!;
     const lone = code >= 0xd800 && code <= 0xdfff;
     if (
       ch.length === 2 ||

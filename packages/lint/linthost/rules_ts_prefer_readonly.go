@@ -90,40 +90,23 @@ func preferReadonlyWrittenFields(ctx *Context) map[*shimast.Node]preferReadonlyW
   }
   written := map[*shimast.Node]preferReadonlyWrite{}
   forEachFileNodeOf(ctx, preferReadonlyWriteKinds, func(node *shimast.Node) {
-    switch node.Kind {
-    case shimast.KindBinaryExpression:
-      expr := node.AsBinaryExpression()
-      if expr.OperatorToken != nil && isAssignmentOperator(expr.OperatorToken.Kind) && !isDestructuringDefaultAssignment(node) {
-        preferReadonlyRecordTarget(ctx, expr.Left, written)
-      }
-    case shimast.KindPrefixUnaryExpression:
-      expr := node.AsPrefixUnaryExpression()
-      if expr.Operator == shimast.KindPlusPlusToken || expr.Operator == shimast.KindMinusMinusToken {
-        preferReadonlyRecordTarget(ctx, expr.Operand, written)
-      }
-    case shimast.KindPostfixUnaryExpression:
-      expr := node.AsPostfixUnaryExpression()
-      if expr.Operator == shimast.KindPlusPlusToken || expr.Operator == shimast.KindMinusMinusToken {
-        preferReadonlyRecordTarget(ctx, expr.Operand, written)
-      }
-    case shimast.KindDeleteExpression:
-      preferReadonlyRecordTarget(ctx, node.AsDeleteExpression().Expression, written)
-    case shimast.KindForInStatement, shimast.KindForOfStatement:
-      preferReadonlyRecordTarget(ctx, node.AsForInOrOfStatement().Initializer, written)
+    target := writtenTarget(node)
+    if node.Kind == shimast.KindDeleteExpression {
+      target = node.AsDeleteExpression().Expression
+    }
+    if target != nil {
+      forEachAssignmentTarget(target, func(member *shimast.Node) { preferReadonlyRecordWrite(ctx, member, written) })
     }
   })
   ctx.setFileValue(preferReadonlyWritesKey{}, written)
   return written
 }
 
-// preferReadonlyRecordTarget follows write positions, not property receivers or
-// computed names. Thus replacing this.value writes the field, but assigning
-// this.value.n only writes n. Dynamic indexed writes conservatively retain all
-// resolved receiver properties instead of guessing which key will be used.
-func preferReadonlyRecordTarget(ctx *Context, target *shimast.Node, written map[*shimast.Node]preferReadonlyWrite) {
-  if target == nil {
-    return
-  }
+// preferReadonlyRecordWrite records the field that a write to target changes.
+// Replacing this.value writes the field, but assigning this.value.n only writes
+// n. Dynamic indexed writes conservatively retain all resolved receiver
+// properties instead of guessing which key will be used.
+func preferReadonlyRecordWrite(ctx *Context, target *shimast.Node, written map[*shimast.Node]preferReadonlyWrite) {
   record := func(symbol *shimast.Symbol) {
     if symbol != nil {
       for _, decl := range shimast.SymbolDeclarationsOf(symbol) {
@@ -142,35 +125,12 @@ func preferReadonlyRecordTarget(ctx *Context, target *shimast.Node, written map[
     if receiver == nil {
       return
     }
-    key := stripParens(access.ArgumentExpression)
-    if key != nil && (key.Kind == shimast.KindStringLiteral || key.Kind == shimast.KindNoSubstitutionTemplateLiteral) {
+    if key := stripParens(access.ArgumentExpression); isStringLikeLiteral(key) {
       record(ctx.Checker.GetPropertyOfType(receiver, stringLiteralText(key)))
     } else {
       for _, property := range ctx.Checker.GetPropertiesOfType(receiver) {
         record(property)
       }
-    }
-  case shimast.KindParenthesizedExpression, shimast.KindAsExpression,
-    shimast.KindTypeAssertionExpression, shimast.KindNonNullExpression,
-    shimast.KindSatisfiesExpression, shimast.KindSpreadElement, shimast.KindSpreadAssignment:
-    preferReadonlyRecordTarget(ctx, target.Expression(), written)
-  case shimast.KindArrayLiteralExpression:
-    if elements := target.AsArrayLiteralExpression().Elements; elements != nil {
-      for _, element := range elements.Nodes {
-        preferReadonlyRecordTarget(ctx, element, written)
-      }
-    }
-  case shimast.KindObjectLiteralExpression:
-    if properties := target.AsObjectLiteralExpression().Properties; properties != nil {
-      for _, property := range properties.Nodes {
-        preferReadonlyRecordTarget(ctx, property, written)
-      }
-    }
-  case shimast.KindPropertyAssignment:
-    preferReadonlyRecordTarget(ctx, target.AsPropertyAssignment().Initializer, written)
-  case shimast.KindBinaryExpression:
-    if expr := target.AsBinaryExpression(); expr.OperatorToken != nil && expr.OperatorToken.Kind == shimast.KindEqualsToken {
-      preferReadonlyRecordTarget(ctx, expr.Left, written)
     }
   }
 }

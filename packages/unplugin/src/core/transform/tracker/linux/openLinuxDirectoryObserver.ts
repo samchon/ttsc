@@ -1,5 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
+import { CallbackScope } from "ttsc/internal/callback-scope";
+import { isMissingPathError } from "ttsc/internal/missing-path";
 
 import { pathIsWithin } from "../../filesystem/pathIsWithin";
 import { subscribeLinuxDirectoryWatch } from "./subscribeLinuxDirectoryWatch";
@@ -23,8 +25,12 @@ import { subscribeLinuxDirectoryWatch } from "./subscribeLinuxDirectoryWatch";
  * Successful initial readiness requires admitted directories to be watched and
  * enumerated. A queue overflow can hide both new directories and the removal of
  * existing watches. Live observers forward one unnamed event before the shared
- * subscription withdraws coverage (#3351). Failure resolves pending readiness
- * to false. A later failure reaches the owner through `onError`.
+ * subscription withdraws coverage (#3351). The helper reports an overflow to
+ * every watch in the order they opened, and the loss of any directory that
+ * still exists ends the whole observer. `listener` therefore hears one unnamed
+ * event, and one more for each directory that vanished and was reported before.
+ * Failure resolves pending readiness to false. A later failure reaches the
+ * owner through `onError`.
  *
  * Events reach `listener` as a recursive watch reports them: the event type and
  * the changed path relative to `root`, or `null` when the backend could not
@@ -33,7 +39,8 @@ import { subscribeLinuxDirectoryWatch } from "./subscribeLinuxDirectoryWatch";
  * `false`. Any other watch that cannot be opened or that fails while its
  * directory still exists, the per-user limit among the causes, reaches
  * `onError`, since the observer can no longer claim to cover what it was asked
- * to.
+ * to. So does an error of `admit` or `listener` while the observer calls them
+ * from a watch. In a call of `track` or `prune` it reaches that caller.
  *
  * @returns The handle, with `track` to watch the directories leading to a path
  *   registered after the observer opened, and the path itself while it is a
@@ -69,8 +76,9 @@ import { subscribeLinuxDirectoryWatch } from "./subscribeLinuxDirectoryWatch";
  *   delegates native watch/read/path work. Retirement copies/scans the D-watch
  *   map and compares path text; prune scans D entries, while track examines
  *   path-component prefixes and widening rescans selected directory listings.
- *   Named events add native metadata and listener work. Unnamed bursts share
- *   one notification until the queued microtask clears the coalescing flag.
+ *   Named events add native metadata and listener work. An overflow over D
+ *   watches calls the listener once, plus once for each vanished directory
+ *   reported before the first one that still exists.
  * @evidence contracts/performance.md#reuse-equivalent-work
  *   The observer reuses live directory entries and joins opening readiness;
  *   shared native subscriptions avoid reopening equivalent directory watches.
@@ -80,9 +88,9 @@ import { subscribeLinuxDirectoryWatch } from "./subscribeLinuxDirectoryWatch";
  *   references; confirmed absence and prune retire entries, while failure keeps
  *   remaining handles until close. Closure attempts each handle and prevents
  *   later reads from adding coverage. No count/byte or initial-readiness deadline
- *   is supplied. Listener/admission/error callbacks must return normally for
- *   batch settlement and cleanup to finish; arbitrary callback exceptions are
- *   not isolated, and local retirement is not certified native completion.
+ *   is supplied. An error of the listener or of the admission ends the coverage
+ *   and settles the opening; `onError` itself must return normally. Local
+ *   retirement is not certified native completion.
  */
 export function openLinuxDirectoryObserver(
   root: string,
@@ -122,6 +130,8 @@ export function openLinuxDirectoryObserver(
     settle(false);
     onError();
   };
+  // An error of the caller leaves its event unanswered, so the coverage ends.
+  const callbacks = new CallbackScope(fail);
   const release = (directory: string): void => {
     for (const [watchedDirectory, subscription] of [...watched]) {
       if (
@@ -142,10 +152,13 @@ export function openLinuxDirectoryObserver(
   const join = (batch: Batch | undefined, live: Promise<unknown>): void => {
     if (batch === undefined) return;
     batch.pending += 1;
-    void live.then(() => {
-      batch.pending -= 1;
-      if (batch.pending === 0) batch.settle();
-    });
+    callbacks.follow(
+      "a group of directory watches that went live",
+      live.then(() => {
+        batch.pending -= 1;
+        if (batch.pending === 0) batch.settle();
+      }),
+    );
   };
   const watch = (
     directory: string,
@@ -165,7 +178,10 @@ export function openLinuxDirectoryObserver(
     try {
       subscription = subscribeLinuxDirectoryWatch(
         directory,
-        (eventType, filename) => deliver(directory, eventType, filename),
+        (eventType, filename) =>
+          callbacks.run("an event of an observed directory", () =>
+            deliver(directory, eventType, filename),
+          ),
         () => {
           if (closed || failed) return;
           // Only confirmed absence retires descendant coverage. A failed
@@ -174,8 +190,7 @@ export function openLinuxDirectoryObserver(
             try {
               filesystem.lstat(directory);
             } catch (error) {
-              const code = (error as NodeJS.ErrnoException | undefined)?.code;
-              if (code === "ENOENT" || code === "ENOTDIR") {
+              if (isMissingPathError(error)) {
                 release(directory);
                 return;
               }
@@ -202,20 +217,15 @@ export function openLinuxDirectoryObserver(
       if (!live || closed || failed || watched.get(directory) !== entry) {
         return;
       }
-      let entries: ReturnType<typeof filesystem.readdir>;
-      try {
-        entries = filesystem.readdir(directory);
-      } catch {
-        fail();
-        return;
-      }
-      for (const child of entries) {
-        const childPath = path.join(directory, child.name);
-        if (announce && !closed) {
-          listener("rename", path.relative(base, childPath));
+      callbacks.run("the entries of a directory whose watch went live", () => {
+        for (const child of filesystem.readdir(directory)) {
+          const childPath = path.join(directory, child.name);
+          if (announce && !closed) {
+            listener("rename", path.relative(base, childPath));
+          }
+          if (child.isDirectory()) watch(childPath, false, announce, batch);
         }
-        if (child.isDirectory()) watch(childPath, false, announce, batch);
-      }
+      });
     });
     join(batch, read);
   };
@@ -237,9 +247,6 @@ export function openLinuxDirectoryObserver(
       else watch(child, false, false, batch);
     }
   };
-  // The helper reports dropped events to every watch at once; the observer
-  // passes the notice on once per burst.
-  let unattributed = false;
   const deliver = (
     directory: string,
     eventType: string,
@@ -247,11 +254,6 @@ export function openLinuxDirectoryObserver(
   ): void => {
     if (closed || failed) return;
     if (filename === null) {
-      if (unattributed) return;
-      unattributed = true;
-      queueMicrotask(() => {
-        unattributed = false;
-      });
       listener(eventType, null);
       return;
     }
@@ -263,8 +265,7 @@ export function openLinuxDirectoryObserver(
       try {
         directoryNow = filesystem.lstat(changed).isDirectory();
       } catch (error) {
-        const code = (error as NodeJS.ErrnoException | undefined)?.code;
-        if (code === "ENOENT" || code === "ENOTDIR") release(changed);
+        if (isMissingPathError(error)) release(changed);
         else fail();
       }
       listener(eventType, path.relative(base, changed));
@@ -282,6 +283,7 @@ export function openLinuxDirectoryObserver(
   return {
     close: () => {
       closed = true;
+      callbacks.close();
       settle(false);
       for (const subscription of watched.values()) subscription.close();
       watched.clear();

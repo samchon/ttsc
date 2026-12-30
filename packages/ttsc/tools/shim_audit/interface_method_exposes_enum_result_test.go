@@ -1,14 +1,6 @@
 package main
 
-import (
-  "go/ast"
-  "go/parser"
-  "go/token"
-  "go/types"
-  "testing"
-
-  "golang.org/x/tools/go/packages"
-)
+import "testing"
 
 // Verifies that an exposed interface cannot hide a method's enum result
 // or drop a member of its published constant family (#3378).
@@ -30,16 +22,8 @@ const (
 )
 type Resolver interface { Resolve() Kind }
 `
-  fset := token.NewFileSet()
-  file, err := parser.ParseFile(fset, "printer.go", upstream, 0)
-  if err != nil {
-    t.Fatal(err)
-  }
-  pkg, err := (&types.Config{}).Check(internalPrefix+"printer", fset, []*ast.File{file}, nil)
-  if err != nil {
-    t.Fatal(err)
-  }
-  inner := map[string]*packages.Package{"printer": {Types: pkg}}
+  inner := upstreamPackages{}
+  inner.check(t, "printer", upstream)
   surface := shimSurface{reachable: reachable{"printer": {"Resolver": true}}}
   constants := reachable{}
   gaps, _ := analyze(surface, inner, constants, constants)

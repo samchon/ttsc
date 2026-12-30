@@ -7,22 +7,28 @@ package main
 import (
   "context"
   "fmt"
+  "io"
   "os"
 
   "github.com/samchon/ttsc/packages/wasm/host"
 )
 
 func main() {
-  if len(os.Args) > 2 {
+  os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+}
+
+// run answers one command line and returns the status of the process.
+func run(args []string, stdout, stderr io.Writer) int {
+  if len(args) > 1 {
     for _, plugin := range playgroundPlugins() {
-      if plugin.Name() == os.Args[1] {
-        result := host.InvokePlugin(context.Background(), plugin, os.Args[2], os.Args[3:])
-        fmt.Fprint(os.Stdout, result.Stdout)
-        fmt.Fprint(os.Stderr, result.Stderr)
-        os.Exit(result.Code)
+      if plugin.Name() == args[0] {
+        result := host.InvokePlugin(context.Background(), plugin, args[1], args[2:])
+        fmt.Fprint(stdout, result.Stdout)
+        fmt.Fprint(stderr, result.Stderr)
+        return result.Code
       }
     }
   }
-  fmt.Fprintln(os.Stderr, "playground: pass `<plugin> <command> [args...]`; build with GOOS=js GOARCH=wasm for the browser")
-  os.Exit(2)
+  fmt.Fprintln(stderr, "playground: pass `<plugin> <command> [args...]`; build with GOOS=js GOARCH=wasm for the browser")
+  return 2
 }

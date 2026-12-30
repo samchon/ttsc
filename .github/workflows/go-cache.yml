@@ -1,14 +1,15 @@
 name: go-cache
 
-# Keeps one Go snapshot per system on master, and the compiled sources of the
-# TypeScript units beside it. A pull request can read master's caches and its
-# own, never another pull request's, so without these its first test run
+# Keeps one Go snapshot per system on master, one of all platform packages, and
+# the compiled sources of the TypeScript units. A pull request can read master's
+# caches and its own, never another pull request's. Without these its first run
 # compiles the whole compiler and every test source on every system.
 #
 # GitHub keeps 10 GB for the repository and evicts what was read longest ago. So
 # neither this workflow nor test.yml stores pnpm's packages for each system: they
 # took 3 GB, which evicted these snapshots, and pnpm downloads them as fast as
-# the cache restored them.
+# the cache restored them. For the same reason only this workflow renews the
+# snapshot of the platform packages, and a release stores none (#3718).
 on:
   push:
     branches: [master]
@@ -31,6 +32,41 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # What build.yml and release.yml compile: every platform package. Its objects
+  # for six foreign targets are in no other snapshot.
+  platforms:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10.6.4
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.x
+      - uses: actions/setup-go@v7
+        id: go
+        with:
+          go-version-file: packages/ttsc/go.mod
+          cache: false
+      - name: Restore Go modules and objects
+        id: go-objects
+        uses: ./.github/actions/prepare-test-caches
+        with:
+          go-version: ${{ steps.go.outputs.go-version }}
+          snapshot: ttsc-go-platforms-v1
+      - run: pnpm install --frozen-lockfile
+        if: ${{ steps.go-objects.outputs.hit != 'true' }}
+      - run: pnpm run build
+        if: ${{ steps.go-objects.outputs.hit != 'true' }}
+      - uses: actions/cache/save@v6
+        if: ${{ steps.go-objects.outputs.hit != 'true' }}
+        with:
+          path: |
+            ${{ steps.go-objects.outputs.modules }}
+            ${{ steps.go-objects.outputs.objects }}
+          key: ${{ steps.go-objects.outputs.primary-key }}
+
   snapshot:
     name: snapshot (${{ matrix.runner }})
     runs-on: ${{ matrix.runner }}
@@ -70,12 +106,25 @@ jobs:
         if: ${{ steps.go-objects.outputs.hit != 'true' }}
       - run: pnpm run build --host
         if: ${{ steps.go-objects.outputs.hit != 'true' }}
+      - name: Let the work drive create short names
+        if: ${{ steps.go-objects.outputs.hit != 'true' && matrix.runner == 'windows-2025' }}
+        shell: pwsh
+        run: |
+          fsutil 8dot3name set (Split-Path -Qualifier $env:RUNNER_TEMP) 0
+          exit $LASTEXITCODE
       - run: pnpm run test:go
         if: ${{ steps.go-objects.outputs.hit != 'true' && matrix.runner != 'ubuntu-24.04-arm' }}
         continue-on-error: true
+        # The limits of test.yml: a test that hangs must not cost the snapshot.
+        timeout-minutes: 30
+      - run: pnpm run test:go:programs
+        if: ${{ steps.go-objects.outputs.hit != 'true' && matrix.runner == 'ubuntu-latest' }}
+        continue-on-error: true
+        timeout-minutes: 30
       - run: pnpm run test:go:race
         if: ${{ steps.go-objects.outputs.hit != 'true' && matrix.runner == 'ubuntu-latest' }}
         continue-on-error: true
+        timeout-minutes: 30
         env:
           CGO_ENABLED: "1"
       # The units compile their sources into a store that test.yml restores by
@@ -84,7 +133,8 @@ jobs:
         id: units
         if: ${{ steps.go-objects.outputs.hit != 'true' && matrix.platform != '' }}
         continue-on-error: true
-      - uses: actions/cache/save@v4
+        timeout-minutes: 30
+      - uses: actions/cache/save@v6
         if: ${{ steps.units.outcome == 'success' || steps.units.outcome == 'failure' }}
         with:
           path: node_modules/.cache/ttsc-test-modules
@@ -96,8 +146,10 @@ jobs:
       - run: npm install --global yarn
         if: ${{ steps.go-objects.outputs.hit != 'true' && matrix.runner == 'ubuntu-latest' }}
       - uses: ./.github/actions/run-test-boundaries
+        id: compatibility
         if: ${{ steps.go-objects.outputs.hit != 'true' && (matrix.runner == 'windows-2025' || matrix.runner == 'ubuntu-latest') }}
         continue-on-error: true
+        timeout-minutes: 40
         with:
           cell: ${{ matrix.runner == 'windows-2025' && 'win32-x64' || 'linux-x64-typescript-7.1' }}
           node: 24.x
@@ -105,7 +157,13 @@ jobs:
           TTSC_CI_HEAD: ${{ github.sha }}
           TTSC_CI_GO_VERSION: ${{ steps.go.outputs.go-version }}
           TTSC_GO_CACHE_DIR: ${{ steps.go-objects.outputs.objects }}
-      - uses: actions/cache/save@v4
+      - name: Preserve boundary receipts and diagnostics
+        # A cancelled or stopped run is often one that hung.
+        if: ${{ always() && contains(fromJSON('["success", "failure", "cancelled"]'), steps.compatibility.outcome) }}
+        uses: ./.github/actions/preserve-test-boundaries
+        with:
+          cell: ${{ matrix.runner == 'windows-2025' && 'win32-x64' || 'linux-x64-typescript-7.1' }}
+      - uses: actions/cache/save@v6
         if: ${{ steps.go-objects.outputs.hit != 'true' }}
         with:
           path: |

@@ -63,8 +63,9 @@ const MAX_PROJECT_SELECTION_ENTRIES = 256;
  *   A hit freshly traverses, reads, sorts and hashes the config graph, including
  *   native resolution and source/path bytes, while avoiding policy extraction.
  *   A miss shares one TsconfigReadTransaction across policy and reference
- *   extraction, followed by a fresh post-read graph stamp so concurrent edits
- *   stay detectable. sameFiles also compares the ordered source list. Exact
+ *   extraction, and computes the post-read graph stamp only when a prior entry
+ *   exists with an identical source list so cold misses avoid a discarded
+ *   extends-graph traversal while concurrent edits stay detectable. Exact
  *   current bytes and fresh resolution are needed because metadata and old paths
  *   cannot prove it.
  * @evidence contracts/performance.md#reuse-equivalent-work
@@ -85,16 +86,14 @@ export function readProjectSelectionEntry(tsconfig: string): {
   const configs = new TsconfigReadTransaction();
   const policy = readProjectMembershipPolicy(key, configs);
   const references = readTsconfigReferences(key, configs);
-  const after = stampOf(key);
+  const after =
+    cached !== undefined && sameFiles(cached.policy.sources, policy.sources)
+      ? stampOf(key)
+      : undefined;
   const entry = {
     policy,
     references,
-    stamp:
-      cached !== undefined &&
-      sameFiles(cached.policy.sources, policy.sources) &&
-      before === after
-        ? after
-        : undefined,
+    stamp: after !== undefined && before === after ? after : undefined,
   };
   BoundedMap.set(
     PROJECT_SELECTION_ENTRIES,

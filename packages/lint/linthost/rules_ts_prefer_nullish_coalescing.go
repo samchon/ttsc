@@ -41,7 +41,7 @@ func (preferNullishCoalescing) Check(ctx *Context, node *shimast.Node) {
   switch node.Kind {
   case shimast.KindBinaryExpression:
     expr := node.AsBinaryExpression()
-    if expr == nil || expr.OperatorToken == nil {
+    if expr.OperatorToken == nil {
       return
     }
     switch expr.OperatorToken.Kind {
@@ -58,7 +58,7 @@ func (preferNullishCoalescing) Check(ctx *Context, node *shimast.Node) {
     }
   case shimast.KindConditionalExpression:
     cond := node.AsConditionalExpression()
-    if cond == nil || cond.Condition == nil || cond.WhenTrue == nil {
+    if cond.Condition == nil || cond.WhenTrue == nil {
       return
     }
     // `x ? x : y` — the `whenTrue` branch is the same expression as
@@ -80,7 +80,7 @@ func mayBeNullish(ctx *Context, node *shimast.Node) bool {
   }
   const nullish = shimchecker.TypeFlagsAny | shimchecker.TypeFlagsUnknown | shimchecker.TypeFlagsInstantiableNonPrimitive |
     shimchecker.TypeFlagsNull | shimchecker.TypeFlagsUndefined | shimchecker.TypeFlagsVoid
-  for _, part := range promiseUnionParts(typeBehindParameter(ctx.Checker, t)) {
+  for _, part := range unionParts(typeBehindParameter(ctx.Checker, t)) {
     if typeBehindParameter(ctx.Checker, part).Flags()&nullish != 0 {
       return true
     }
@@ -129,9 +129,6 @@ func reportPreferNullishCoalescing(ctx *Context, operator *shimast.Node, message
 // fires on `f() ? f() : g()` too and lets the author decide whether the
 // transform is safe.
 func ternarySelfTest(ctx *Context, cond *shimast.ConditionalExpression) bool {
-  if ctx == nil || ctx.File == nil || cond == nil {
-    return false
-  }
   test := stripParens(cond.Condition)
   whenTrue := stripParens(cond.WhenTrue)
   if test == nil || whenTrue == nil {

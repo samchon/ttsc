@@ -35,6 +35,7 @@ import { guardUnitWrites } from "../../../../utils/src/internal/guardUnitWrites"
  */
 export async function test_unit_guard_keeps_cases_off_the_network_and_the_checkout(): Promise<void> {
   const root = path.resolve("/guarded");
+  const rootAlias = path.resolve("/guarded-link");
   const inside = path.join(root, "file");
   const outside = path.resolve("/elsewhere/file");
   const reached: string[] = [];
@@ -44,6 +45,7 @@ export async function test_unit_guard_keeps_cases_off_the_network_and_the_checko
     ["chown", [inside, 0, 0]],
     ["copyFile", [outside, inside]],
     ["cp", [outside, inside]],
+    ["lchmod", [inside, 0]],
     ["lchown", [inside, 0, 0]],
     ["link", [outside, inside]],
     ["lutimes", [inside, 0, 0]],
@@ -73,6 +75,7 @@ export async function test_unit_guard_keeps_cases_off_the_network_and_the_checko
   const elsewhere = path.dirname(outside);
   const at = (name: string): string => path.join(elsewhere, name);
   const links = new Map([
+    [rootAlias, root],
     [at("door"), root],
     [at("deep"), path.join(root, "deep")],
     [at("alias"), inside],
@@ -102,7 +105,7 @@ export async function test_unit_guard_keeps_cases_off_the_network_and_the_checko
       },
     }) as unknown as typeof fs,
     {
-      guarded: [root],
+      guarded: [rootAlias],
       open: [path.join(root, "open")],
       prefixes: [path.join(root, "random-")],
     },

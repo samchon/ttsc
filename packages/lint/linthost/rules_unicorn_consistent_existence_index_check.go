@@ -80,11 +80,11 @@ func (unicornConsistentExistenceIndexCheck) Visits() []shimast.Kind {
 func (unicornConsistentExistenceIndexCheck) NeedsTypeChecker() bool { return true }
 
 func (unicornConsistentExistenceIndexCheck) Check(ctx *Context, node *shimast.Node) {
-  if ctx == nil || ctx.File == nil || ctx.Checker == nil || node == nil {
+  if ctx.Checker == nil {
     return
   }
   bin := node.AsBinaryExpression()
-  if bin == nil || bin.OperatorToken == nil || bin.Left == nil || bin.Right == nil {
+  if bin.OperatorToken == nil || bin.Left == nil || bin.Right == nil {
     return
   }
   // Parentheses are the only wrapper ESTree elides, so `(index) < 0` is a
@@ -178,7 +178,7 @@ func unicornConsistentExistenceIndexCheckIsNegativeOne(node *shimast.Node) bool 
     return false
   }
   unary := node.AsPrefixUnaryExpression()
-  if unary == nil || unary.Operator != shimast.KindMinusToken {
+  if unary.Operator != shimast.KindMinusToken {
     return false
   }
   operand := stripParens(unary.Operand)
@@ -213,7 +213,7 @@ func unicornConsistentExistenceIndexCheckIsIndexBinding(
     return false
   }
   variable := declaration.AsVariableDeclaration()
-  if variable == nil || variable.Initializer == nil {
+  if variable.Initializer == nil {
     return false
   }
   if name := variable.Name(); name == nil || name.Kind != shimast.KindIdentifier {
@@ -238,15 +238,11 @@ func unicornConsistentExistenceIndexCheckIsIndexCall(node *shimast.Node) bool {
     return false
   }
   call := node.AsCallExpression()
-  if call == nil || call.Expression == nil ||
+  if call.Expression == nil ||
     call.Expression.Kind != shimast.KindPropertyAccessExpression {
     return false
   }
-  access := call.Expression.AsPropertyAccessExpression()
-  if access == nil {
-    return false
-  }
-  name := access.Name()
+  name := call.Expression.AsPropertyAccessExpression().Name()
   if name == nil || name.Kind != shimast.KindIdentifier {
     return false
   }

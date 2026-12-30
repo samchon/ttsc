@@ -7,6 +7,7 @@ import { EmitOwnershipIndex } from "../../../../../packages/ttsc/src/compiler/in
 import { RuntimeBuildCache } from "../../../../../packages/ttsc/src/compiler/internal/build/RuntimeBuildCache";
 import { RuntimeEmitBundle } from "../../../../../packages/ttsc/src/compiler/internal/build/RuntimeEmitBundle";
 import { inlineServedSourceMap } from "../../../../../packages/ttsc/src/launcher/internal/inlineServedSourceMap";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 
 /**
  * Verifies completed emit reuse preserves native source-map lookup and authored
@@ -23,7 +24,7 @@ import { inlineServedSourceMap } from "../../../../../packages/ttsc/src/launcher
  */
 export function test_runtime_bundle_native_fallback(): void {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "ttsx-native-fallback-"));
-  const failures: unknown[] = [];
+  const ledger = new TestFailureLedger();
   try {
     const source = path.join(root, "source.ts");
     fs.writeFileSync(source, "export const value = 7;");
@@ -78,7 +79,7 @@ export function test_runtime_bundle_native_fallback(): void {
       ["reserved-alias", "", [[aliasName, "compiler alias output"]], !alias],
     ];
     for (const [name, url, extras, bundled] of cases) {
-      try {
+      ledger.row(name, () => {
         const text =
           "exports.value = 7;" + (url ? "\n//# sourceMappingURL=" + url : "");
         let builds = 0;
@@ -144,13 +145,10 @@ export function test_runtime_bundle_native_fallback(): void {
             bytes,
             name,
           );
-      } catch (error) {
-        failures.push(new Error(name, { cause: error }));
-      }
+      });
     }
   } finally {
     fs.rmSync(root, { recursive: true });
   }
-  if (failures.length)
-    throw new AggregateError(failures, "native restoration fallback failed");
+  ledger.throwIfFailed("native restoration fallback failed");
 }

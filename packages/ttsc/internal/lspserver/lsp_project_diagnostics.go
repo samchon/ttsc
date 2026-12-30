@@ -2,9 +2,10 @@ package lspserver
 
 import (
   "encoding/json"
-  "os"
   "path/filepath"
   "strings"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/pathidentity"
 )
 
 // projectDiagnosticRecord is one producer's last successful project
@@ -56,9 +57,6 @@ func (s *NativePluginSource) ProjectDiagnostics() *LSPProjectDiagnostics {
 func (s *NativePluginSource) ProjectDiagnosticsForOwners(
   owners []string,
 ) projectDiagnosticsRefreshResult {
-  if s == nil {
-    return projectDiagnosticsRefreshResult{}
-  }
   selectedOwners := map[string]struct{}{}
   if owners != nil {
     for _, owner := range owners {
@@ -119,9 +117,6 @@ func (s *NativePluginSource) storeProjectDiagnostics(
   generation uint64,
   publication *LSPProjectDiagnostics,
 ) {
-  if publication == nil || publication.URI == "" {
-    return
-  }
   key := pluginKey(plugin, s.projectContextJSON)
   copied := copyProjectDiagnostics(publication)
   s.projectDiagnosticsMu.Lock()
@@ -150,18 +145,15 @@ func (s *NativePluginSource) storeProjectDiagnostics(
 // invisible to it no matter how correct the diagnostics inside are. So the one
 // place the two worlds meet translates back.
 func (s *NativePluginSource) clientProjectURI(uri string) string {
-  if s == nil || uri == "" {
-    return uri
-  }
   client, key := s.clientProjectIdentity()
   if client == "" {
     return uri
   }
-  location, ok := filePathFromURI(uri)
-  if !ok {
+  location, err := pathidentity.FromURI(uri)
+  if err != nil {
     return uri
   }
-  if projectInputPathKey(realProjectInputPath(location)) != key {
+  if pathidentity.Key(pathidentity.Real(location)) != key {
     return uri
   }
   return projectInputFileURI(client)
@@ -172,7 +164,7 @@ func (s *NativePluginSource) clientProjectURI(uri string) string {
 // project at all, which is the one case where there is nothing to translate to.
 func (s *NativePluginSource) clientProjectIdentity() (string, string) {
   s.clientProjectOnce.Do(func() {
-    client := projectInputFilesystemPath(strings.TrimSpace(s.clientTsconfig))
+    client := pathidentity.Plain(strings.TrimSpace(s.clientTsconfig))
     if client == "" {
       return
     }
@@ -181,25 +173,15 @@ func (s *NativePluginSource) clientProjectIdentity() (string, string) {
       // host to work in. When it named none, the host was started from that
       // directory and inherited it, so the process directory is not a guess
       // here — it is the same answer by another route.
-      base := projectInputFilesystemPath(strings.TrimSpace(s.clientCwd))
-      if base == "" {
-        working, err := os.Getwd()
-        if err != nil {
-          return
-        }
-        base = working
-      }
-      absolute, err := filepath.Abs(base)
+      base := pathidentity.Plain(strings.TrimSpace(s.clientCwd))
+      absolute, err := filepath.Abs(filepath.Join(base, client))
       if err != nil {
         return
       }
-      client = filepath.Join(absolute, client)
-    }
-    if !filepath.IsAbs(client) {
-      return
+      client = absolute
     }
     s.clientProject = client
-    s.clientProjectKey = projectInputPathKey(realProjectInputPath(client))
+    s.clientProjectKey = pathidentity.Key(pathidentity.Real(client))
   })
   return s.clientProject, s.clientProjectKey
 }
@@ -244,9 +226,6 @@ func (s *NativePluginSource) projectDiagnosticsSnapshot() *LSPProjectDiagnostics
 func copyProjectDiagnostics(
   publication *LSPProjectDiagnostics,
 ) *LSPProjectDiagnostics {
-  if publication == nil {
-    return nil
-  }
   copied := *publication
   copied.Diagnostics = append(
     []LSPDiagnostic(nil),

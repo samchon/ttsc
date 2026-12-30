@@ -7,6 +7,7 @@ import { createEsbuildOptions } from "../../../../../packages/unplugin/src/core/
 import { isTransformTarget } from "../../../../../packages/unplugin/src/core/isTransformTarget";
 import { resolveOptions } from "../../../../../packages/unplugin/src/core/options/resolveOptions";
 import { createTurbopackWatchState } from "../../../../../packages/unplugin/src/core/turbopack/createTurbopackWatchState";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -47,46 +48,85 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * @evidence contracts/testing.md#execution-ownership In-process source unit using injected HostWatchBridge and transform doubles over temporary source files and directory links; no native watcher, compiler binary, esbuild binary or Next.js server runs.
  */
 export async function test_esbuild_and_turbopack_isolate_multi_root_bridges(): Promise<void> {
+  const ledger = new TestFailureLedger();
+  ledger.row("roots of one Turbopack worker", assertTurbopackRoots);
+  await ledger.rowAsync("contexts of one esbuild plugin", assertContexts);
+  await ledger.rowAsync("a disposal during a load", assertDisposalDuringLoad);
+  ledger.throwIfFailed("a watch bridge did not follow its owner");
+}
+
+/** Two packages below one root. */
+function authorPackages() {
   const root = TestProject.createProject({
     "packages/pkg-a/src/a.ts": "export const a = 1;\n",
     "packages/pkg-b/src/b.ts": "export const b = 2;\n",
   });
   const rootA = path.join(root, "packages", "pkg-a");
   const rootB = path.join(root, "packages", "pkg-b");
+  return { root, rootA, rootB };
+}
+
+/** A bridge that counts its calls. */
+function makeBridge(label: string) {
+  let seq = 0;
+  let closed = 0;
+  let registers = 0;
+  const instance: HostWatchBridge = {
+    begin: () => ++seq,
+    changed: () => undefined,
+    close: async () => {
+      closed += 1;
+    },
+    compiled: () => undefined,
+    owes: () => false,
+    register: () => {
+      registers += 1;
+      return undefined;
+    },
+  };
+  return {
+    label,
+    instance,
+    get begins() {
+      return seq;
+    },
+    get closes() {
+      return closed;
+    },
+    get registers() {
+      return registers;
+    },
+  };
+}
+
+/** What esbuild does with the plugin in one of its contexts. */
+function openContext(
+  plugin: ReturnType<typeof createEsbuildOptions>,
+  absWorkingDir: string,
+) {
+  type Loaded = { errors?: unknown[]; watchFiles?: string[] };
+  type OnLoad = (args: { path: string }) => Promise<Loaded | undefined>;
+  let onStart: (() => void) | undefined;
+  let onDispose: (() => void) | undefined;
+  let onLoad: OnLoad | undefined;
+  plugin.esbuild!.setup!({
+    initialOptions: { absWorkingDir },
+    onStart: (callback: () => void) => void (onStart = callback),
+    onDispose: (callback: () => void) => void (onDispose = callback),
+    onLoad: (_options: unknown, callback: OnLoad) => void (onLoad = callback),
+  } as never);
+  return {
+    start: () => onStart!(),
+    dispose: () => onDispose!(),
+    load: (file: string) => onLoad!({ path: file }),
+  };
+}
+
+/** Each root has its own bridge and refresh, whatever spelling names it. */
+function assertTurbopackRoots(): void {
+  const { root, rootA, rootB } = authorPackages();
   const toolA = path.join(rootA, "node_modules", ".cache", "ttsc");
   const toolB = path.join(rootB, "node_modules", ".cache", "ttsc");
-
-  const makeBridge = (label: string) => {
-    let seq = 0;
-    let closed = 0;
-    let registers = 0;
-    const instance: HostWatchBridge = {
-      begin: () => ++seq,
-      changed: () => undefined,
-      close: async () => {
-        closed += 1;
-      },
-      compiled: () => undefined,
-      owes: () => false,
-      register: () => {
-        registers += 1;
-        return undefined;
-      },
-    };
-    return {
-      label,
-      instance,
-      get begins() {
-        return seq;
-      },
-      get closes() {
-        return closed;
-      },
-      get registers() {
-        return registers;
-      },
-    };
-  };
 
   // 1. Turbopack watching state isolates bridges and refreshes per root.
   const openedTurboRoots: string[] = [];
@@ -271,7 +311,11 @@ export async function test_esbuild_and_turbopack_isolate_multi_root_bridges(): P
     6,
     "symlinked one-shot toolDirectory spelling must reuse the completed refresh",
   );
+}
 
+/** Each context opens its own bridge and closes no other. */
+async function assertContexts(): Promise<void> {
+  const { root, rootA, rootB } = authorPackages();
   // 3. Shared esbuild plugin isolates per-context bridges and closes them independently.
   const esbuildOpened: ReturnType<typeof makeBridge>[] = [];
   const esbuildPlugin = createEsbuildOptions(
@@ -283,40 +327,9 @@ export async function test_esbuild_and_turbopack_isolate_multi_root_bridges(): P
       return created.instance;
     },
   );
-  const makeContext = (absWorkingDir: string) => {
-    let onStart: (() => void) | undefined;
-    let onDispose: (() => void) | undefined;
-    let onLoad:
-      | ((args: { path: string }) => Promise<{ contents?: string } | undefined>)
-      | undefined;
-    const build = {
-      initialOptions: { absWorkingDir },
-      onStart: (fn: () => void) => {
-        onStart = fn;
-      },
-      onDispose: (fn: () => void) => {
-        onDispose = fn;
-      },
-      onLoad: (
-        _opts: unknown,
-        fn: (args: {
-          path: string;
-        }) => Promise<{ contents?: string } | undefined>,
-      ) => {
-        onLoad = fn;
-      },
-    };
-    esbuildPlugin.esbuild!.setup!(build as never);
-    return {
-      start: () => onStart!(),
-      dispose: () => onDispose!(),
-      load: (file: string) => onLoad!({ path: file }),
-    };
-  };
-
-  const ctxA = makeContext(rootA);
-  const ctxB = makeContext(rootB);
-  const ctxUnstarted = makeContext(root);
+  const ctxA = openContext(esbuildPlugin, rootA);
+  const ctxB = openContext(esbuildPlugin, rootB);
+  const ctxUnstarted = openContext(esbuildPlugin, root);
 
   ctxA.start();
   await ctxA.load(path.join(rootA, "src", "a.ts"));
@@ -351,7 +364,11 @@ export async function test_esbuild_and_turbopack_isolate_multi_root_bridges(): P
   assert.equal(esbuildOpened[1]!.begins, 2);
   ctxB.dispose();
   assert.equal(esbuildOpened[1]!.closes, 1);
+}
 
+/** A load that outlives its context reaches neither the old nor a new bridge. */
+async function assertDisposalDuringLoad(): Promise<void> {
+  const { rootA } = authorPackages();
   // 4. onDispose during an in-flight onLoad neither throws nor registers into the closed bridge or a replacement bridge.
   const raceBridges: ReturnType<typeof makeBridge>[] = [];
   const makeGate = () => {
@@ -366,7 +383,7 @@ export async function test_esbuild_and_turbopack_isolate_multi_root_bridges(): P
     return { entered, notifyEntered, gate, release };
   };
   let nextGate: ReturnType<typeof makeGate> | undefined;
-  const recordFile = path.join(toolA, "project-record.json");
+  const recordFile = path.join(rootA, "node_modules", "project-record.json");
   const racePlugin = createEsbuildOptions(
     resolveOptions({ plugins: false }),
     isTransformTarget,
@@ -390,46 +407,7 @@ export async function test_esbuild_and_turbopack_isolate_multi_root_bridges(): P
       return { code: source };
     },
   );
-  const makeRaceContext = (absWorkingDir: string) => {
-    let onStart: (() => void) | undefined;
-    let onDispose: (() => void) | undefined;
-    let onLoad:
-      | ((args: {
-          path: string;
-        }) => Promise<
-          | { contents?: string; errors?: unknown[]; watchFiles?: string[] }
-          | undefined
-        >)
-      | undefined;
-    const build = {
-      initialOptions: { absWorkingDir },
-      onStart: (fn: () => void) => {
-        onStart = fn;
-      },
-      onDispose: (fn: () => void) => {
-        onDispose = fn;
-      },
-      onLoad: (
-        _opts: unknown,
-        fn: (args: {
-          path: string;
-        }) => Promise<
-          | { contents?: string; errors?: unknown[]; watchFiles?: string[] }
-          | undefined
-        >,
-      ) => {
-        onLoad = fn;
-      },
-    };
-    racePlugin.esbuild!.setup!(build as never);
-    return {
-      start: () => onStart!(),
-      dispose: () => onDispose!(),
-      load: (file: string) => onLoad!({ path: file }),
-    };
-  };
-
-  const raceCtx = makeRaceContext(rootA);
+  const raceCtx = openContext(racePlugin, rootA);
 
   // 4a. Dispose while onLoad is suspended and resume while bridge === undefined.
   const firstGate = makeGate();

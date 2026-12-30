@@ -5,11 +5,15 @@
 // reintroduces string-key bookkeeping the platform already covers.
 //
 // AST-only: visit each `CallExpression`, match a property-access callee
-// whose method identifier is `getAttribute` or `setAttribute`, and fire
+// whose method identifier is `getAttribute`, `setAttribute`, `removeAttribute`
+// or `hasAttribute`, called with the number of arguments it takes, and fire
 // when the first argument is a `StringLiteral` whose text starts with
-// `data-`. The literal-prefix gate isolates the data-attribute path from
-// every other attribute the same methods reach.
-// https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-dom-node-dataset.md
+// `data-` in any letter case. The literal-prefix gate isolates the
+// data-attribute path from every other attribute the same methods reach.
+//
+// An awaited `getAttribute` belongs to a browser driver, whose elements have no
+// `dataset`. Only a read by `getAttribute` has a `dataset` form behind `?.`.
+// https://github.com/sindresorhus/eslint-plugin-unicorn/blob/v64.0.0/docs/rules/prefer-dom-node-dataset.md
 package linthost
 
 import (
@@ -25,29 +29,31 @@ func (unicornPreferDomNodeDataset) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindCallExpression}
 }
 func (unicornPreferDomNodeDataset) Check(ctx *Context, node *shimast.Node) {
-  call := node.AsCallExpression()
-  if call == nil || call.Expression == nil || call.Expression.Kind != shimast.KindPropertyAccessExpression {
+  _, method, ok := propertyAccessParts(node.Expression())
+  if !ok || hasQuestionDot(node) {
     return
   }
-  access := call.Expression.AsPropertyAccessExpression()
-  if access == nil {
+  count := 1
+  switch method {
+  case "getAttribute":
+    if _, parent := outsideWrappers(node); parent != nil && parent.Kind == shimast.KindAwaitExpression {
+      return
+    }
+  case "setAttribute":
+    count = 2
+  case "removeAttribute", "hasAttribute":
+  default:
     return
   }
-  method := identifierText(access.Name())
-  if method != "getAttribute" && method != "setAttribute" {
+  if method != "getAttribute" && hasQuestionDot(stripParens(node.Expression())) {
     return
   }
-  if call.Arguments == nil || len(call.Arguments.Nodes) == 0 {
+  arguments := node.Arguments()
+  if len(arguments) != count || arguments[0].Kind != shimast.KindStringLiteral ||
+    !strings.HasPrefix(strings.ToLower(stringLiteralText(arguments[0])), "data-") {
     return
   }
-  first := call.Arguments.Nodes[0]
-  if first == nil || first.Kind != shimast.KindStringLiteral {
-    return
-  }
-  if !strings.HasPrefix(stringLiteralText(first), "data-") {
-    return
-  }
-  ctx.Report(node, "Prefer `.dataset` over `getAttribute` / `setAttribute` for `data-*` attributes.")
+  ctx.Report(node, "Prefer `.dataset` over `"+method+"` for `data-*` attributes.")
 }
 
 func init() {

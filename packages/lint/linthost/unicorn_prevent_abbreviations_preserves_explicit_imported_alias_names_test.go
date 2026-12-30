@@ -4,9 +4,15 @@ import (
   "testing"
 )
 
-// TestUnicornPreventAbbreviationsPreservesExplicitImportedAliasNames verifies that the fixer compares an authored err-as-error import and use output.
+// TestUnicornPreventAbbreviationsPreservesExplicitImportedAliasNames verifies
+// that `import { a as b }` keeps the name of the export when its alias is
+// renamed.
 //
-// The imported export name belongs to the module contract, while the local alias can rename independently.
+// The first name belongs to the other module, and changing it would import
+// something that does not exist.
+//
+//  1. Fix `import { err as err }` from an external module.
+//  2. Require `{ err as error }` in the authored output.
 //
 // @evidence contracts/testing.md#behavioral-verification The fixer compares an authored err-as-error import and use output.
 // @evidence contracts/testing.md#independent-expectations The imported export name belongs to the module contract, while the local alias can rename independently.

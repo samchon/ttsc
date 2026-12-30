@@ -7,13 +7,14 @@ import (
   "weak"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
+  "github.com/samchon/ttsc/packages/lint/rule"
 )
 
-// fileRuleCacheLimit caps the number of weak SourceFile entries retained in the
-// clean-file memo. Because values store only flags, weak node pointers and
-// copied names, and never a strong pointer to any AST node or SourceFile, GC
-// reclaims edited or released files immediately; the cap only bounds dead
-// weak-pointer slots between sweeps.
+// fileRuleCacheLimit is the number of weak SourceFile entries from which the
+// clean-file memo sweeps out dead ones. Because values store only flags, weak
+// node pointers and copied names, and never a strong pointer to any AST node or
+// SourceFile, GC reclaims edited or released files immediately, and every live
+// entry belongs to a file the host holds.
 const fileRuleCacheLimit = 8192
 
 // documentedOptionsCacheLimit caps memoized `evidence/documented` option
@@ -24,7 +25,6 @@ const (
   documentedSymbolType uint8 = 1 << iota
   documentedSymbolFunction
   documentedSymbolProperty
-  documentedSymbolOther
 )
 
 // fileRuleCleanState records which pure-AST file rules completed with zero
@@ -45,8 +45,6 @@ type fileRuleCleanState struct {
   docMissingMask uint8
   hostsKnown     bool
   hosts          []weakDocumentedHost
-  // hostWalks counts how often this file's identities were collected.
-  hostWalks int
 }
 
 // weakDocumentedHost is a documentedHost that keeps no part of its file alive.
@@ -61,7 +59,13 @@ type weakDocumentedHost struct {
   targets []string
 }
 
-var fileRuleCache = newFileRuleCleanCache()
+func init() {
+  shared := newFileRuleCleanCache()
+  rule.Register(singularRule{cache: shared})
+  rule.Register(documentedRule{cache: shared, options: newDocumentedOptionsCache()})
+  rule.Register(todoRule{cache: shared})
+  rule.Register(reviewRule{cache: shared})
+}
 
 type fileRuleCleanCache struct {
   mutex   sync.RWMutex
@@ -77,7 +81,7 @@ func newFileRuleCleanCache() *fileRuleCleanCache {
 }
 
 func (cache *fileRuleCleanCache) lookup(file *shimast.SourceFile) (fileRuleCleanState, bool) {
-  if cache == nil || file == nil {
+  if cache == nil {
     return fileRuleCleanState{}, false
   }
   key := weak.Make(file)
@@ -91,7 +95,7 @@ func (cache *fileRuleCleanCache) update(
   file *shimast.SourceFile,
   mutate func(*fileRuleCleanState),
 ) {
-  if cache == nil || file == nil {
+  if cache == nil {
     return
   }
   key := weak.Make(file)
@@ -108,9 +112,9 @@ func (cache *fileRuleCleanCache) update(
         delete(cache.entries, candidate)
       }
     }
-    if len(cache.entries) >= cache.limit {
-      clear(cache.entries)
-    }
+    // The next sweep waits until half of the entries can be dead, so the sweeps
+    // cost no more than the files that were added.
+    cache.limit = max(fileRuleCacheLimit, 2*len(cache.entries))
   }
   var state fileRuleCleanState
   mutate(&state)
@@ -162,6 +166,9 @@ func (cache *fileRuleCleanCache) recordDocumentedMissingMask(file *shimast.Sourc
 // Only a file that may carry an evidence tag is remembered. `evidence/review`
 // asks about no other file, so keeping the rest would hold memory nobody reads.
 func (cache *fileRuleCleanCache) documentedHosts(file *shimast.SourceFile) []documentedHost {
+  if cache == nil {
+    return documentedHosts(file)
+  }
   if state, ok := cache.lookup(file); ok && state.hostsKnown {
     hosts := make([]documentedHost, 0, len(state.hosts))
     for _, kept := range state.hosts {
@@ -200,7 +207,6 @@ func (cache *fileRuleCleanCache) documentedHosts(file *shimast.SourceFile) []doc
     }
   }
   cache.update(file, func(state *fileRuleCleanState) {
-    state.hostWalks++
     state.hostsKnown = known
     state.hosts = kept
   })
@@ -213,10 +219,8 @@ func documentedSymbolBit(symbol string) uint8 {
     return documentedSymbolType
   case "function":
     return documentedSymbolFunction
-  case "property":
-    return documentedSymbolProperty
   default:
-    return documentedSymbolOther
+    return documentedSymbolProperty
   }
 }
 
@@ -228,34 +232,19 @@ func documentedSelectionMask(selected symbolSet) uint8 {
   return mask
 }
 
-// containsFoldASCII reports whether text contains an ASCII needle
-// case-insensitively without allocating a lowercased copy of text.
-func containsFoldASCII(text string, needle string) bool {
-  n := len(needle)
-  if n == 0 {
-    return true
-  }
-  if len(text) < n {
-    return false
-  }
-  firstLower := needle[0]
-  firstUpper := firstLower
-  if firstLower >= 'a' && firstLower <= 'z' {
-    firstUpper = firstLower - ('a' - 'A')
-  } else if firstLower >= 'A' && firstLower <= 'Z' {
-    firstLower = firstLower + ('a' - 'A')
-  }
-  limit := len(text) - n
-  for i := 0; i <= limit; i++ {
-    c := text[i]
-    if c != firstLower && c != firstUpper {
-      continue
+// containsFold reports whether text holds the needle in any case, without a
+// lowercased copy of the text. The needle opens with a byte that has no case.
+func containsFold(text string, needle string) bool {
+  for {
+    at := strings.IndexByte(text, needle[0])
+    if at < 0 || len(text)-at < len(needle) {
+      return false
     }
-    if strings.EqualFold(text[i:i+n], needle) {
+    if strings.EqualFold(text[at:at+len(needle)], needle) {
       return true
     }
+    text = text[at+1:]
   }
-  return false
 }
 
 type cachedDocumentedOptions struct {
@@ -263,12 +252,9 @@ type cachedDocumentedOptions struct {
   problems []string
 }
 
-var documentedOptionsMemo = newDocumentedOptionsCache()
-
 type documentedOptionsCache struct {
   mutex   sync.RWMutex
   entries map[string]cachedDocumentedOptions
-  order   []string
 }
 
 func newDocumentedOptionsCache() *documentedOptionsCache {
@@ -278,6 +264,9 @@ func newDocumentedOptionsCache() *documentedOptionsCache {
 }
 
 func (cache *documentedOptionsCache) decode(raw json.RawMessage) (symbolSet, []string) {
+  if cache == nil {
+    return decodeDocumentedOptions(raw)
+  }
   key := string(raw)
   cache.mutex.RLock()
   if cached, hit := cache.entries[key]; hit {
@@ -290,17 +279,17 @@ func (cache *documentedOptionsCache) decode(raw json.RawMessage) (symbolSet, []s
 
   cache.mutex.Lock()
   defer cache.mutex.Unlock()
-  if cached, hit := cache.entries[key]; hit {
-    return cached.selected, cached.problems
-  }
-  if len(cache.order) >= documentedOptionsCacheLimit {
-    delete(cache.entries, cache.order[0])
-    cache.order = cache.order[1:]
+  if len(cache.entries) >= documentedOptionsCacheLimit {
+    // Files ask for their options in one order, so removing the oldest would
+    // leave no later request a hit. A range starts at a random entry.
+    for victim := range cache.entries {
+      delete(cache.entries, victim)
+      break
+    }
   }
   cache.entries[key] = cachedDocumentedOptions{
     selected: selected,
     problems: problems,
   }
-  cache.order = append(cache.order, key)
   return selected, problems
 }

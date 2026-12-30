@@ -153,6 +153,9 @@ export async function test_workspace_project_checks_visit_each_reached_config_on
     [physical, physical],
     "the queue lost the physical config",
   );
+  visited.length = 0;
+  createWorkspaceProjectChecks({}, visit)(consumer, [physical, logical]);
+  assert.deepEqual(visited, [physical], "the link names a checked config");
   const asked: string[] = [];
   const lookup = (name: string) => {
     asked.push(name);

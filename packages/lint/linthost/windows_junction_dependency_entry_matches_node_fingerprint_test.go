@@ -23,7 +23,7 @@ import (
 // @evidence contracts/testing.md#behavioral-verification configDependencyDigest on a real windowsjunction-created directory entry equals the independently encoded symlink-target hash.
 // @evidence contracts/testing.md#independent-expectations The loader wire contract hashes SHA256 over symlink followed by NUL and the os.Readlink target; the test constructs that digest independently of configDependencyDigest.
 // @evidence contracts/testing.md#distinguishing-cases Owns a real directory junction whose directory-like Go mode must still take the link fingerprint route; ordinary file and directory digest behavior remains in config-cache units.
-// @evidence contracts/testing.md#execution-ownership This Windows-constrained Go unit directly invokes the maintained package operation in the owning linthost process over disposable filesystem inputs. Windows supplies aliases and junction fixtures; no installed SDK, source overlay, product build or product host child is required. Fixture-only mklink preparation does not execute the behavior under test.
+// @evidence contracts/testing.md#execution-ownership This Windows-constrained Go unit directly invokes the maintained package operation in the owning linthost process over disposable filesystem inputs. Windows supplies aliases and junction fixtures; no installed SDK, source overlay, product build or product host child is required. The product's own junction call prepares the fixture.
 func TestWindowsJunctionDependencyEntryMatchesNodeFingerprint(t *testing.T) {
   root := t.TempDir()
   target := filepath.Join(root, "target")

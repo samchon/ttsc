@@ -36,7 +36,7 @@ func TestProjectInputTracePreservesUnavailableProofs(t *testing.T) {
     wrong := &authoredInputs{content: "changed"}
     next := &authoredInputs{content: "same"}
     if !trace.Stands(first) || trace.Stands(wrong) || !trace.Stands(next) {
-      t.Fatal("proof status changed the answer comparison")
+      t.Error("proof status changed the answer comparison")
     }
     if original.dropped != want || first.dropped != want || wrong.dropped != 0 || next.dropped != want {
       t.Errorf("unavailable=%t withdrawals=%d,%d,%d,%d", unavailable, original.dropped, first.dropped, wrong.dropped, next.dropped)

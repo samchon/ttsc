@@ -6,6 +6,7 @@ import path from "node:path";
 import { resolveNativeTypeScriptPackage } from "../../../../../packages/ttsc/src/compiler/internal/resolveNativeTypeScriptPackage";
 import { ConfigJsonText } from "../../../../../packages/ttsc/src/internal/ConfigJsonText";
 import { RuntimeModuleFormat } from "../../../../../packages/ttsc/src/launcher/internal/runtime/RuntimeModuleFormat";
+import { workspaceReferenceDependencies } from "../../../../../packages/ttsc/src/launcher/internal/runtime/workspaceReferenceDependencies";
 import { resolveSourceBuildCachePaths } from "../../../../../packages/ttsc/src/plugin/internal/source/resolveSourceBuildCachePaths";
 
 /**
@@ -14,15 +15,18 @@ import { resolveSourceBuildCachePaths } from "../../../../../packages/ttsc/src/p
  *
  * Windows PowerShell 5 writes the mark, and `JSON.parse` rejects it: TypeScript
  * package discovery found no compiler, a `"type": "module"` package was served
- * as CommonJS, and a workspace root's `workspaces` was ignored.
+ * as CommonJS, a workspace root's `workspaces` was ignored, and a referenced
+ * package was not built ahead of its first import.
  *
  * 1. Parse marked text and refuse marked malformed text.
  * 2. Discover a TypeScript alias through a marked project manifest and a marked
  *    installed manifest.
  * 3. Classify a source below a marked `"type": "module"` manifest as a module.
  * 4. Select a marked workspace root as the cache owner of a member package.
+ * 5. Seed the prebuild with a referenced project whose marked manifest exports
+ *    TypeScript.
  *
- * @evidence contracts/testing.md#behavioral-verification Calls ConfigJsonText.parse, resolveNativeTypeScriptPackage, RuntimeModuleFormat.moduleFormat and resolveSourceBuildCachePaths on authored manifests and asserts the parsed value, the selected package, the module format and the cache root.
+ * @evidence contracts/testing.md#behavioral-verification Calls ConfigJsonText.parse, resolveNativeTypeScriptPackage, RuntimeModuleFormat.moduleFormat, resolveSourceBuildCachePaths and workspaceReferenceDependencies on authored manifests and asserts the parsed value, the selected package, the module format, the cache root and the seeded project.
  * @evidence contracts/testing.md#independent-expectations Node's handling of a leading mark, npm's alias syntax, Node's package-scope rule and the documented `<workspaceRoot>/node_modules/.cache/ttsc` layout define every expectation.
  * @evidence contracts/testing.md#distinguishing-cases Marked and marked-malformed text, a marked alias manifest that only discovery through the mark reaches, a marked module scope, and a marked workspace root that would otherwise leave the member package as its own cache owner. The Go readers are owned by TestPackageManifestAcceptsAByteOrderMark.
  * @evidence contracts/testing.md#execution-ownership A unit test that calls repository source in-process on its own temporary tree.
@@ -79,6 +83,20 @@ export function test_package_manifest_readers_accept_a_byte_order_mark(): void {
     assert.equal(
       resolveSourceBuildCachePaths(member, undefined, env).root,
       path.join(workspace, "node_modules", ".cache", "ttsc"),
+    );
+
+    const referrer = path.join(root, "references", "tsconfig.json");
+    const library = path.join(root, "references", "library");
+    write(referrer, JSON.stringify({ references: [{ path: "./library" }] }));
+    write(path.join(library, "tsconfig.json"), "{}");
+    write(
+      path.join(library, "package.json"),
+      `${bom}{"exports":"./src/index.ts"}`,
+    );
+    assert.deepEqual(
+      workspaceReferenceDependencies(referrer, []),
+      [path.join(library, "tsconfig.json")],
+      "a referenced package with a marked manifest was passed over",
     );
   } finally {
     fs.rmSync(root, { recursive: true, force: true });

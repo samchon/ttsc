@@ -56,22 +56,12 @@ type reactPerfNativeAllowList struct {
 }
 
 func reactPerfIsTSXFile(ctx *Context) bool {
-  if ctx == nil || ctx.File == nil {
-    return false
-  }
   return strings.EqualFold(filepath.Ext(string(ctx.File.FileName())), ".tsx")
 }
 
 func reactPerfAttributeExpression(initializer *shimast.Node) *shimast.Node {
-  if initializer == nil {
-    return nil
-  }
   if initializer.Kind == shimast.KindJsxExpression {
-    expr := initializer.AsJsxExpression()
-    if expr == nil {
-      return nil
-    }
-    return expr.Expression
+    return initializer.AsJsxExpression().Expression
   }
   return initializer
 }
@@ -98,25 +88,21 @@ func reactPerfLoadNativeAllowList(ctx *Context) reactPerfNativeAllowList {
   return allow
 }
 
+// parseReactPerfNativeAllowList allows nothing for a value that is neither "all"
+// nor an array of strings.
 func parseReactPerfNativeAllowList(rawPayload json.RawMessage) (reactPerfNativeAllowList, error) {
-  if len(rawPayload) == 0 {
-    return reactPerfNativeAllowList{}, nil
-  }
   var raw reactPerfRuleOptions
-  if json.Unmarshal(rawPayload, &raw) != nil || len(raw.NativeAllowList) == 0 {
+  if decodeRuleOptions(rawPayload, &raw) != nil {
     return reactPerfNativeAllowList{}, nil
   }
 
   var mode string
-  if err := json.Unmarshal(raw.NativeAllowList, &mode); err == nil {
-    if mode == "all" {
-      return reactPerfNativeAllowList{all: true}, nil
-    }
-    return reactPerfNativeAllowList{}, nil
+  if textOption(&mode)(raw.NativeAllowList) == nil {
+    return reactPerfNativeAllowList{all: mode == "all"}, nil
   }
 
   var names []string
-  if err := json.Unmarshal(raw.NativeAllowList, &names); err != nil {
+  if withoutNullEntries(textListOption(&names))(raw.NativeAllowList) != nil {
     return reactPerfNativeAllowList{}, nil
   }
   out := reactPerfNativeAllowList{names: make(map[string]struct{}, len(names))}
@@ -129,30 +115,13 @@ func parseReactPerfNativeAllowList(rawPayload json.RawMessage) (reactPerfNativeA
 }
 
 func reactPerfIsIntrinsicAttribute(attrNode *shimast.Node) bool {
-  if attrNode == nil {
-    return false
-  }
-  parent := attrNode.Parent
-  if parent == nil || parent.Kind != shimast.KindJsxAttributes {
-    return false
-  }
-  owner := parent.Parent
-  if owner == nil {
-    return false
-  }
-
+  owner := attrNode.Parent.Parent
   var tag *shimast.Node
   switch owner.Kind {
   case shimast.KindJsxOpeningElement:
-    opening := owner.AsJsxOpeningElement()
-    if opening != nil {
-      tag = opening.TagName
-    }
+    tag = owner.AsJsxOpeningElement().TagName
   case shimast.KindJsxSelfClosingElement:
-    selfClosing := owner.AsJsxSelfClosingElement()
-    if selfClosing != nil {
-      tag = selfClosing.TagName
-    }
+    tag = owner.AsJsxSelfClosingElement().TagName
   }
   if tag == nil || tag.Kind != shimast.KindIdentifier {
     return false

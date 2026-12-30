@@ -2,10 +2,10 @@ import type { SpawnSyncReturns } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
+import { isMissingPathError } from "../../system/path/isMissingPathError";
+import { runSynchronously } from "../../system/process/runSynchronously";
 import { CommandDeadlineError } from "../CommandDeadlineError";
-import { E2ETrace } from "../E2ETrace";
 import { parseWindowsDirectoryCaseSensitivity } from "../parseWindowsDirectoryCaseSensitivity";
-import { spawnSyncPiped } from "../spawnSyncPiped";
 import type { FilesystemPathIdentityOperations } from "./FilesystemPathIdentityOperations";
 import { foldAsciiCase } from "./foldAsciiCase";
 import { resolveFilesystemPath } from "./resolveFilesystemPath";
@@ -42,7 +42,7 @@ import { resolveFilesystemPath } from "./resolveFilesystemPath";
  * @evidence contracts/portability.md#os-neutral-implementation Native realpath, lstat and readdir observe alternate names; darwin and win32 select their read-only volume or directory probes, and the platform's path dialect keys the memo.
  * @evidence contracts/performance.md#efficient-algorithms A miss enumerates the directory's immediate entries and stops at the first conclusive alternate, which costs two metadata reads where the filesystem numbers its entries; darwin can walk same-device ancestors and Windows can launch directory and volume fsutil queries. A hit is one map lookup.
  * @evidence contracts/performance.md#reuse-equivalent-work Every context of one unit shares each directory's answer, so a unit asks the filesystem once per directory instead of once per context.
- * @evidence contracts/performance.md#bound-retention-and-release-resources The memo holds one entry per queried directory without eviction for the unit's lifetime; releasing the returned function releases it. Probes hold no handle after returning, and spawnSyncPiped bounds the time of a Windows query.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources The memo holds one entry per queried directory without eviction for the unit's lifetime; releasing the returned function releases it. Probes hold no handle after returning, and a Windows query has a deadline.
  */
 export function createCaseSensitivityObservations(
   operations: Partial<
@@ -65,12 +65,17 @@ export function createCaseSensitivityObservations(
     run: operations.run ?? runWindowsCommand,
   };
   const answers = new Map<string, boolean | undefined>();
-  return (directory) => {
+  const observe = (directory: string): boolean | undefined => {
     const key = resolveFilesystemPath(directory, platform);
     if (answers.has(key)) return answers.get(key);
     let answer: boolean | undefined;
     try {
-      answer = filesystemDirectoryIsCaseSensitive(key, platform, probes);
+      answer = filesystemDirectoryIsCaseSensitive(
+        key,
+        platform,
+        probes,
+        observe,
+      );
     } catch (error) {
       // A query that was stopped is no observation. A slow machine would
       // otherwise compare names by another policy without a word.
@@ -82,6 +87,7 @@ export function createCaseSensitivityObservations(
     answers.set(key, answer);
     return answer;
   };
+  return observe;
 }
 
 function filesystemDirectoryIsCaseSensitive(
@@ -93,12 +99,19 @@ function filesystemDirectoryIsCaseSensitive(
     realpath(location: string): string;
     run: typeof runWindowsCommand;
   },
+  observe: (directory: string) => boolean | undefined,
 ): boolean | undefined {
   const pathApi = platform === "win32" ? path.win32 : path.posix;
   let entries: string[];
   try {
     entries = operations.readdir(directory);
-  } catch {
+  } catch (error) {
+    // A regular file on the way is no directory either: inherit its nearest
+    // existing ancestor folder's case policy, matching Go `driver/pathidentity`.
+    if ((error as NodeJS.ErrnoException)?.code === "ENOTDIR") {
+      const parent = pathApi.dirname(directory);
+      if (parent !== directory) return observe(parent);
+    }
     return undefined;
   }
   const foldedNames = new Map<string, string>();
@@ -115,15 +128,14 @@ function filesystemDirectoryIsCaseSensitive(
     try {
       found = operations.lstat(pathApi.join(directory, alternate));
     } catch (error) {
-      if (isMissingFilesystemEntry(error)) {
+      if (isMissingPathError(error)) {
         // Enumeration is not an atomic snapshot. An absent alternate proves
         // sensitivity only if the original spelling still names an entry.
         try {
           operations.lstat(pathApi.join(directory, name));
           return true;
         } catch (originalError) {
-          if (isMissingFilesystemEntry(originalError) === false)
-            throw originalError;
+          if (isMissingPathError(originalError) === false) throw originalError;
         }
         continue;
       }
@@ -147,7 +159,7 @@ function filesystemDirectoryIsCaseSensitive(
       );
       return actual !== alias;
     } catch (error) {
-      if (isMissingFilesystemEntry(error) === false) throw error;
+      if (isMissingPathError(error) === false) throw error;
     }
   }
   if (platform === "darwin") {
@@ -178,7 +190,7 @@ function filesystemDirectoryIsCaseSensitive(
           );
           return actual !== alias;
         } catch (error) {
-          if (isMissingFilesystemEntry(error) === false) throw error;
+          if (isMissingPathError(error) === false) throw error;
         }
       }
       current = parent;
@@ -236,9 +248,13 @@ function runWindowsCommand(
   command: string,
   args: readonly string[],
 ): Pick<SpawnSyncReturns<string | Buffer>, "error" | "status" | "stdout"> {
-  return E2ETrace.synchronous(command, args, {}, "path-case-probe", () =>
-    spawnSyncPiped(command, args, { windowsHide: true }),
-  );
+  return runSynchronously(command, args, {
+    // fsutil reads one flag. A watch waits for the answer.
+    deadlineMs: 120_000,
+    origin: "path-case-probe",
+    output: "pipes",
+    windowsHide: true,
+  });
 }
 
 /**
@@ -266,13 +282,5 @@ function alternateCase(value: string): string {
     character === character.toLowerCase()
       ? character.toUpperCase()
       : character.toLowerCase(),
-  );
-}
-
-function isMissingFilesystemEntry(error: unknown): boolean {
-  return (
-    error instanceof Error &&
-    "code" in error &&
-    (error.code === "ENOENT" || error.code === "ENOTDIR")
   );
 }

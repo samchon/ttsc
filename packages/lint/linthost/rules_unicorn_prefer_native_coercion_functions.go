@@ -5,13 +5,14 @@
 // allocation, a stack frame, and a layer of indirection at every call
 // site while reading as the operation it actually performs.
 //
-// AST-only: visit `KindArrowFunction` and `KindFunctionExpression`. Fire
-// when the function takes exactly one bare-identifier parameter AND its
-// body is either an arrow expression body that calls one of the named
-// constructors with the parameter as the sole argument, or a block body
-// with a single `return <Name>(<param>);` statement. An async function, a
-// generator, a type predicate, a default and a rest parameter are more than a
-// wrapper.
+// AST-only: visit every function with a body but accessors and constructors.
+// Fire when the function takes exactly one bare-identifier parameter AND does
+// nothing but return a call of one of the named constructors with the parameter
+// as the sole argument. An async function, a generator, a type predicate, a
+// default and a rest parameter are more than a wrapper.
+//
+// A callback `x => x` that `filter`, `find`, `some` and the other methods with a
+// tested result receive converts to a boolean as well, and wants `Boolean`.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-native-coercion-functions.md
 package linthost
 
@@ -23,14 +24,17 @@ func (unicornPreferNativeCoercionFunctions) Name() string {
   return "unicorn/prefer-native-coercion-functions"
 }
 func (unicornPreferNativeCoercionFunctions) Visits() []shimast.Kind {
-  return []shimast.Kind{shimast.KindArrowFunction, shimast.KindFunctionExpression}
+  return []shimast.Kind{
+    shimast.KindArrowFunction, shimast.KindFunctionExpression,
+    shimast.KindFunctionDeclaration, shimast.KindMethodDeclaration,
+  }
 }
 func (unicornPreferNativeCoercionFunctions) Check(ctx *Context, node *shimast.Node) {
   params := node.Parameters()
   if len(params) != 1 {
     return
   }
-  paramName := parameterIdentifierName(params[0])
+  paramName := identifierText(params[0].Name())
   if paramName == "" {
     return
   }
@@ -39,53 +43,42 @@ func (unicornPreferNativeCoercionFunctions) Check(ctx *Context, node *shimast.No
   if parameter := params[0].AsParameterDeclaration(); parameter.Initializer != nil || parameter.DotDotDotToken != nil {
     return
   }
-  if hasModifier(node, shimast.KindAsyncKeyword) ||
-    node.Kind == shimast.KindFunctionExpression && node.AsFunctionExpression().AsteriskToken != nil {
+  if hasModifier(node, shimast.KindAsyncKeyword) || isGeneratorFunction(node) {
     return
   }
   if result := node.Type(); result != nil && result.Kind == shimast.KindTypePredicate {
     return
   }
-  call := unicornPreferNativeCoercionBodyCall(node.Body())
-  if call == nil || !unicornPreferNativeCoercionIsCoercion(call, paramName) ||
-    !namesGlobal(ctx, call.Expression()) {
-    return
+  value := unicornOnlyReturnedValue(node.Body())
+  switch {
+  case value == nil:
+  case value.Kind == shimast.KindCallExpression:
+    if unicornPreferNativeCoercionIsCoercion(value, paramName) && namesGlobal(ctx, value.Expression()) {
+      ctx.Report(node, "Use the bare `String` / `Number` / `Boolean` / `BigInt` function reference instead of a wrapper.")
+    }
+  case identifierText(value) == paramName && unicornIsTestingCallback(node):
+    ctx.Report(node, "Use the bare `Boolean` function reference instead of returning the argument to be tested.")
   }
-  ctx.Report(node, "Use the bare `String` / `Number` / `Boolean` / `BigInt` function reference instead of an arrow wrapper.")
 }
 
-// unicornPreferNativeCoercionBodyCall normalizes a function body to the
-// inner `CallExpression`. A concise arrow body returns its expression
-// directly; a block body must contain exactly one `return <expr>;` and
-// the returned expression must itself be a call.
-func unicornPreferNativeCoercionBodyCall(body *shimast.Node) *shimast.Node {
-  if body == nil {
-    return nil
+// unicornIsTestingCallback reports whether function is the first argument of an
+// array method that only tests what its callback returns.
+func unicornIsTestingCallback(function *shimast.Node) bool {
+  callback, call := outsideWrappers(function)
+  if call == nil || call.Kind != shimast.KindCallExpression || hasQuestionDot(call) ||
+    len(call.Arguments()) == 0 || call.Arguments()[0] != callback {
+    return false
   }
-  if body.Kind != shimast.KindBlock {
-    expr := stripParens(body)
-    if expr == nil || expr.Kind != shimast.KindCallExpression {
-      return nil
-    }
-    return expr
+  callee := stripParens(call.Expression())
+  _, method, ok := propertyAccessParts(callee)
+  if !ok || hasQuestionDot(callee) {
+    return false
   }
-  block := body.AsBlock()
-  if block == nil || block.Statements == nil || len(block.Statements.Nodes) != 1 {
-    return nil
+  switch method {
+  case "every", "filter", "find", "findLast", "findIndex", "findLastIndex", "some":
+    return true
   }
-  stmt := block.Statements.Nodes[0]
-  if stmt == nil || stmt.Kind != shimast.KindReturnStatement {
-    return nil
-  }
-  ret := stmt.AsReturnStatement()
-  if ret == nil || ret.Expression == nil {
-    return nil
-  }
-  expr := stripParens(ret.Expression)
-  if expr == nil || expr.Kind != shimast.KindCallExpression {
-    return nil
-  }
-  return expr
+  return false
 }
 
 // unicornPreferNativeCoercionIsCoercion reports whether `call` is a

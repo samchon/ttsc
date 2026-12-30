@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { nativeRealpath } from "../../../internal/pathIdentity/nativeRealpath";
 import { realPath } from "../../../internal/pathIdentity/realPath";
 
 /**
@@ -23,7 +24,7 @@ import { realPath } from "../../../internal/pathIdentity/realPath";
  * @evidence contracts/common.md#clear-and-simple-design One helper owns the per-process directory memo; ownership indexes and proofs keep their own fresh resolutions.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts No case folding or name-based rule stands for resolution; the memo holds only native answers for directories.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs state the method, the cost it removes, the lifetime premise and the fallback.
- * @evidence contracts/portability.md#os-neutral-implementation Native lstat identifies links, including Windows junctions, and realpathSync.native expands directory links and short names; the entry's own name keeps its loaded spelling.
+ * @evidence contracts/portability.md#os-neutral-implementation Native lstat identifies links, including Windows junctions, and nativeRealpath expands directory links and short names; the entry's own name keeps its loaded spelling.
  * @evidence contracts/performance.md#efficient-algorithms One metadata request per module and one physical resolution per distinct directory.
  * @evidence contracts/performance.md#reuse-equivalent-work Modules of one directory share its resolution for the process, the lifetime over which the module loader itself keeps a resolved module.
  * @evidence contracts/performance.md#bound-retention-and-release-resources The memo keeps one string pair per directory that held a loaded or scanned module, without eviction, for the process.
@@ -34,7 +35,11 @@ export function modulePhysicalPath(file: string): string {
       const directory = path.dirname(file);
       let physical = directories.get(directory);
       if (physical === undefined) {
-        physical = fs.realpathSync.native(directory);
+        physical = nativeRealpath(directory);
+        if (directories.size >= MAX_DIRECTORIES) {
+          const oldest = directories.keys().next().value;
+          if (oldest !== undefined) directories.delete(oldest);
+        }
         directories.set(directory, physical);
       }
       return path.join(physical, path.basename(file));
@@ -47,3 +52,4 @@ export function modulePhysicalPath(file: string): string {
 
 /** Physical paths of directories whose modules were loaded or scanned. */
 const directories = new Map<string, string>();
+const MAX_DIRECTORIES = 4096;

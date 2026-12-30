@@ -228,7 +228,7 @@ func (m *ignoredMembership) stands(path string, metadata diskMetadata, disk *dis
   if metadata != rule.metadata || metadata.status == diskUnknown {
     return false
   }
-  if metadata.status != diskFile || disk != nil && disk.separable(metadata) {
+  if metadata.status != diskFile || disk.separable(metadata) {
     return true
   }
   if !rule.hashed {
@@ -239,9 +239,6 @@ func (m *ignoredMembership) stands(path string, metadata diskMetadata, disk *dis
 }
 
 func (m *ignoredMembership) hash(path string) ([sha256.Size]byte, bool) {
-  if m.read == nil {
-    return [sha256.Size]byte{}, false
-  }
   content, err := m.read(path)
   return sha256.Sum256(content), err == nil
 }

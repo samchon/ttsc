@@ -1,12 +1,16 @@
-import cp from "node:child_process";
+import assert from "node:assert/strict";
 import fs from "node:fs";
 import { createRequire } from "node:module";
-import os from "node:os";
 import path from "node:path";
+
+import { ExperimentCommands } from "../../shared/src/ExperimentCommands.ts";
+import { ExperimentTarballs } from "../../shared/src/ExperimentTarballs.ts";
+import { assertConsoleOutput } from "../../shared/src/assertConsoleOutput.ts";
 
 const experimentRoot = path.resolve(import.meta.dirname, "..");
 const root = path.resolve(experimentRoot, "../..");
-const tarballs = path.join(root, "experimental", "tarballs");
+const commands = new ExperimentCommands();
+const tarballs = new ExperimentTarballs(root, commands);
 const workspace = path.join(experimentRoot, ".tmp", "project");
 const skipPack = process.argv.includes("--skip-pack");
 const consumer = process.argv
@@ -16,7 +20,8 @@ const platformKey = `${process.platform}-${process.arch}`;
 const platformPackage = `@ttsc/${platformKey}`;
 const platformTarball = `ttsc-${platformKey}`;
 const packageTarballs = ["banner", "lint", "paths", "strip"];
-const registryDependencies = ["typescript@^7.0.2"];
+const allTarballs = ["ttsc", platformTarball, ...packageTarballs];
+const registryDependencies = ["typescript@^7.1.2"];
 const { runIndependent } = createRequire(import.meta.url)(
   "../../test-unplugin/src/contracts/run-independent.cjs",
 );
@@ -37,11 +42,12 @@ async function main() {
       "shared consumer must stay outside this scenario's temporary root",
     );
   } else if (!skipPack) {
-    prepareCurrentTarballs();
+    tarballs.pack(allTarballs, process.env.TTSC_INSTALL_SKIP_BUILD !== "1");
   }
   prepareWorkspace();
-  if (consumer === undefined) installTarballs();
-  else {
+  if (consumer === undefined) {
+    tarballs.install(workspace, registryDependencies, allTarballs);
+  } else {
     // Both packed contracts use one actual dependency install. Keep this
     // scenario's sources separate from the adapter's mutable build fixtures.
     const modules = path.join(path.resolve(consumer), "node_modules");
@@ -69,7 +75,7 @@ async function main() {
         platformPackage,
         "typescript",
         ...packageTarballs.map((name) => `@ttsc/${name}`),
-      ].map((name) => [name, name === "typescript" ? "^7.0.2" : "*"]),
+      ].map((name) => [name, name === "typescript" ? "^7.1.2" : "*"]),
     );
     fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));
   }
@@ -90,41 +96,6 @@ async function main() {
     `Failed compiler installation contracts: ${failed.map((verify) => verify.name).join(", ")}`,
   );
   console.log("Success");
-}
-
-function prepareCurrentTarballs() {
-  if (process.env.TTSC_INSTALL_SKIP_BUILD !== "1") run("pnpm run build", root);
-
-  fs.mkdirSync(tarballs, { recursive: true });
-  for (const name of ["ttsc", platformTarball, ...packageTarballs]) {
-    fs.rmSync(path.join(tarballs, `${name}.tgz`), { force: true });
-  }
-
-  packPackage("ttsc", "ttsc");
-  packPackage(platformTarball, platformTarball);
-  for (const name of packageTarballs) {
-    packPackage(name, name);
-  }
-}
-
-function packPackage(packageDirName, tarballName) {
-  const packageDir = path.join(root, "packages", packageDirName);
-  assert(fs.existsSync(packageDir), `${packageDirName} package must exist`);
-
-  const output = path.join(tarballs, `${tarballName}.tgz`);
-  fs.rmSync(output, { force: true });
-  const result = run(
-    `pnpm pack --json --out ${JSON.stringify(output)}`,
-    packageDir,
-    {},
-    { echoOutput: false },
-  );
-  const summary = parsePackSummary(result.stdout, packageDirName);
-  const fileCount = Array.isArray(summary.files) ? summary.files.length : 0;
-  console.log(
-    `packed ${packageDirName} -> ${path.relative(root, output)} (${fileCount} files)`,
-  );
-  assert(fs.existsSync(output), `${packageDirName} package tarball must exist`);
 }
 
 function prepareWorkspace() {
@@ -221,20 +192,6 @@ function prepareWorkspace() {
   );
 }
 
-function installTarballs() {
-  const command = [
-    "npm install",
-    "--ignore-scripts",
-    "--no-audit",
-    "--no-fund",
-    ...registryDependencies,
-    tarball("ttsc"),
-    tarball(platformTarball),
-    ...packageTarballs.map(tarball),
-  ].join(" ");
-  run(command, workspace);
-}
-
 function verifyInstalledPackages() {
   const platformBin = path.join(
     workspace,
@@ -264,7 +221,7 @@ function verifyInstalledPackages() {
     "ttsc package must not ship a workspace-local native fallback",
   );
 
-  const platformVersion = runExecutable(
+  const platformVersion = commands.execute(
     platformBin,
     ["--version"],
     workspace,
@@ -276,9 +233,9 @@ function verifyInstalledPackages() {
     "the exact installed platform binary must print build metadata",
   );
 
-  const version = run("npx ttsc --version", workspace).stdout;
+  const version = commands.run("npx ttsc --version", workspace).stdout;
   assert(/^ttsc /m.test(version), "npx ttsc --version must print ttsc banner");
-  const ttsx = run("npx ttsx --version", workspace).stdout;
+  const ttsx = commands.run("npx ttsx --version", workspace).stdout;
   assert(/^ttsx /m.test(ttsx), "npx ttsx --version must print ttsx banner");
 }
 
@@ -337,7 +294,8 @@ function verifyTtscBuild() {
   );
   assertConsoleOutput(
     "node dist/main.js",
-    runNode([output], workspace, "node dist/main.js").stdout,
+    commands.execute(process.execPath, [output], workspace, "node dist/main.js")
+      .stdout,
     "installed-runner-ok",
   );
 }
@@ -345,7 +303,7 @@ function verifyTtscBuild() {
 function verifyTtsxRun() {
   assertConsoleOutput(
     "npx ttsx --cwd . src/main.ts",
-    run("npx ttsx --cwd . src/main.ts", workspace).stdout,
+    commands.run("npx ttsx --cwd . src/main.ts", workspace).stdout,
     "installed-runner-ok",
   );
 }
@@ -436,14 +394,6 @@ function verifyLintConfigLoaderWithRealpathTemp() {
   );
 }
 
-function assertConsoleOutput(command, stdout, expected) {
-  const actual = stdout.trim();
-  assert(
-    actual === expected,
-    `${command} must print ${JSON.stringify(expected)} to stdout, got ${JSON.stringify(actual)}`,
-  );
-}
-
 function bannerPreamble(text) {
   const lines = text.split(/\r?\n/).filter((line, index, all) => {
     return index < all.length - 1 || line.trim() !== "";
@@ -463,87 +413,6 @@ function bannerPreamble(text) {
 
 function countOccurrences(text, search) {
   return text.split(search).length - 1;
-}
-
-function tarball(name) {
-  const file = path.join(tarballs, `${name}.tgz`);
-  assert(fs.existsSync(file), `${name}.tgz must exist`);
-  return file;
-}
-
-function run(command, cwd, extraEnv = {}, options = {}) {
-  console.log(`$ ${command}`);
-  const started = Date.now();
-  try {
-    const result = cp.execSync(command, {
-      cwd,
-      encoding: "utf8",
-      env: {
-        ...process.env,
-        ...extraEnv,
-        npm_config_cache:
-          process.env.npm_config_cache ||
-          path.join(os.tmpdir(), "ttsc-npm-cache"),
-      },
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    if (result && options.echoOutput !== false) {
-      process.stdout.write(result);
-    }
-    return { stdout: result };
-  } finally {
-    console.log(
-      `$ ${command} finished in ${formatDuration(Date.now() - started)}`,
-    );
-  }
-}
-
-function parsePackSummary(stdout, packageDirName) {
-  try {
-    return JSON.parse(stdout);
-  } catch {
-    throw new Error(`${packageDirName} package pack summary must be JSON`);
-  }
-}
-
-function runNode(args, cwd, label) {
-  const command = label ?? [process.execPath, ...args].join(" ");
-  console.log(`$ ${command}`);
-  const started = Date.now();
-  const result = cp.spawnSync(process.execPath, args, {
-    cwd,
-    encoding: "utf8",
-    env: process.env,
-    maxBuffer: 1024 * 1024 * 64,
-    windowsHide: true,
-  });
-  if (result.stdout) process.stdout.write(result.stdout);
-  if (result.stderr) process.stderr.write(result.stderr);
-  console.log(
-    `$ ${command} finished in ${formatDuration(Date.now() - started)}`,
-  );
-  assert(result.status === 0, `node ${args.join(" ")} failed`);
-  return result;
-}
-
-function runExecutable(executable, args, cwd, label) {
-  const command = label ?? [executable, ...args].join(" ");
-  console.log(`$ ${command}`);
-  const started = Date.now();
-  const result = cp.spawnSync(executable, args, {
-    cwd,
-    encoding: "utf8",
-    env: process.env,
-    maxBuffer: 1024 * 1024 * 64,
-    windowsHide: true,
-  });
-  if (result.stdout) process.stdout.write(result.stdout);
-  if (result.stderr) process.stderr.write(result.stderr);
-  console.log(
-    `$ ${command} finished in ${formatDuration(Date.now() - started)}`,
-  );
-  assert(result.status === 0, `${command} failed`);
-  return result;
 }
 
 function runInstalledTtsc(args, cwd) {
@@ -586,38 +455,11 @@ function spawnInstalledTtsc(args, cwd, extraEnv = {}) {
   );
   assert(fs.existsSync(ttsx), "installed ttsx launcher must exist");
 
-  const command = `node ${path.relative(cwd, launcher)} ${args.join(" ")}`;
-  console.log(`$ ${command}`);
-  const started = Date.now();
-  const result = cp.spawnSync(process.execPath, [launcher, ...args], {
+  return commands.observe(
+    process.execPath,
+    [launcher, ...args],
     cwd,
-    encoding: "utf8",
-    env: {
-      ...process.env,
-      ...extraEnv,
-      TTSC_GO_BINARY: embeddedGo,
-      TTSC_TTSX_BINARY: ttsx,
-    },
-    maxBuffer: 1024 * 1024 * 64,
-    windowsHide: true,
-  });
-  if (result.stdout) process.stdout.write(result.stdout);
-  if (result.stderr) process.stderr.write(result.stderr);
-  console.log(
-    `$ ${command} finished in ${formatDuration(Date.now() - started)}`,
+    `node ${path.relative(cwd, launcher)} ${args.join(" ")}`,
+    { ...extraEnv, TTSC_GO_BINARY: embeddedGo, TTSC_TTSX_BINARY: ttsx },
   );
-  return result;
-}
-
-function formatDuration(milliseconds) {
-  if (milliseconds < 1000) {
-    return `${milliseconds}ms`;
-  }
-  return `${(milliseconds / 1000).toFixed(1)}s`;
-}
-
-function assert(condition, message) {
-  if (!condition) {
-    throw new Error(message);
-  }
 }

@@ -11,136 +11,87 @@ import (
 // missing-case edits remain opt-in and are inserted before both kinds of
 // recognized defaults.
 //
-//  1. Offer a unique-symbol case before a real default, but never through
-//     source.fixAll.ttsc. Offer a namespace-qualified enum case before an inline
-//     comment default.
-//  2. Fill an empty switch using safe bracket syntax for a quoted enum member.
-//  3. Add a required default after the last real clause of an open switch.
-//  4. Execute each command-backed suggestion and re-check the resulting source
-//     through the real lint command to require clean compiler/rule diagnostics.
+// The place of a new case is found in the user's text. A case behind a default, or
+// one on the line of a comment, would change what the switch says.
+//
+//  1. Ask for the suggestion of a switch with a default, with a comment in place of
+//     one, without any clause, and without a default that its options require.
+//  2. Execute it, and require the authored source.
+//  3. Require that source.fixAll.ttsc offers nothing for it.
+//  4. Check the new source with the real lint command, and require no finding.
 //
 // @evidence contracts/testing.md#behavioral-verification Command-backed switch suggestions preserve unique-symbol/default and enum/comment anchors, use safe quoted-member syntax, fill empty switches and re-check rewritten sources.
-// @evidence contracts/testing.md#independent-expectations The expected result is not a literal full source: the body asserts the authored case labels (case second, case Domain.Mode.Done, Weird["test-test"] or Weird['test-test'], Weird.plain, default) by substring and relative index against the authored anchors, and then requires the rewritten source to pass a clean lint check. The authored labels and anchor relations are independent expectations. The clean check is a regression oracle using the same rule plus compiler validation; it cannot independently certify complete exhaustiveness or pin exact inserted whitespace.
-// @evidence contracts/testing.md#distinguishing-cases Four switch shapes are each suggested and executed: a unique-symbol union before a real default (also required to be absent from source.fixAll.ttsc), a namespace-qualified enum before a trailing comment, an empty switch over an enum with a quoted member, and an open string switch with requireDefaultForNonUnion. Each rewritten source must then pass a clean check command run, which is the only exhaustiveness oracle; the inserted text of all four shapes is asserted only by relative position and substring (the fourth by the `default:` index after `case "known":`), never as exact whitespace.
+// @evidence contracts/testing.md#independent-expectations Each expected source is authored whole, with the place, the indentation and the body of the new clauses. Only the quotes of a quoted member may be either kind, because the compiler prints them. The clean check uses the same rule and the compiler, so it cannot certify exhaustiveness alone.
+// @evidence contracts/testing.md#distinguishing-cases Four switch shapes are each suggested and executed: a unique-symbol union before a real default, a namespace-qualified enum before a trailing comment, an empty switch over an enum with a quoted member, and an open string switch with requireDefaultForNonUnion. None of them may appear in source.fixAll.ttsc.
 // @evidence contracts/testing.md#execution-ownership Calls run lsp-code-actions, lsp-execute-command and check in process through the shared helpers for four temporary projects; no editor or built host is started.
 func TestLSPSwitchExhaustivenessSuggestionsPreserveDefaultAnchors(t *testing.T) {
-  uniqueSource := `declare const first: unique symbol;
-declare const second: unique symbol;
-declare const value: typeof first | typeof second;
-switch (value) {
-  case first:
-    break;
-  default:
-    break;
-}
-`
-  uniqueRoot := seedLintProject(t, uniqueSource)
-  seedLintRules(t, uniqueRoot, map[string]string{switchExhaustivenessCheckRuleName: "error"})
-  uniqueURI := lintTestFileURI(t, filepath.Join(uniqueRoot, "src", "main.ts"))
-  uniqueAction := switchExhaustivenessSuggestionActionForTest(t, uniqueRoot, uniqueURI, 3)
-  fixed := applySwitchExhaustivenessSuggestionForTest(
-    t,
-    uniqueRoot,
-    uniqueURI,
-    uniqueSource,
-    uniqueAction,
-  )
-  caseIndex := strings.Index(fixed, "case second:")
-  defaultIndex := strings.Index(fixed, "default:")
-  if caseIndex < 0 || defaultIndex < 0 || caseIndex >= defaultIndex {
-    t.Fatalf("unique-symbol suggestion did not precede the real default:\n%s", fixed)
-  }
-  fixAll := runLSPCodeActionsForRangeForTest(
-    t,
-    uniqueRoot,
-    uniqueURI,
-    `{"start":{"line":3,"character":0},"end":{"line":4,"character":0}}`,
-    `{"only":["source.fixAll.ttsc"]}`,
-  )
-  if len(fixAll) != 0 {
-    t.Fatalf("suggestion-only finding leaked into source.fixAll.ttsc: %#v", fixAll)
-  }
-  assertSwitchExhaustivenessSuggestedSourceForTest(t, uniqueRoot, fixed)
-
-  enumSource := `namespace Domain {
-  export enum Mode { Ready, Done }
-}
-declare const value: Domain.Mode;
-switch (value) {
-  case Domain.Mode.Ready:
-    break // no default
-}
-`
-  enumRoot := seedLintProject(t, enumSource)
-  seedLintRules(t, enumRoot, map[string]string{switchExhaustivenessCheckRuleName: "error"})
-  enumURI := lintTestFileURI(t, filepath.Join(enumRoot, "src", "main.ts"))
-  enumAction := switchExhaustivenessSuggestionActionForTest(t, enumRoot, enumURI, 4)
-  fixed = applySwitchExhaustivenessSuggestionForTest(
-    t,
-    enumRoot,
-    enumURI,
-    enumSource,
-    enumAction,
-  )
-  caseIndex = strings.Index(fixed, "case Domain.Mode.Done:")
-  commentIndex := strings.Index(fixed, "// no default")
-  if caseIndex < 0 || commentIndex < 0 || caseIndex >= commentIndex {
-    t.Fatalf("enum suggestion did not precede the comment default:\n%s", fixed)
-  }
-  assertSwitchExhaustivenessSuggestedSourceForTest(t, enumRoot, fixed)
-
-  quotedSource := `enum Weird { "test-test" = "test-test", plain = "plain" }
-declare const value: Weird;
-switch (value) {}
-`
-  quotedRoot := seedLintProject(t, quotedSource)
-  seedLintRules(t, quotedRoot, map[string]string{switchExhaustivenessCheckRuleName: "error"})
-  quotedURI := lintTestFileURI(t, filepath.Join(quotedRoot, "src", "main.ts"))
-  quotedAction := switchExhaustivenessSuggestionActionForTest(t, quotedRoot, quotedURI, 2)
-  fixed = applySwitchExhaustivenessSuggestionForTest(
-    t,
-    quotedRoot,
-    quotedURI,
-    quotedSource,
-    quotedAction,
-  )
-  hasQuotedCase := strings.Contains(fixed, `case Weird["test-test"]:`) ||
-    strings.Contains(fixed, `case Weird['test-test']:`)
-  if !hasQuotedCase || !strings.Contains(fixed, "case Weird.plain:") {
-    t.Fatalf("empty-switch suggestion emitted unsafe enum cases:\n%s", fixed)
-  }
-  assertSwitchExhaustivenessSuggestedSourceForTest(t, quotedRoot, fixed)
-
-  openSource := `declare const value: string;
-switch (value) {
-  case "known":
-    break;
-}
-`
-  openRoot := seedLintProject(t, openSource)
-  seedLintConfig(t, openRoot, map[string]any{
-    "rules": map[string]any{
-      switchExhaustivenessCheckRuleName: []any{
-        "error",
-        map[string]any{"requireDefaultForNonUnion": true},
-      },
+  const body = `: { throw new Error("Not implemented yet"); }`
+  for _, row := range []struct {
+    name           string
+    requireDefault bool
+    // before is the text above the switch, and line the one the switch is on.
+    before    string
+    line      int
+    old, want string
+  }{
+    {
+      name:   "a unique symbol before a default",
+      before: "declare const first: unique symbol;\ndeclare const second: unique symbol;\ndeclare const value: typeof first | typeof second;\n",
+      line:   3,
+      old:    "switch (value) {\n  case first:\n    break;\n  default:\n    break;\n}\n",
+      want:   "switch (value) {\n  case first:\n    break;\n  case second" + body + "\n  default:\n    break;\n}\n",
     },
-  })
-  openURI := lintTestFileURI(t, filepath.Join(openRoot, "src", "main.ts"))
-  openAction := switchExhaustivenessSuggestionActionForTest(t, openRoot, openURI, 1)
-  fixed = applySwitchExhaustivenessSuggestionForTest(
-    t,
-    openRoot,
-    openURI,
-    openSource,
-    openAction,
-  )
-  knownIndex := strings.Index(fixed, `case "known":`)
-  defaultIndex = strings.Index(fixed, "default:")
-  if knownIndex < 0 || defaultIndex < 0 || knownIndex >= defaultIndex {
-    t.Fatalf("required-default suggestion did not follow the last case:\n%s", fixed)
+    {
+      name:   "an enum member before a comment",
+      before: "namespace Domain {\n  export enum Mode { Ready, Done }\n}\ndeclare const value: Domain.Mode;\n",
+      line:   4,
+      old:    "switch (value) {\n  case Domain.Mode.Ready:\n    break // no default\n}\n",
+      want:   "switch (value) {\n  case Domain.Mode.Ready:\n    break \n  case Domain.Mode.Done" + body + "\n  // no default\n}\n",
+    },
+    {
+      name:   "every member of an empty switch",
+      before: "enum Weird { \"test-test\" = \"test-test\", plain = \"plain\" }\ndeclare const value: Weird;\n",
+      line:   2,
+      old:    "switch (value) {}\n",
+      want:   "switch (value) {\n  case Weird[\"test-test\"]" + body + "\n  case Weird.plain" + body + "\n}\n",
+    },
+    {
+      name:           "a default behind the last case",
+      requireDefault: true,
+      before:         "declare const value: string;\n",
+      line:           1,
+      old:            "switch (value) {\n  case \"known\":\n    break;\n}\n",
+      want:           "switch (value) {\n  case \"known\":\n    break;\n  default" + body + "\n}\n",
+    },
+  } {
+    t.Run(row.name, func(t *testing.T) {
+      source := row.before + row.old
+      root := seedLintProject(t, source)
+      seedLintConfig(t, root, map[string]any{
+        "rules": map[string]any{
+          switchExhaustivenessCheckRuleName: []any{"error", map[string]any{"requireDefaultForNonUnion": row.requireDefault}},
+        },
+      })
+      uri := lintTestFileURI(t, filepath.Join(root, "src", "main.ts"))
+      action := switchExhaustivenessSuggestionActionForTest(t, root, uri, row.line)
+      fixed := applySwitchExhaustivenessSuggestionForTest(t, root, uri, source, action)
+      // The compiler prints the name of a quoted member, and either quote is right.
+      if got := strings.ReplaceAll(fixed, "['test-test']", "[\"test-test\"]"); got != row.before+row.want {
+        t.Errorf("the suggestion gives\n%s\nwant\n%s", got, row.before+row.want)
+      }
+      fixAll := runLSPCodeActionsForRangeForTest(
+        t,
+        root,
+        uri,
+        fmt.Sprintf(`{"start":{"line":%d,"character":0},"end":{"line":%d,"character":0}}`, row.line, row.line+1),
+        `{"only":["source.fixAll.ttsc"]}`,
+      )
+      if len(fixAll) != 0 {
+        t.Errorf("suggestion-only finding leaked into source.fixAll.ttsc: %#v", fixAll)
+      }
+      assertSwitchExhaustivenessSuggestedSourceForTest(t, root, fixed)
+    })
   }
-  assertSwitchExhaustivenessSuggestedSourceForTest(t, openRoot, fixed)
 }
 
 func switchExhaustivenessSuggestionActionForTest(

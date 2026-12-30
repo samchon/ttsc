@@ -12,13 +12,13 @@ Source: [`eslint-plugin-promise`](https://github.com/eslint-community/eslint-plu
 
 Each rule name links to the detailed section below.
 
-Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tree/master/tests/test-lint/src/cases) or package-level rule tests when project layout matters.
+Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tree/master/packages/lint/test/testdata/corpus) or package-level rule tests when project layout matters.
 
 - [`promise/always-return`](#rule-promise-always-return): Require every `then()` callback to either `return` a value or `throw`.
 - [`promise/avoid-new`](#rule-promise-avoid-new): Reject every `new Promise(...)` construction.
 - [`promise/catch-or-return`](#rule-promise-catch-or-return): Require unreturned promise chains to terminate with `catch()`.
-- [`promise/no-callback-in-promise`](#rule-promise-no-callback-in-promise): Reject direct invocation of an error-first callback inside a `then()` or `catch()` handler.
-- [`promise/no-multiple-resolved`](#rule-promise-no-multiple-resolved): Detect Promise executor bodies with more than one resolve/reject call.
+- [`promise/no-callback-in-promise`](#rule-promise-no-callback-in-promise): Reject a call of `callback`, `cb`, `next` or `done` inside a `then()` or `catch()` handler.
+- [`promise/no-multiple-resolved`](#rule-promise-no-multiple-resolved): Detect a resolve/reject call that one path of a Promise executor reaches after another one.
 - [`promise/no-native`](#rule-promise-no-native): Require every file that uses `Promise` to import or require the implementation explicitly.
 - [`promise/no-nesting`](#rule-promise-no-nesting): Reject nested `then()`/`catch()` calls inside the body of a Promise callback.
 - [`promise/no-new-statics`](#rule-promise-no-new-statics): Reject `new` applied to Promise statics such as `new Promise.resolve(x)`.
@@ -29,8 +29,8 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 - [`promise/prefer-await-to-callbacks`](#rule-promise-prefer-await-to-callbacks): Flag continuation-passing callback shapes.
 - [`promise/prefer-await-to-then`](#rule-promise-prefer-await-to-then): Prefer `await` over explicit `.then()`/`.catch()`/`.finally()` chains.
 - [`promise/prefer-catch`](#rule-promise-prefer-catch): Prefer `.catch(handler)` over the two-argument form `.then(onFulfilled, onRejected)`.
-- [`promise/spec-only`](#rule-promise-spec-only): Reject non-standard `Promise` statics such as `Promise.done`, `Promise.spread`.
-- [`promise/valid-params`](#rule-promise-valid-params): Enforce the argument counts the Promise spec defines for each method, `Promise.all`/`Promise.race` take exactly one.
+- [`promise/spec-only`](#rule-promise-spec-only): Reject members of `Promise` and `Promise.prototype` that the spec does not define, such as `Promise.done` or `Promise.prototype.spread`.
+- [`promise/valid-params`](#rule-promise-valid-params): Enforce the argument count of each Promise method, such as exactly one for `Promise.all`.
 
 ## Rules
 
@@ -96,7 +96,7 @@ Promise.resolve(1).then((value) => value + 1);
 
 ### `promise/no-callback-in-promise`
 
-Reject direct invocation of an error-first callback inside a `then()` or `catch()` handler.
+Reject a call of `callback`, `cb`, `next` or `done` inside a `then()` or `catch()` handler. The rule knows a callback by these names.
 
 Synchronously calling the callback from a promise handler can re-enter it on both the fulfilled and rejected paths.
 
@@ -183,7 +183,7 @@ new Promise.resolve(1);
 
 ### `promise/no-promise-in-callback`
 
-Reject building a promise chain inside the body of an error-first callback.
+Reject building a promise chain inside the body of an error-first callback, which is a function whose first parameter is `err` or `error`. A promise that the callback returns directly passes.
 
 The callback already owns an error channel, so layering `.then()`/`.catch()` on top creates two incompatible failure pipelines. Upstream advice: promisify the outer API instead.
 
@@ -203,7 +203,7 @@ function done(err: Error | null) {
 
 Reject a `return` with a value inside a `finally()` callback.
 
-The chain's resolved value comes from the prior `then`/`catch`, so any value returned from `finally` is discarded, usually signals confusion about where the chain's value comes from.
+The chain keeps the value of the prior `then`/`catch`, so a value returned from `finally` is discarded. Only a returned promise has an effect: the chain waits for it and takes over its rejection.
 
 Example:
 
@@ -233,7 +233,7 @@ Promise.resolve(1).then(() => {
 
 ### `promise/param-names`
 
-Enforce canonical parameter names (`resolve`, `reject`) on Promise executor functions.
+Enforce canonical parameter names (`resolve`, `reject`) on Promise executor functions. A leading underscore, as in `_resolve`, is accepted.
 
 Consistent names make executor bodies greppable and prevent accidental shadowing of the outer `resolve` symbol.
 
@@ -314,7 +314,7 @@ Promise.resolve(1).then(
 
 ### `promise/spec-only`
 
-Reject non-standard `Promise` statics such as `Promise.done`, `Promise.spread`, or library-specific extensions shimmed onto the global.
+Reject members of `Promise` and `Promise.prototype` that the spec does not define, such as `Promise.done` or `Promise.prototype.spread`.
 
 Sticking to spec methods keeps code portable across Promise implementations.
 
@@ -329,7 +329,7 @@ Promise.delay(1);
 
 ### `promise/valid-params`
 
-Enforce the argument counts the Promise spec defines for each method, `Promise.all`/`Promise.race` take exactly one argument.
+Enforce the argument count of each Promise method. `Promise.all`, `allSettled`, `any` and `race` take exactly one argument, `Promise.resolve` and `Promise.reject` zero or one, `.then` one or two, `.catch` and `.finally` exactly one.
 
 `Promise.resolve`/`Promise.reject` take zero or one, `.then` takes one or two, `.catch`/`.finally` take exactly one.
 

@@ -3,6 +3,7 @@ import type fs from "node:fs";
 import path from "node:path";
 
 import type { ITtscCompilerTransformation } from "../../../structures/ITtscCompilerTransformation";
+import { isMissingPathError } from "../../../system/path/isMissingPathError";
 
 /** Native contributor kinds retain their producer's version-one byte codec. */
 type Kind = NonNullable<
@@ -55,11 +56,6 @@ export function nativeInputPredicateState(
   };
   const hash = (bytes: string | Buffer): string =>
     createHash("sha256").update(bytes).digest("hex");
-  const missing = (error: unknown): boolean =>
-    typeof error === "object" &&
-    error !== null &&
-    "code" in error &&
-    (error.code === "ENOENT" || error.code === "ENOTDIR");
   const platform = filesystem.platform ?? process.platform;
   const pathApi = platform === "win32" ? path.win32 : path.posix;
   const readBytes = callbacks.readFile ?? (() => filesystem.readFile(file));
@@ -68,7 +64,7 @@ export function nativeInputPredicateState(
     try {
       currentPhysical = filesystem.realpath(file);
     } catch (error) {
-      if (!missing(error)) return refuse(stage, error);
+      if (!isMissingPathError(error)) return refuse(stage, error);
       currentPhysical = null;
     }
     if (callbacks.realpath?.(currentPhysical) === false)
@@ -81,7 +77,7 @@ export function nativeInputPredicateState(
           ? hash(Buffer.concat([Buffer.from("file\0"), readBytes()]))
           : hash("missing\0");
       } catch (error) {
-        if (!missing(error)) return undefined;
+        if (!isMissingPathError(error)) return undefined;
         digest = hash("missing\0");
       }
     } else if (kind === "entry") {
@@ -105,7 +101,7 @@ export function nativeInputPredicateState(
           digest = hash(kind + "\0");
         }
       } catch (error) {
-        if (!missing(error)) return undefined;
+        if (!isMissingPathError(error)) return undefined;
         digest = hash("missing\0");
       }
     } else if (kind === "directory") {

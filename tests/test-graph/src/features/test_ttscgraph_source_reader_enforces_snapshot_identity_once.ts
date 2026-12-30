@@ -343,4 +343,9 @@ export async function test_ttscgraph_source_reader_enforces_snapshot_identity_on
     undefined,
     "a no-manifest synthetic memory remains usable and source-free",
   );
+  assert.equal(
+    synthetic.documented,
+    true,
+    "only a dump of the older schema is known to lack documentation",
+  );
 }

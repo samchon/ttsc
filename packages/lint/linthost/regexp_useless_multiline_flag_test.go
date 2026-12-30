@@ -18,7 +18,7 @@ import (
 //  3. Assert `m` is reported exactly when the pattern has no `^`/`$` assertion.
 //
 // @evidence contracts/testing.md#behavioral-verification Reports m when no real anchor changes meaning and retains it when anchors occur outside character classes.
-// @evidence contracts/testing.md#independent-expectations ECMAScript m changes ^/$ assertions, not literal or escaped characters; authored report booleans/reasons independently classify all nine patterns.
+// @evidence contracts/testing.md#independent-expectations ECMAScript m changes ^/$ assertions, not literal or escaped characters; authored report booleans/reasons independently classify all twelve patterns.
 // @evidence contracts/testing.md#distinguishing-cases Class, v-class and escaped anchor negatives for usefulness contrast with top-level/group/lookahead live assertions and an escaped-open-bracket boundary.
 // @evidence contracts/testing.md#execution-ownership The Test loop calls parseTS and NewEngine.Run for every literal regex/report/reason row. Errorf collects all independent failures rather than stopping at the first; each row remains owned by this Test. All execute in the lint Go process without installing consumers or building/launching a native product host.
 func TestRegexpUselessMultilineFlag(t *testing.T) {
@@ -31,11 +31,14 @@ func TestRegexpUselessMultilineFlag(t *testing.T) {
     {`/\d+/m`, true, "no anchor at all"},
     {`/[$^]/m`, true, "inside a class, $ and ^ are literal characters"},
     {`/[[a]^]/vm`, true, "and they stay literal inside a v-mode nested class"},
+    {`/a|b/m`, true, "no alternative holds an anchor"},
     {`/a\^b\$c/m`, true, "escaped anchors match the characters themselves"},
 
     // Live `m`: an anchor changes meaning per line.
     {`/^\d+$/m`, false, "both anchors"},
     {`/\d$/m`, false, "a trailing anchor is enough"},
+    {`/^a|b/m`, false, "an anchor in the first alternative is enough"},
+    {`/a|b$/m`, false, "so is one in the last"},
     {`/(?:^a)/m`, false, "an anchor nested in a group counts"},
     {`/(?=^\d)/m`, false, "so does one inside a lookahead"},
     {`/\[^a]/m`, false, "the class never opens: [ is escaped, so ^ asserts"},

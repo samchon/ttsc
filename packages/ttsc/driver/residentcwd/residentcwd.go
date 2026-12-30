@@ -21,36 +21,48 @@ import (
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work Resolving one path retains no reusable result.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Resolution holds no resources after it returns.
 func Resolve(startup, requested string, enterStartup func() error) (string, error) {
+  return resolveWith(startup, requested, enterStartup, filepath.IsAbs, filepath.VolumeName, os.IsPathSeparator, filepath.Separator, filepath.Abs)
+}
+
+func resolveWith(
+  startup, requested string,
+  enterStartup func() error,
+  isAbs func(string) bool,
+  volumeName func(string) string,
+  isSep func(uint8) bool,
+  sep rune,
+  abs func(string) (string, error),
+) (string, error) {
   if requested == "" {
     return startup, nil
   }
-  if filepath.IsAbs(requested) {
+  if isAbs(requested) {
     return requested, nil
   }
-  volume := filepath.VolumeName(requested)
-  startupVolume := filepath.VolumeName(startup)
+  volume := volumeName(requested)
+  startupVolume := volumeName(startup)
   if volume == "" {
-    if os.IsPathSeparator(requested[0]) {
+    if isSep(requested[0]) {
       // Windows also accepts paths rooted on the current volume.
       return startupVolume + requested, nil
     }
-    return anchor(startup, requested), nil
+    return anchorWith(startup, requested, isSep, sep), nil
   }
   if strings.EqualFold(volume, startupVolume) {
-    return anchor(startup, requested[len(volume):]), nil
+    return anchorWith(startup, requested[len(volume):], isSep, sep), nil
   }
   // Let the OS resolve paths relative to a Windows drive's current directory.
   if err := enterStartup(); err != nil {
     return "", err
   }
-  return filepath.Abs(requested)
+  return abs(requested)
 }
 
 // Keep the requested components for native chdir. A parent component after a
 // symbolic link can resolve differently from its lexical simplification.
-func anchor(startup, relative string) string {
-  if relative == "" || startup == "" || os.IsPathSeparator(startup[len(startup)-1]) {
+func anchorWith(startup, relative string, isSep func(uint8) bool, sep rune) string {
+  if relative == "" || startup == "" || isSep(startup[len(startup)-1]) {
     return startup + relative
   }
-  return startup + string(os.PathSeparator) + relative
+  return startup + string(sep) + relative
 }

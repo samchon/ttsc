@@ -8,6 +8,7 @@
  * reason: it consists of references to each folder's name and to their joints.
  *
  * @param part Taken from decoded UTF-8, so it holds no lone surrogate.
+ * @param encode Write the part's characters to bytes of their own.
  * @returns An equal text that refers to nothing else.
  * @evidence contracts/common.md#principled-implementation Encoding and decoding builds a string of its own, whatever representation the engine chose for the part.
  * @evidence contracts/common.md#clear-and-simple-design One expression, shared by every reader that keeps names and drops the text.
@@ -18,6 +19,9 @@
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work The copy is the purpose.
  * @evidence contracts/performance.md#bound-retention-and-release-resources The result holds its own characters only, and the bytes in between are dropped.
  */
-export function detachText(part: string): string {
-  return Buffer.from(part, "utf8").toString("utf8");
+export function detachText(
+  part: string,
+  encode: (part: string) => Buffer = (text) => Buffer.from(text, "utf8"),
+): string {
+  return encode(part).toString("utf8");
 }

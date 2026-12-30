@@ -40,14 +40,7 @@ func TestPopulationLoaderFailureSuppressesMatchedNoFilesDerivative(t *testing.T)
     ),
   }
   loader := newTypeScriptLoader(root, typescript)
-  states, messages := materializeClaimStates(
-    config,
-    markdown,
-    map[string]*artifactInventory{},
-    map[string]*artifactInventory{},
-    typescript,
-    loader,
-  )
+  states, messages := materializeClaimStates(config, graphInventories{Markdown: markdown, TypeScript: typescript}, loader)
   if states[0].References[0].Healthy {
     t.Fatal("a failed population root must keep its reference unhealthy")
   }

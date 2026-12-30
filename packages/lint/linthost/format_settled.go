@@ -13,6 +13,7 @@ import (
   "sync"
   "time"
 
+  "github.com/samchon/ttsc/packages/ttsc/driver/atomicfile"
   "github.com/samchon/ttsc/packages/ttsc/driver/configloaderscratch"
 )
 
@@ -123,8 +124,8 @@ func (s *settledFormats) add(text settledFormat) {
   }
   s.mu.Lock()
   defer s.mu.Unlock()
-  if s.path == "" && len(s.met) >= settledFormatsLimit {
-    clear(s.met)
+  if s.path == "" {
+    makeRoom(s.met, text, settledFormatsLimit)
   }
   s.met[text] = struct{}{}
 }
@@ -155,7 +156,7 @@ func (s *settledFormats) save(now time.Time) {
   for text := range s.met {
     body = append(body, text[:]...)
   }
-  _ = atomicWriteIncrementalFile(s.path, body)
+  _ = atomicfile.Write(s.path, body)
   s.prune(directory, now)
 }
 
@@ -169,7 +170,7 @@ func (s *settledFormats) prune(directory string, now time.Time) {
   }
   for _, entry := range entries {
     limit := settledFormatsAge
-    if strings.HasPrefix(entry.Name(), incrementalStagingPrefix) {
+    if strings.HasPrefix(entry.Name(), atomicfile.StagingPrefix) {
       limit = settledFormatsStagingAge
     }
     file := filepath.Join(directory, entry.Name())

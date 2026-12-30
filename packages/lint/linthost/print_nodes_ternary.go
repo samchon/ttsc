@@ -32,9 +32,6 @@ import (
 // half-reflowed shape.
 func printConditionalExpression(ctx *PrintContext, node *shimast.Node) (Doc, bool) {
   body, covered := buildConditionalChain(ctx, node, ctx.indentUnit())
-  if body.IsNil() {
-    return verbatim(ctx, node), !nodeSpansMultipleLines(ctx, node)
-  }
   return Group(body), covered
 }
 
@@ -45,9 +42,6 @@ func printConditionalExpression(ctx *PrintContext, node *shimast.Node) (Doc, boo
 // Group that owns the break decision.
 func buildConditionalChain(ctx *PrintContext, node *shimast.Node, indentCols int) (Doc, bool) {
   cond := node.AsConditionalExpression()
-  if cond == nil || cond.Condition == nil || cond.WhenTrue == nil || cond.WhenFalse == nil {
-    return Doc{}, true
-  }
   // A comment around the `?`/`:` markers (`a ? /* c */ b : c`) would be dropped
   // by the minted "? "/": " text — the markers are not AST children, so a
   // nested conditional's gap comment slips past the top-level print-width scan
@@ -112,14 +106,12 @@ func ternaryArm(ctx *PrintContext, node *shimast.Node, isConsequent bool) (Doc, 
   // conditional (`(/* keep */ b ? c : d)`): dropping the ParenExpr wrapper would
   // delete that comment. Leaving `inner` as the ParenExpr routes it through the
   // normal printer, whose own self-guard bails to verbatim and preserves it.
-  if inner != nil && inner.Kind == shimast.KindParenthesizedExpression &&
-    !listHasInterItemComments(ctx, inner) {
-    if p := inner.AsParenthesizedExpression(); p != nil && p.Expression != nil &&
-      p.Expression.Kind == shimast.KindConditionalExpression {
-      inner = p.Expression
-    }
+  // Nor when a bare `in` would then begin a loop.
+  if inner.Kind == shimast.KindParenthesizedExpression && !listHasInterItemComments(ctx, inner) &&
+    inner.Expression().Kind == shimast.KindConditionalExpression && !(holdsIn(inner.Expression()) && beginsLoop(inner)) {
+    inner = inner.Expression()
   }
-  if inner != nil && inner.Kind == shimast.KindConditionalExpression {
+  if inner.Kind == shimast.KindConditionalExpression {
     // A nested chain's arms align at 2 past their parent rung. Prettier's
     // ternary-old.js uses that as-is for an ALTERNATE-position nested chain
     // (`align(2)`), but a CONSEQUENT-position one gets an extra

@@ -23,15 +23,16 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 1. Declare those paths for 10 and for 40 directories. Create, rename and delete
  *    an unrelated file, and on Windows report its directory: the path
  *    components resolved, the stats and the reads are equal at both sizes, and
- *    nothing is reported.
+ *    nothing is reported. The deleted name has to resolve a component.
  * 2. Declare one more existing file: one file is read.
  * 3. Create, replace and delete a declared manifest, rename a directory above
  *    others away and back, retarget a declared link's directory and change a
- *    declared file under another spelling: each is reported.
+ *    declared file under another spelling: each is reported. The created
+ *    manifest has to be examined and read.
  *
  * @evidence contracts/testing.md#behavioral-verification The actual WatchTopology decides recorded notifications over real files; the case policy each resolved path component asks for, its metadata reads and its content reads are counted through supplied operations.
  * @evidence contracts/testing.md#independent-expectations The unrelated name is declared nowhere, so its cost may not depend on the population; the test makes every change it expects reported.
- * @evidence contracts/testing.md#distinguishing-cases The two populations differ only in size; unrelated and declared names share a directory, and each way of moving a declared input is a separate step.
+ * @evidence contracts/testing.md#distinguishing-cases The two populations differ only in size; unrelated and declared names share a directory, and each way of moving a declared input is a separate step. Each counter has to move once, so one that nobody calls fails.
  * @evidence contracts/testing.md#execution-ownership This source unit owns its temporary projects, recorded watchers and counted reads, which forward to the native ones; no compiler or OS subscription starts.
  */
 export async function test_watch_topology_decides_a_named_event_without_every_declared_input(): Promise<void> {
@@ -170,6 +171,7 @@ async function measure(size: number): Promise<Record<string, number>> {
     await unrelated("rename here", renamed);
     fs.rmSync(renamed);
     await unrelated("delete", renamed);
+    assert.notEqual(resolved, 0, "an absent name asks its folder's policy");
 
     // 2. One more declaration.
     const added = path.join(directories[4]!, "added.md");
@@ -177,13 +179,15 @@ async function measure(size: number): Promise<Record<string, number>> {
     await settle();
     reads = 0;
     publish([...files, added]);
-    assert.ok(reads <= 1, `one added declaration read ${reads} files`);
+    assert.equal(reads, 1, "one added declaration reads its file alone");
     await settle();
 
     // 3. Declared inputs.
     const manifest = path.join(directories[5]!, "package.json");
     fs.writeFileSync(manifest, "{}");
+    stats = reads = 0;
     await moved("a new manifest", manifest);
+    assert.ok(stats !== 0 && reads !== 0, "a declared input is looked at");
     const staged = path.join(root, "staged.json");
     fs.writeFileSync(staged, '{"name":"replaced"}');
     fs.renameSync(staged, manifest);

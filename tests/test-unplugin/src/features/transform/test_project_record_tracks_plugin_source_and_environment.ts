@@ -28,22 +28,21 @@ import { supplyBuildEnvironments } from "../../internal/supplyBuildEnvironments"
  * 4. Answer first with an older reading of it and require quiet, because a
  *    mismatch is read again before it refutes a state.
  *
- * @evidence contracts/testing.md#behavioral-verification Calls actual pluginSourceState and projectRecordFile/write/read/refreshProjectRecordFiles over a copied fixture. Literal signals zero/one distinguish unchanged and pruned writes, addition, recovery, edit and a changed build environment.
+ * @evidence contracts/testing.md#behavioral-verification Calls actual pluginSourceState and projectRecordFile/write/read/refreshProjectRecordFiles over inline temporary files. Literal signals zero/one distinguish unchanged and pruned writes, addition, recovery, edit and a changed build environment.
  * @evidence contracts/testing.md#independent-expectations Authored source inclusion/pruning and the changed label define quiet versus invalidation independently of the reported digest. Expected signals are literal; pluginSourceState supplies only the delivered baseline.
  * @evidence contracts/testing.md#distinguishing-cases Initial delivery and unchanged refresh, each ignored directory, a new Go file, re-delivery recovery, an existing-file edit, an environment change and an older first reading are separate rows. A null state is rejected as a baseline.
- * @evidence contracts/testing.md#execution-ownership One in-process unit over a copied fixture and a supplied build environment. No process runs.
+ * @evidence contracts/testing.md#execution-ownership One in-process unit over inline temporary files and a supplied build environment. No process runs.
  */
 export async function test_project_record_tracks_plugin_source_and_environment(): Promise<void> {
   const root = fs.realpathSync.native(
     TestProject.tmpdir("ttsc-unplugin-source-record-unit-"),
   );
-  TestProject.copyDirectory(
-    path.join(
-      TestProject.WORKSPACE_ROOT,
-      "packages/unplugin/test/fixtures/e2e/project_record_moves_when_a_plugin_source_does/inputs-1",
-    ),
-    root,
-  );
+  TestProject.writeFiles(root, {
+    "tsconfig.json": '{"include":["src"]}',
+    "src/main.ts": "export {};",
+    "plugin/go.mod": "module example.com/plugin\n\ngo 1.26\n",
+    "plugin/main.go": "package main\n\nfunc main() {}\n",
+  });
   const tsconfig = path.join(root, "tsconfig.json");
   const source = path.join(root, "plugin");
   const sourceBytes = fs.readFileSync(path.join(source, "main.go"));

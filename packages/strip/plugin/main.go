@@ -7,30 +7,18 @@ import (
   "github.com/samchon/ttsc/packages/ttsc/utility"
 )
 
-const version = "0.0.1"
-
-// main exits the standalone process with its command dispatch status.
+// main runs this standalone plugin and exits with its command status. The
+// linked registration remains in init. ttsc compiles this program on the machine
+// of the user, and nothing stamps a version, so it names none.
 //
 // These review grounds cover this private operation and its actual callees.
 // Go Evidence does not admit private declaration acknowledgment tags.
 //
-// Common: Principled implementation: os.Args excludes the executable name and os.Exit propagates the actual run status to the process consumer.
-// Common: Clear and simple design: The entrypoint binds process lifetime while run owns identity and stream delegation.
+// Common: Principled implementation: The package identity, argv without the executable name and the process writers reach the shared command owner, and os.Exit propagates its status.
+// Common: Clear and simple design: One statement binds the process. utility.RunCommandWithIO owns command semantics, and the sibling init import owns registration.
 // Common: Prohibited implementation shortcuts: The process uses the real command return status without rewriting failures or bypassing package registration.
-// Common: Meaningful documentation: The native comment names process status propagation separately from these native review grounds.
-// Portability: OS-neutral implementation: Go's os package supplies native argv and process exit semantics without host-specific command quoting.
+// Common: Meaningful documentation: The native comment names the exit status and the unchanged linked registration separately from these native review grounds.
+// Portability: OS-neutral implementation: Go's os package supplies native argv, streams and process exit semantics without a shell or path reconstruction.
 func main() {
-  os.Exit(run(os.Args[1:]))
-}
-
-// run supplies this standalone plugin's identity and process streams to the
-// shared production utility dispatch; linked registration remains in init.
-//
-// Common: Principled implementation: The package identity and unchanged version constant reach the shared actual command owner with original argv and process writers.
-// Common: Clear and simple design: One delegation leaves command semantics with utility.RunCommandWithIO and package registration with the sibling init import.
-// Common: Prohibited implementation shortcuts: Production execution uses the same dispatch as direct units and retains the real host for build, transform and check.
-// Common: Meaningful documentation: Native prose identifies identity, process stream binding and unchanged linked registration separately from these native review grounds.
-// Portability: OS-neutral implementation: os supplies the native process streams and argv values without a shell or path reconstruction.
-func run(args []string) int {
-  return utility.RunCommandWithIO("@ttsc/strip", version, args, os.Stdout, os.Stderr)
+  os.Exit(utility.RunCommandWithIO("@ttsc/strip", "", os.Args[1:], os.Stdout, os.Stderr))
 }

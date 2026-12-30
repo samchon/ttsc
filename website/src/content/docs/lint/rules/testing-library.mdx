@@ -12,36 +12,36 @@ Source: [`eslint-plugin-testing-library`](https://github.com/testing-library/esl
 
 Each rule name links to the detailed section below.
 
-Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tree/master/tests/test-lint/src/cases) or package-level rule tests when project layout matters.
+Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tree/master/packages/lint/test/testdata/corpus) or package-level rule tests when project layout matters.
 
 ### Disallow
 
 - [`testing-library/no-await-sync-events`](#rule-testing-library-no-await-sync-events): Reject unnecessary `await` before synchronous event helpers.
 - [`testing-library/no-await-sync-queries`](#rule-testing-library-no-await-sync-queries): Reject unnecessary `await` before synchronous queries.
-- [`testing-library/no-container`](#rule-testing-library-no-container): Reject `container` destructuring and DOM query methods on the render result.
-- [`testing-library/no-debugging-utils`](#rule-testing-library-no-debugging-utils): Reject `debug`, `prettyDOM`, `logTestingPlaygroundURL`, and related debugging utilities in committed tests.
+- [`testing-library/no-container`](#rule-testing-library-no-container): Reject calls of the methods of a render result's `container`.
+- [`testing-library/no-debugging-utils`](#rule-testing-library-no-debugging-utils): Reject calls of `debug`, `prettyDOM`, `logTestingPlaygroundURL`, and related debugging utilities in committed tests.
 - [`testing-library/no-dom-import`](#rule-testing-library-no-dom-import): Reject direct `@testing-library/dom` imports.
 - [`testing-library/no-global-regexp-flag-in-query`](#rule-testing-library-no-global-regexp-flag-in-query): Reject global RegExp flags inside query text matchers.
-- [`testing-library/no-manual-cleanup`](#rule-testing-library-no-manual-cleanup): Reject manual `cleanup()` calls.
-- [`testing-library/no-node-access`](#rule-testing-library-no-node-access): Reject direct DOM node traversal from query results.
-- [`testing-library/no-promise-in-fire-event`](#rule-testing-library-no-promise-in-fire-event): Reject Promise-producing expressions passed to `fireEvent`.
-- [`testing-library/no-render-in-lifecycle`](#rule-testing-library-no-render-in-lifecycle): Reject `render(...)` inside lifecycle hooks.
+- [`testing-library/no-manual-cleanup`](#rule-testing-library-no-manual-cleanup): Reject manual `cleanup()` calls and hooks that take it.
+- [`testing-library/no-node-access`](#rule-testing-library-no-node-access): Reject direct DOM node traversal from query results, and their `click()`, `select()` and `submit()`.
+- [`testing-library/no-promise-in-fire-event`](#rule-testing-library-no-promise-in-fire-event): Reject a Promise passed to `fireEvent` as the element.
+- [`testing-library/no-render-in-lifecycle`](#rule-testing-library-no-render-in-lifecycle): Reject `render(...)` inside `beforeEach`, `beforeAll`, `afterEach` and `afterAll`.
 - [`testing-library/no-test-id-queries`](#rule-testing-library-no-test-id-queries): Reject `*ByTestId` queries.
-- [`testing-library/no-unnecessary-act`](#rule-testing-library-no-unnecessary-act): Reject unnecessary `act(...)` wrappers around Testing Library helpers.
-- [`testing-library/no-wait-for-multiple-assertions`](#rule-testing-library-no-wait-for-multiple-assertions): Reject multiple assertions inside one `waitFor` callback, split into separate `waitFor`s.
-- [`testing-library/no-wait-for-side-effects`](#rule-testing-library-no-wait-for-side-effects): Reject side effects inside `waitFor` callbacks, `waitFor` retries the callback.
+- [`testing-library/no-unnecessary-act`](#rule-testing-library-no-unnecessary-act): Reject unnecessary `act(...)` wrappers around Testing Library calls and empty callbacks.
+- [`testing-library/no-wait-for-multiple-assertions`](#rule-testing-library-no-wait-for-multiple-assertions): Reject a further assertion on the same value inside one `waitFor` callback.
+- [`testing-library/no-wait-for-side-effects`](#rule-testing-library-no-wait-for-side-effects): Reject side effects inside `waitFor` callbacks.
 - [`testing-library/no-wait-for-snapshot`](#rule-testing-library-no-wait-for-snapshot): Reject snapshot assertions inside `waitFor`.
 
 ### Prefer
 
 - [`testing-library/prefer-explicit-assert`](#rule-testing-library-prefer-explicit-assert): Require explicit assertions on the result of standalone queries.
 - [`testing-library/prefer-find-by`](#rule-testing-library-prefer-find-by): Prefer `findBy*` over `waitFor` wrapping a `getBy*`.
-- [`testing-library/prefer-implicit-assert`](#rule-testing-library-prefer-implicit-assert): Avoid redundant `toBeInTheDocument()` around `getBy*` queries.
+- [`testing-library/prefer-implicit-assert`](#rule-testing-library-prefer-implicit-assert): Avoid redundant presence matchers around `getBy*` and `findBy*` queries.
 - [`testing-library/prefer-presence-queries`](#rule-testing-library-prefer-presence-queries): Match presence and absence assertions to the query variant that already encodes the same semantic.
 - [`testing-library/prefer-query-by-disappearance`](#rule-testing-library-prefer-query-by-disappearance): Prefer `queryBy*` inside disappearance waits.
-- [`testing-library/prefer-query-matchers`](#rule-testing-library-prefer-query-matchers): Prefer jest-dom document matchers over generic equality checks on Testing Library queries.
+- [`testing-library/prefer-query-matchers`](#rule-testing-library-prefer-query-matchers): Prefer jest-dom document matchers over `toBeNull`, `toBeTruthy` and `toBeFalsy` on Testing Library queries.
 - [`testing-library/prefer-screen-queries`](#rule-testing-library-prefer-screen-queries): Prefer `screen.*` over queries on the render-result object.
-- [`testing-library/prefer-user-event`](#rule-testing-library-prefer-user-event): Prefer `userEvent` over `fireEvent`.
+- [`testing-library/prefer-user-event`](#rule-testing-library-prefer-user-event): Prefer `userEvent` over `fireEvent` for the events that `userEvent` can send.
 - [`testing-library/prefer-user-event-setup`](#rule-testing-library-prefer-user-event-setup): Prefer `userEvent.setup()` (the v14+ instance pattern) over the static `userEvent.*` calls.
 
 ### Consistency
@@ -50,10 +50,10 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 
 ### Other checks
 
-- [`testing-library/await-async-events`](#rule-testing-library-await-async-events): Require awaiting async user-event methods under the v14+ Promise-returning API.
-- [`testing-library/await-async-queries`](#rule-testing-library-await-async-queries): Require awaiting `findBy*` and `findAllBy*` queries.
-- [`testing-library/await-async-utils`](#rule-testing-library-await-async-utils): Require awaiting `waitFor`, `waitForElementToBeRemoved`, and the other async Testing Library utilities.
-- [`testing-library/render-result-naming-convention`](#rule-testing-library-render-result-naming-convention): Require the variable assigned from `render(...)` to use one of the conventional names.
+- [`testing-library/await-async-events`](#rule-testing-library-await-async-events): Require handling the Promise of async user-event methods under the v14+ API.
+- [`testing-library/await-async-queries`](#rule-testing-library-await-async-queries): Require handling the Promise of `findBy*` and `findAllBy*` queries.
+- [`testing-library/await-async-utils`](#rule-testing-library-await-async-utils): Require handling the Promise of `waitFor` and `waitForElementToBeRemoved`.
+- [`testing-library/render-result-naming-convention`](#rule-testing-library-render-result-naming-convention): Require the variable assigned from `render(...)` to be named `view`, `utils` or `renderResult`.
 
 ## Rules
 
@@ -84,7 +84,7 @@ Require awaiting `findBy*` and `findAllBy*` queries.
 
 They return a Promise that resolves once the element appears; an unawaited query yields a pending Promise that no matcher can assert against meaningfully.
 
-This rule, `await-async-events` and `await-async-utils` accept a Promise that is awaited, returned or read by `.then(...)`. It may pass through a variable, an assignment, a conditional or logical expression, or `Promise.all([...])`.
+This rule, `await-async-events` and `await-async-utils` accept a Promise that is awaited, returned or read by `.then(...)`. It may pass through a variable, an assignment, a conditional or logical expression, or `Promise.all([...])`. A matcher for promises, such as `expect(promise).resolves`, accepts it too, so await that assertion.
 
 Example:
 
@@ -114,7 +114,7 @@ function testCase() {
 
 ### `testing-library/await-async-utils`
 
-Require awaiting `waitFor`, `waitForElementToBeRemoved`, and the other async Testing Library utilities.
+Require awaiting the async utilities `waitFor` and `waitForElementToBeRemoved`.
 
 Skipping the `await` means the test moves on before the predicate settles, so subsequent assertions race against the wait.
 
@@ -141,7 +141,7 @@ Options:
 
 - `testIdPattern: string`
 
-  Regular expression every configured test-id attribute value must match, in Go's RE2 syntax. An invalid one is a configuration error. `{fileName}` stands for the text of the basename before the first dot.
+  Regular expression every configured test-id attribute value must match, in Go's RE2 syntax. An invalid one is a configuration error. `{fileName}` stands for the text of the basename before the first dot, also in an `index` file.
 
 - `testIdAttribute?: string | readonly string[]`
 
@@ -197,7 +197,7 @@ async function testCase() {
 
 ### `testing-library/no-container`
 
-Reject `container` destructuring and DOM query methods on the render result.
+Reject calls of the methods of a render result's `container`, such as `container.querySelector(...)`. The container itself may be read and passed on, as in `expect(container.firstChild)` or `within(container)`.
 
 `screen` queries the same document but matches how the user sees the page, keeping tests accessibility-first and resilient to layout refactors that move nodes inside the tree.
 
@@ -207,8 +207,9 @@ Example:
 import { render } from "@testing-library/react";
 
 function testCase() {
-  // reports: testing-library/no-container (error)
   const { container } = render(<button>Save</button>);
+  // reports: testing-library/no-container (error)
+  container.querySelector("button");
 }
 ```
 
@@ -216,7 +217,7 @@ function testCase() {
 
 ### `testing-library/no-debugging-utils`
 
-Reject `debug`, `prettyDOM`, `logTestingPlaygroundURL`, and related debugging utilities in committed tests.
+Reject calls of `debug`, `prettyDOM`, `prettyFormat`, `logDOM`, `logRoles` and `logTestingPlaygroundURL` in committed tests.
 
 They print large DOM dumps to CI logs and only exist to help during local authoring.
 
@@ -275,7 +276,7 @@ function testCase() {
 
 ### `testing-library/no-manual-cleanup`
 
-Reject manual `cleanup()` calls.
+Reject manual `cleanup()` calls and hooks that take it, as in `afterEach(cleanup)`.
 
 Framework wrappers (`@testing-library/react`, ...) register automatic cleanup, so explicit calls duplicate the unmount and can race against the runner's between-test reset.
 
@@ -294,9 +295,9 @@ function testCase() {
 
 ### `testing-library/no-node-access`
 
-Reject direct DOM node traversal from query results (`.parentElement`, `.firstChild`, `.children`, ...).
+Reject direct DOM node traversal from query results (`.parentElement`, `.firstChild`, `.children`, ...) and calls of their `click()`, `select()` and `submit()`.
 
-Traversal couples the test to incidental markup; another semantic query names what the assertion actually cares about.
+Traversal couples the test to incidental markup; another semantic query names what the assertion actually cares about. Use `userEvent` for the actions. `focus()` and `blur()` are allowed.
 
 Example:
 
@@ -326,7 +327,9 @@ function testCase() {
 
 ### `testing-library/no-promise-in-fire-event`
 
-Reject Promise-producing expressions passed to `fireEvent`, since `fireEvent` is synchronous and the Promise is dropped.
+Reject a Promise passed to `fireEvent` as the element, since `fireEvent` is synchronous and needs the element itself.
+
+The rule knows `new Promise(...)`, a call of `Promise.*`, and an async query, utility or user event, also through a variable. Await the Promise first: `fireEvent.click(await screen.findByRole("button"))` is correct.
 
 Example:
 
@@ -335,7 +338,7 @@ import { fireEvent, screen } from "@testing-library/react";
 
 async function testCase() {
   // reports: testing-library/no-promise-in-fire-event (error)
-  fireEvent.click(await screen.findByRole("button"));
+  fireEvent.click(screen.findByRole("button"));
 }
 ```
 
@@ -343,7 +346,7 @@ async function testCase() {
 
 ### `testing-library/no-render-in-lifecycle`
 
-Reject `render(...)` inside lifecycle hooks (`beforeEach`, etc.).
+Reject `render(...)` inside `beforeEach`, `beforeAll`, `afterEach` and `afterAll`.
 
 Each test should render its component directly so the arrange step is visible in-place and auto-cleanup runs between cases without sharing state.
 
@@ -382,9 +385,9 @@ function testCase() {
 
 ### `testing-library/no-unnecessary-act`
 
-Reject unnecessary `act(...)` wrappers around Testing Library helpers.
+Reject unnecessary `act(...)` wrappers around Testing Library helpers, queries and async utilities, and around an empty callback.
 
-`render`, `fireEvent`, and `userEvent` already wrap their work in `act`, so the extra wrapper is dead code that obscures the real state change. A callback that also runs other code is reported too: move the helper out and keep the rest in `act`.
+The library already wraps its work in `act`, so the extra wrapper is dead code that obscures the real state change. A callback that also runs other code is reported too: move the helper out and keep the rest in `act`.
 
 Example:
 
@@ -403,7 +406,9 @@ function testCase() {
 
 ### `testing-library/no-wait-for-multiple-assertions`
 
-Reject multiple assertions inside one `waitFor` callback, split into separate `waitFor`s so each retry boundary is narrow.
+Reject a further assertion on the same value inside one `waitFor` callback.
+
+Its failure shows only after the timeout, so assert it behind the `waitFor`. Assertions on different values are allowed.
 
 Example:
 
@@ -412,10 +417,10 @@ import { expect } from "vitest";
 import { screen, waitFor } from "@testing-library/react";
 
 async function testCase() {
-  // reports: testing-library/no-wait-for-multiple-assertions (error)
   await waitFor(() => {
     expect(screen.queryByText("A")).toBeTruthy();
-    expect(screen.queryByText("B")).toBeTruthy();
+    // reports: testing-library/no-wait-for-multiple-assertions (error)
+    expect(screen.queryByText("A")).toHaveTextContent("A");
   });
 }
 ```
@@ -424,7 +429,7 @@ async function testCase() {
 
 ### `testing-library/no-wait-for-side-effects`
 
-Reject side effects inside `waitFor` callbacks, `waitFor` retries the callback, so side effects fire repeatedly.
+Reject side effects inside `waitFor` callbacks. `waitFor` retries the callback, so side effects fire repeatedly.
 
 Example:
 
@@ -467,7 +472,7 @@ async function testCase() {
 
 Require explicit assertions on the result of standalone queries.
 
-A bare `screen.getByRole(...)` looks like an assertion but only checks presence (and only for `getBy*`); adding `expect(...)` makes the intent and the matched property obvious.
+The rule checks the `getBy*` and `findBy*` queries that stand as a statement. A bare `screen.getByRole(...)` only checks presence; adding `expect(...)` makes the intent and the matched property obvious.
 
 Example:
 
@@ -507,7 +512,7 @@ async function testCase() {
 
 Avoid redundant `toBeInTheDocument()` and other presence matchers around `getBy*` and `findBy*` queries.
 
-`getBy*` already throws when nothing is found, so the extra matcher only restates what the query promises and adds noise to the failure trace.
+Both already fail when nothing is found, so the extra matcher only restates what the query promises and adds noise to the failure trace.
 
 Example:
 
@@ -567,7 +572,7 @@ async function testCase() {
 
 ### `testing-library/prefer-query-matchers`
 
-Prefer jest-dom document matchers (`toBeVisible`, `toHaveTextContent`, ...) over generic equality checks on Testing Library queries.
+Prefer jest-dom document matchers (`toBeInTheDocument`, `toBeVisible`, ...) over `toBeNull`, `toBeTruthy` and `toBeFalsy` on Testing Library queries.
 
 The dedicated matchers explain failures in terms of the DOM property they assert on, not a structural diff of nodes.
 
@@ -607,9 +612,9 @@ function testCase() {
 
 ### `testing-library/prefer-user-event`
 
-Prefer `userEvent` over `fireEvent`.
+Prefer `userEvent` over `fireEvent` for the events that `userEvent` can send, such as `click`, `change` and `keyDown`.
 
-`userEvent` simulates the full sequence of DOM events a real user triggers (focus, keydown, input, change, ...) while `fireEvent` dispatches a single event and skips intermediate state.
+`userEvent` simulates the full sequence of DOM events a real user triggers (focus, keydown, input, change, ...) while `fireEvent` dispatches a single event and skips intermediate state. An event without a counterpart, such as `scroll` or `load`, is not reported.
 
 Example:
 

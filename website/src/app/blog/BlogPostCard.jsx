@@ -1,14 +1,13 @@
 import Link from "next/link";
 
+// The front matter names a day in UTC, wherever the site is built.
 function formatDate(date) {
-  const value = date ? new Date(date) : null;
-  return Number.isNaN(value?.getTime?.()) ? null : value.toLocaleDateString();
+  return new Date(date).toLocaleDateString("en-US", { timeZone: "UTC" });
 }
 
 export default function BlogPostCard({ post }) {
   const { frontMatter } = post;
   const tags = frontMatter.tags ?? [];
-  const date = formatDate(frontMatter.date);
 
   return (
     <Link href={post.route} className="ttsc-blog-card">
@@ -32,7 +31,7 @@ export default function BlogPostCard({ post }) {
           </div>
         ) : null}
         <div className="ttsc-blog-card-meta">
-          {date ? <span>{date}</span> : null}
+          <span>{formatDate(frontMatter.date)}</span>
           {frontMatter.author ? <span>{frontMatter.author}</span> : null}
         </div>
       </div>

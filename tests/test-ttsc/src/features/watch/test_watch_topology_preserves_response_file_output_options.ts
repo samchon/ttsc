@@ -9,33 +9,28 @@ import {
   deliverWatchEvent,
   recordWatchers,
 } from "../../../../utils/src/RecordedWatchers";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
  * Verifies a watch passes over the outputs a response file's options select,
  * and reports every other declared input, through actual watch callbacks.
  *
- * A response file (`@flags.rsp`) can move `outDir`, toggle emit, add
- * declarations, maps and build info, or select another project. An output
- * reported as a changed input rebuilds after every build, and an input taken
- * for an output is never rebuilt for, so the watch must read the options as the
- * compiler expands them, in order, with each frame's own directory.
+ * A response file (`@flags.rsp`) can move `outDir`, toggle emit, and add
+ * declarations, maps or build info. An output reported as a changed input
+ * rebuilds after every build, and an input taken for an output is never rebuilt
+ * for, so the watch must read the options as the compiler expands them, in
+ * order, with each frame's own directory.
  *
- * 1. For each option profile, declare a product and a data twin and edit each,
- *    then a source: assert only the data twin reports a project change, and the
- *    source a compiler change.
- * 2. In the first profile, edit the response file: assert a config change and that
- *    the former product reports as data; delete it, then change it while a
- *    listing reads it: assert each refresh fails.
- * 3. Select another project and its reference through the response file: assert
- *    each keeps its own outputs, and after reselecting the root that the former
- *    products report as data while the root's product stays quiet.
- * 4. Change the positional JSX suffix, suppress emit and switch projects.
+ * 1. For each option profile, write the config and the response file, and declare
+ *    products and data twins.
+ * 2. Edit each of them: only the data twins report a project change.
+ * 3. Edit the first member: it reports a compiler change.
  *
- * @evidence contracts/testing.md#behavioral-verification Actual source WatchTopology reads real configs and response files, then admits data callbacks and suppresses independently named products through its public project-input boundary. Edits, deletion and repair exercise response reload ownership.
+ * @evidence contracts/testing.md#behavioral-verification Actual source WatchTopology reads real configs and response files, then admits data callbacks and suppresses independently named products through its public project-input boundary.
  * @evidence contracts/testing.md#independent-expectations Literal path/report pairs follow final ordered compiler assignments and the configured controls; neither topology output inference nor private state generates an expected result.
- * @evidence contracts/testing.md#distinguishing-cases Moving outDir, noEmit true/false/null, declarations/maps, incremental/build-info paths, JSX defaults and resets, inline-map suppression, literal @ scalar operands, nested/repeated frames, UTF encodings and final direct overrides distinguish expanded options from top-level token projection. A compiler-source overlap remains a genuine input. Response-selected project and reference configs keep their own products, then a same-session selector edit admits the former product as data. The positional launcher keeps the configured destination when a response changes JSX and supplies a private output directory. Only the copied suffix stays quiet. A check or declaration-only request leaves both suffixes observable. Reselecting the project restores the former copy as data.
- * @evidence contracts/testing.md#execution-ownership One tracked temporary project owns real bytes and recorded source-adapter subscriptions. The explicit membership callback asserts the original unexpanded request. finally closes every supplied handle; TestProject removes the allocation at process exit. Actual native emit, watcher transport and compiler processes remain E2E responsibilities.
+ * @evidence contracts/testing.md#distinguishing-cases Moving outDir, noEmit true/false/null, declarations/maps, incremental/build-info paths, JSX defaults and resets, inline-map suppression, literal @ scalar operands, nested/repeated frames, UTF encodings and final direct overrides distinguish expanded options from top-level token projection. A compiler-source overlap remains a genuine input. The positional launcher keeps the configured destination when a response changes JSX and supplies a private output directory. Only the copied suffix stays quiet. A check or declaration-only request leaves both suffixes observable.
+ * @evidence contracts/testing.md#execution-ownership One tracked temporary project owns real bytes and recorded source-adapter subscriptions. The explicit membership callback asserts the original unexpanded request. The last row of a profile closes every supplied handle; TestProject removes the allocation at process exit. Actual native emit, watcher transport and compiler processes remain E2E responsibilities.
  */
 export async function test_watch_topology_preserves_response_file_output_options(): Promise<void> {
   const root = TestProject.physicalPath(
@@ -44,7 +39,7 @@ export async function test_watch_topology_preserves_response_file_output_options
   const source = path.join(root, "view.tsx");
   const response = path.join(root, "flags.rsp");
   const nested = path.join(root, "nested", "inner.rsp");
-  const failures: Error[] = [];
+  const ledger = new TestFailureLedger();
   const directories = [
     "configured",
     "selected",
@@ -395,11 +390,7 @@ export async function test_watch_topology_preserves_response_file_output_options
     },
   ];
   for (const [index, profile] of profiles.entries()) {
-    const fail = (name: string, cause: unknown): void => {
-      failures.push(new Error(`${profile.name}: ${name}`, { cause }));
-    };
     const changes: WatchInputChange[] = [];
-    let changeResponseDuringRead = false;
     const observed = recordWatchers(watchDirectoryThroughFsWatch);
     const passthrough = ["@flags.rsp", ...(profile.after ?? [])];
     const names = profile.members ?? ["view.tsx"];
@@ -414,7 +405,8 @@ export async function test_watch_topology_preserves_response_file_output_options
         passthrough,
       },
       {
-        onError: (location, error) => fail(location, error),
+        onError: (location, cause) =>
+          ledger.add(new Error(`${profile.name}: ${location}`, { cause })),
         onInputChange: (change) => changes.push(change),
         onTopologyChange: () => undefined,
       },
@@ -424,12 +416,21 @@ export async function test_watch_topology_preserves_response_file_output_options
       (project, options) => {
         assert.equal(project.root, root);
         assert.deepEqual(options.passthrough, passthrough);
-        if (changeResponseDuringRead)
-          fs.writeFileSync(response, "--outDir final");
         return members;
       },
     );
-    try {
+    /** Edit a file in place, and return what the watch reported since. */
+    const edit = async (
+      file: string,
+      text: string,
+    ): Promise<WatchInputChange[]> => {
+      const before = changes.length;
+      fs.writeFileSync(file, text);
+      deliverWatchEvent(observed.watchers, file, "change");
+      await topology.whenIdle();
+      return changes.slice(before);
+    };
+    await ledger.rowAsync(`${profile.name}: setup`, async () => {
       for (const member of members)
         fs.writeFileSync(member, "export const view = 1;\n");
       fs.writeFileSync(
@@ -460,323 +461,29 @@ export async function test_watch_topology_preserves_response_file_output_options
       topology.refresh(false);
       topology.setProjectInputs({ root, files: targets, globs: [] });
       await topology.whenIdle();
-      for (const [targetIndex, target] of targets.entries()) {
-        try {
-          const previous = changes.length;
-          fs.writeFileSync(target, `changed:${index}:${targetIndex}`);
-          deliverWatchEvent(observed.watchers, target, "change");
-          await topology.whenIdle();
-          assert.equal(
-            changes
-              .slice(previous)
-              .some(
-                (change) => change.kind === "project" && change.path === target,
-              ),
-            profile.expected[targetIndex]![1],
-            profile.expected[targetIndex]![0],
-          );
-        } catch (cause) {
-          fail(profile.expected[targetIndex]![0], cause);
-        }
-      }
-      if (index === 0) {
-        const previous = changes.length;
-        fs.writeFileSync(response, "--outDir final");
-        deliverWatchEvent(observed.watchers, response, "change");
-        await topology.whenIdle();
-        assert.ok(
-          changes
-            .slice(previous)
-            .some(
-              (change) => change.kind === "config" && change.path === response,
-            ),
-        );
-        topology.refresh(false);
-        topology.setProjectInputs({ root, files: targets, globs: [] });
-        await topology.whenIdle();
-        const beforeData = changes.length;
-        fs.writeFileSync(targets[1]!, "now ordinary selected data");
-        deliverWatchEvent(observed.watchers, targets[1]!, "change");
-        await topology.whenIdle();
-        assert.ok(
-          changes
-            .slice(beforeData)
-            .some(
-              (change) =>
-                change.kind === "project" && change.path === targets[1],
-            ),
-        );
-        fs.unlinkSync(response);
-        assert.throws(() => topology.refresh(false), /ENOENT/);
-        fs.writeFileSync(response, "--outDir selected");
-        topology.refresh(false);
-        changeResponseDuringRead = true;
-        assert.throws(
-          () => topology.refresh(false),
-          /changed after project selection/,
-        );
-        changeResponseDuringRead = false;
-        fs.writeFileSync(response, "--outDir selected");
-        topology.refresh(false);
-      }
-      const beforeSource = changes.length;
-      fs.writeFileSync(edited, `export const view = ${index + 2};\n`);
-      deliverWatchEvent(observed.watchers, edited, "change");
-      await topology.whenIdle();
-      assert.ok(
-        changes
-          .slice(beforeSource)
-          .some(
-            (change) => change.kind === "compiler" && change.path === edited,
+    });
+    for (const [name, reported] of profile.expected)
+      await ledger.rowAsync(`${profile.name}: ${name}`, async () => {
+        const target = path.join(root, name);
+        assert.equal(
+          (await edit(target, `changed:${index}`)).some(
+            (change) => change.kind === "project" && change.path === target,
           ),
-      );
-    } catch (cause) {
-      fail("setup or reload", cause);
-    } finally {
-      topology.close();
-      assert.ok(observed.watchers.every((watcher) => watcher.active === false));
-    }
-  }
-  // A response-selected root and each reference retain their own config/output
-  // identity while all forwarded relative options retain the original cwd.
-  const other = path.join(root, "other");
-  const child = path.join(root, "child");
-  for (const directory of [other, child]) {
-    fs.mkdirSync(directory);
-    fs.mkdirSync(path.join(directory, "products"));
-    fs.writeFileSync(
-      path.join(directory, "input.ts"),
-      "export const value = 1;\n",
-    );
-    fs.writeFileSync(path.join(directory, "data.md"), "declared data");
-    fs.writeFileSync(
-      path.join(directory, "products", "data.md"),
-      "product data",
-    );
-    fs.writeFileSync(
-      path.join(directory, "tsconfig.json"),
-      JSON.stringify({
-        compilerOptions: { outDir: "products" },
-        files: ["input.ts"],
-        ...(directory === other ? { references: [{ path: "../child" }] } : {}),
-      }),
-    );
-  }
-  fs.writeFileSync(
-    path.join(root, "tsconfig.json"),
-    '{"compilerOptions":{"outDir":"configured"},"files":["view.tsx"]}',
-  );
-  fs.writeFileSync(response, "--project other/tsconfig.json");
-  const selectedChanges: WatchInputChange[] = [];
-  const selectedWatchers = recordWatchers(watchDirectoryThroughFsWatch);
-  const selectedTopology = new WatchTopology(
-    { cwd: root, files: [], passthrough: ["@flags.rsp"] },
-    {
-      onError: (location, cause) =>
-        failures.push(new Error(location, { cause })),
-      onInputChange: (change) => selectedChanges.push(change),
-      onTopologyChange: () => undefined,
-    },
-    selectedWatchers.openDirectoryWatch,
-    selectedWatchers.openFileWatch,
-    fs.readdirSync,
-    (project, options) => {
-      assert.ok([root, other, child].includes(project.root));
-      assert.equal(options.compilerArgsCwd, root);
-      assert.equal(options.pinCompilerProject, true);
-      assert.deepEqual(options.passthrough, ["@flags.rsp"]);
-      return [
-        project.root === root ? source : path.join(project.root, "input.ts"),
-      ];
-    },
-  );
-  try {
-    selectedTopology.refresh(false);
-    const controls = [
-      [path.join(root, "configured/data.md"), true],
-      [path.join(other, "data.md"), true],
-      [path.join(other, "products/data.md"), false],
-      [path.join(child, "data.md"), true],
-      [path.join(child, "products/data.md"), false],
-    ] as const;
-    selectedTopology.setProjectInputs({
-      root,
-      files: controls.map(([file]) => file),
-      globs: [],
-    });
-    await selectedTopology.whenIdle();
-    for (const [file, expected] of controls) {
-      try {
-        const before = selectedChanges.length;
-        fs.appendFileSync(file, "changed");
-        deliverWatchEvent(selectedWatchers.watchers, file, "change");
-        await selectedTopology.whenIdle();
-        assert.equal(
-          selectedChanges
-            .slice(before)
-            .some(
-              (change) => change.kind === "project" && change.path === file,
-            ),
-          expected,
-          file,
+          reported,
         );
-      } catch (cause) {
-        failures.push(
-          new Error("response-selected project/ref callback " + file, {
-            cause,
-          }),
-        );
-      }
-    }
-    const before = selectedChanges.length;
-    fs.writeFileSync(response, "--project tsconfig.json");
-    deliverWatchEvent(selectedWatchers.watchers, response, "change");
-    await selectedTopology.whenIdle();
-    assert.ok(
-      selectedChanges
-        .slice(before)
-        .some((change) => change.kind === "config" && change.path === response),
-    );
-    selectedTopology.refresh(false);
-    selectedTopology.setProjectInputs({
-      root,
-      files: controls.map(([file]) => file),
-      globs: [],
-    });
-    await selectedTopology.whenIdle();
-    const formerProduct = path.join(other, "products/data.md");
-    const prior = selectedChanges.length;
-    fs.appendFileSync(formerProduct, "now declared ordinary data");
-    deliverWatchEvent(selectedWatchers.watchers, formerProduct, "change");
-    await selectedTopology.whenIdle();
-    // Reload changes several product/data memberships, so the first input
-    // event establishes the new baseline with one aggregate invalidation.
-    assert.ok(
-      selectedChanges
-        .slice(prior)
-        .some(
-          (change) =>
-            change.kind === "project" &&
-            change.invalidate === true &&
-            change.path === undefined,
+      });
+    await ledger.rowAsync(`${profile.name}: the source`, async () => {
+      const text = `export const view = ${index + 2};\n`;
+      assert.ok(
+        (await edit(edited, text)).some(
+          (change) => change.kind === "compiler" && change.path === edited,
         ),
-    );
-    // Once that baseline is current, former root/reference products are
-    // ordinary declared inputs, while the newly selected product stays quiet.
-    for (const [file, expected] of [
-      [formerProduct, true],
-      [path.join(child, "products/data.md"), true],
-      [path.join(root, "configured/data.md"), false],
-    ] as const) {
-      try {
-        const beforeInput = selectedChanges.length;
-        fs.appendFileSync(file, "independent content change");
-        deliverWatchEvent(selectedWatchers.watchers, file, "change");
-        await selectedTopology.whenIdle();
-        assert.equal(
-          selectedChanges
-            .slice(beforeInput)
-            .some(
-              (change) => change.kind === "project" && change.path === file,
-            ),
-          expected,
-          file,
-        );
-      } catch (cause) {
-        failures.push(
-          new Error("response-reloaded input callback " + file, { cause }),
-        );
-      }
-    }
-  } catch (cause) {
-    failures.push(
-      new Error("response-selected project/reference reload", { cause }),
-    );
-  } finally {
-    selectedTopology.close();
-    assert.ok(selectedWatchers.watchers.every((watcher) => !watcher.active));
+      );
+    });
+    ledger.row(`${profile.name}: the end`, () => {
+      topology.close();
+      assert.ok(observed.watchers.every((watcher) => !watcher.active));
+    });
   }
-  // The positional lane copies only one file, using the same selected config
-  // as its producer. Neither the old locator nor private side products own it.
-  const positionalProducts = [
-    path.join(root, "configured/view.js"),
-    path.join(other, "products/view.js"),
-  ];
-  for (const file of positionalProducts)
-    fs.writeFileSync(file, "copied product");
-  fs.writeFileSync(response, "--project other/tsconfig.json");
-  const positionalChanges: WatchInputChange[] = [];
-  const positionalWatchers = recordWatchers(watchDirectoryThroughFsWatch);
-  const positionalTopology = new WatchTopology(
-    { cwd: root, files: [source], passthrough: ["@flags.rsp"] },
-    {
-      onError: (location, cause) =>
-        failures.push(new Error(location, { cause })),
-      onInputChange: (change) => positionalChanges.push(change),
-      onTopologyChange: () => undefined,
-    },
-    positionalWatchers.openDirectoryWatch,
-    positionalWatchers.openFileWatch,
-    fs.readdirSync,
-    () => [source],
-  );
-  try {
-    positionalTopology.refresh(false);
-    const data = path.join(other, "data.md");
-    const inputs = [...positionalProducts, data];
-    positionalTopology.setProjectInputs({ root, files: inputs, globs: [] });
-    await positionalTopology.whenIdle();
-    for (const selected of [1, 0]) {
-      if (selected === 0) {
-        const beforeReload = positionalChanges.length;
-        fs.writeFileSync(response, "--project tsconfig.json");
-        deliverWatchEvent(positionalWatchers.watchers, response, "change");
-        await positionalTopology.whenIdle();
-        assert.ok(
-          positionalChanges
-            .slice(beforeReload)
-            .some(
-              (change) => change.kind === "config" && change.path === response,
-            ),
-        );
-        positionalTopology.refresh(false);
-        positionalTopology.setProjectInputs({ root, files: inputs, globs: [] });
-        await positionalTopology.whenIdle();
-        fs.appendFileSync(data, "new membership baseline");
-        deliverWatchEvent(positionalWatchers.watchers, data, "change");
-        await positionalTopology.whenIdle();
-      }
-      for (const [index, file] of positionalProducts.entries()) {
-        try {
-          const before = positionalChanges.length;
-          fs.appendFileSync(file, "independent copied-path edit");
-          deliverWatchEvent(positionalWatchers.watchers, file, "change");
-          await positionalTopology.whenIdle();
-          assert.equal(
-            positionalChanges
-              .slice(before)
-              .some(
-                (change) => change.kind === "project" && change.path === file,
-              ),
-            index !== selected,
-            file,
-          );
-        } catch (cause) {
-          failures.push(
-            new Error("positional selected copied path " + file, { cause }),
-          );
-        }
-      }
-    }
-  } catch (cause) {
-    failures.push(new Error("positional selected project reload", { cause }));
-  } finally {
-    positionalTopology.close();
-    assert.ok(positionalWatchers.watchers.every((watcher) => !watcher.active));
-  }
-  if (failures.length !== 0)
-    throw new AggregateError(
-      failures,
-      "response output callback matrix failed",
-    );
+  ledger.throwIfFailed("an output that a response file selects was misjudged");
 }

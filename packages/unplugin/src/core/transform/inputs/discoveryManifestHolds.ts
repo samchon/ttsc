@@ -1,9 +1,9 @@
 import path from "node:path";
 import type { ITtscCompilerTransformation } from "ttsc";
-import { DiscoveryManifestProjection } from "ttsc/internal/compiler-input";
 
 import { DEFAULT_FILESYSTEM_OPERATIONS } from "../filesystem/DEFAULT_FILESYSTEM_OPERATIONS";
 import type { TtscTransformFilesystemOperations } from "../filesystem/TtscTransformFilesystemOperations";
+import { matchesDiscoveryManifest } from "./matchesDiscoveryManifest";
 
 /**
  * Whether a host input whose content hash no longer matches its recorded one
@@ -15,7 +15,7 @@ import type { TtscTransformFilesystemOperations } from "../filesystem/TtscTransf
  * projection for it, and unreadable bytes do not hold.
  *
  * @evidence contracts/common.md#principled-implementation The producer records a projection only for a manifest no reader outside discovery's member set read, and equal projections mean equal discovery members.
- * @evidence contracts/common.md#clear-and-simple-design The producer's own projection (`DiscoveryManifestProjection.of`) decides; the consumer supplies only the current bytes.
+ * @evidence contracts/common.md#clear-and-simple-design This finds the recorded projection, and `matchesDiscoveryManifest` compares it with the current bytes.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Without a recorded projection the whole-text comparison that failed stands, and a failed read refuses.
  * @evidence contracts/common.md#meaningful-documentation The prose names the recorded field, the members that may change and each refusal.
  * @evidence contracts/portability.md#os-neutral-implementation Bytes come from the supplied filesystem view; the projection depends only on them.
@@ -30,12 +30,8 @@ export function discoveryManifestHolds(
 ): boolean {
   if (result.type === "exception") return false;
   const projection = result.discoveryManifestProjections?.[path.resolve(input)];
-  if (projection === undefined) return false;
-  try {
-    return (
-      DiscoveryManifestProjection.of(filesystem.readFile(input)) === projection
-    );
-  } catch {
-    return false;
-  }
+  return (
+    projection !== undefined &&
+    matchesDiscoveryManifest(input, projection, filesystem)
+  );
 }

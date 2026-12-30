@@ -37,19 +37,13 @@ func (unicornNoNegatedCondition) Check(ctx *Context, node *shimast.Node) {
     condition = stmt.Expression
   case shimast.KindConditionalExpression:
     cond := node.AsConditionalExpression()
-    if cond == nil || cond.WhenTrue == nil || cond.WhenFalse == nil {
+    if cond.WhenTrue == nil || cond.WhenFalse == nil {
       return
     }
     condition = cond.Condition
   }
-  if condition == nil {
-    return
-  }
   condition = stripParens(condition)
-  if condition == nil {
-    return
-  }
-  if !unicornNoNegatedConditionIsNegated(condition) {
+  if condition == nil || !unicornNoNegatedConditionIsNegated(condition) {
     return
   }
   ctx.Report(node, "Avoid negated conditions in `if` / `else` and ternaries when the positive form is shorter.")
@@ -59,16 +53,12 @@ func (unicornNoNegatedCondition) Check(ctx *Context, node *shimast.Node) {
 // prefix-unary expression or a `!=` / `!==` binary expression — the
 // two shapes the rule treats as "negated".
 func unicornNoNegatedConditionIsNegated(node *shimast.Node) bool {
-  if node == nil {
-    return false
-  }
   switch node.Kind {
   case shimast.KindPrefixUnaryExpression:
-    prefix := node.AsPrefixUnaryExpression()
-    return prefix != nil && prefix.Operator == shimast.KindExclamationToken
+    return node.AsPrefixUnaryExpression().Operator == shimast.KindExclamationToken
   case shimast.KindBinaryExpression:
     bin := node.AsBinaryExpression()
-    if bin == nil || bin.OperatorToken == nil {
+    if bin.OperatorToken == nil {
       return false
     }
     switch bin.OperatorToken.Kind {

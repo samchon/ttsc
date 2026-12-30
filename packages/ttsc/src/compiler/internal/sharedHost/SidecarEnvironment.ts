@@ -144,8 +144,9 @@ export namespace SidecarEnvironment {
     target: NodeJS.ProcessEnv,
     caller: NodeJS.ProcessEnv | undefined,
     mode: "edit" | "merge" = "edit",
+    platform: NodeJS.Platform = process.platform,
   ) {
-    const windows = process.platform === "win32";
+    const windows = platform === "win32";
     const names =
       windows && caller !== undefined
         ? windowsEnvironmentNames(caller)

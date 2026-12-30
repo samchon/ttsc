@@ -2,6 +2,7 @@ import path from "node:path";
 
 import { normalizePath } from "../filesystem/normalizePath";
 import { pathIsWithin } from "../filesystem/pathIsWithin";
+import { BoundedMap } from "../utils/BoundedMap";
 import { normalizeAliases } from "./normalizeAliases";
 
 /**
@@ -49,9 +50,9 @@ import { normalizeAliases } from "./normalizeAliases";
  *   by the reporting owner; compiler-output identity reuse belongs to callers.
  * @evidence contracts/performance.md#bound-retention-and-release-resources
  *   Classification/output maps and copies are call-local, while returned own
- *   mappings transfer to the caller. The reporting helper retains one description
- *   per noticed find string for this loaded module's lifetime, without a count/
- *   byte cap or reset. A description is retained even if stderr writing throws.
+ *   mappings transfer to the caller. The reporting helper retains at most 256
+ *   least-recently-used noticed find descriptions per process via BoundedMap.
+ *   A description is retained even if stderr writing throws.
  */
 export function createAliasPaths(
   aliases: unknown,
@@ -100,10 +101,6 @@ export function createAliasPaths(
         'a "paths" key already reads "*" as its own wildcard',
         notice,
       );
-      continue;
-    }
-    const key = alias.find;
-    if (key.length === 0) {
       continue;
     }
     const replacement = alias.replacement;
@@ -157,12 +154,9 @@ export function createAliasPaths(
     const winner = declarations.find((entry) => {
       if (typeof entry.find === "string")
         return entry.find === key || key.startsWith(`${entry.find}/`);
-      const pattern = clonedPatterns.get(entry);
-      if (pattern !== undefined) {
-        pattern.lastIndex = 0;
-        return pattern.test(key);
-      }
-      return false;
+      const pattern = clonedPatterns.get(entry)!;
+      pattern.lastIndex = 0;
+      return pattern.test(key);
     });
     const targets = winner === undefined ? undefined : translated.get(winner);
     if (targets === undefined || typeof winner?.find !== "string") continue;
@@ -187,8 +181,11 @@ export function createAliasPaths(
  * reporting per delivery would repeat one statement about the config for every
  * file in the bundle. Keyed by the description, so a Vite dev server that
  * reloads its config reports again only for a new find description, not for
- * another replacement/reason with the same find. There is no reset or cap.
+ * another replacement/reason with the same find. Bounded to
+ * MAX_REPORTED_ALIASES entries via BoundedMap.add.
  */
+const MAX_REPORTED_ALIASES = 256;
+
 const REPORTED_UNTRANSLATABLE_ALIASES = new Set<string>();
 
 /**
@@ -212,7 +209,11 @@ function reportUntranslatableAlias(
   if (REPORTED_UNTRANSLATABLE_ALIASES.has(description)) {
     return;
   }
-  REPORTED_UNTRANSLATABLE_ALIASES.add(description);
+  BoundedMap.add(
+    REPORTED_UNTRANSLATABLE_ALIASES,
+    description,
+    MAX_REPORTED_ALIASES,
+  );
   notice(
     `ttsc: the Vite alias ${description} was not forwarded to the compile, because ${reason}. Declare it in your tsconfig's "paths" if ttsc must resolve through it.\n`,
   );

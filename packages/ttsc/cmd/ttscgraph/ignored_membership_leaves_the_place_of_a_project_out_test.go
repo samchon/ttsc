@@ -56,11 +56,11 @@ func TestIgnoredMembershipLeavesThePlaceOfAProjectOut(t *testing.T) {
   if ignored := membership.answer(built, true); ignored[source] {
     t.Error("the place of a project marks its sources")
   }
-  if membership.moved(nil) {
+  if membership.moved(&diskWitness{}) {
     t.Error("an unmoved rule on the project's folder was judged differently")
   }
   writeGraphFile(t, rules, "scratch/index.ts\n")
-  if !membership.moved(nil) {
+  if !membership.moved(&diskWitness{}) {
     t.Error("a source stayed unmarked after a rule selected it instead of the folder")
   }
   if ignored := membership.answer(built, true); !ignored[source] {

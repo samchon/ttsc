@@ -1,9 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
+import { EnvironmentInputDigests } from "ttsc/internal/compiler-input";
 
 import { normalizeGraphInputObservation } from "../transform/envelope/normalizeGraphInputObservation";
 import { InputStateHash } from "../transform/inputs/InputStateHash";
-import { isEnvironmentInputs } from "../transform/validation/isEnvironmentInputs";
+import { WireSchema } from "../transform/utils/WireSchema";
 import type { TtscProjectRecord } from "./TtscProjectRecord";
 
 /**
@@ -28,7 +29,8 @@ import type { TtscProjectRecord } from "./TtscProjectRecord";
  *   One native read/JSON parse processes record bytes. Input values, policy
  *   lists and predicate lists are checked linearly, including delegated native
  *   realpath-spelling normalization and temporary normalized predicate arrays;
- *   Object.values also allocates the full input-value array before early refusal.
+ *   direct own-key iteration refuses malformed inputs immediately without
+ *   allocating an intermediate value array.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work
  *   Every call observes current file bytes and owns its decoded result; this
  *   reader coordinates no cross-call cache. Reusing a parse would require fresh
@@ -43,7 +45,7 @@ export function readProjectRecordFile(
   } catch {
     return undefined;
   }
-  if (!isRecord(record)) return undefined;
+  if (!WireSchema.isPlainRecord(record)) return undefined;
   const candidate = record;
   if (
     typeof candidate.tsconfig !== "string" ||
@@ -56,13 +58,15 @@ export function readProjectRecordFile(
     (candidate.compilerArguments !== undefined &&
       !isCompilerArguments(candidate.compilerArguments)) ||
     (candidate.dependencies !== undefined &&
-      !isStrings(candidate.dependencies)) ||
+      !WireSchema.isStringList(candidate.dependencies)) ||
     (candidate.environmentInputs !== undefined &&
-      !isEnvironmentInputs(candidate.environmentInputs)) ||
-    (candidate.globals !== undefined && !isStrings(candidate.globals)) ||
+      !EnvironmentInputDigests.is(candidate.environmentInputs)) ||
+    (candidate.globals !== undefined &&
+      !WireSchema.isStringList(candidate.globals)) ||
     (candidate.recoveryTree !== undefined &&
       !isRecoveryTree(candidate.recoveryTree)) ||
-    (candidate.routed !== undefined && !isStrings(candidate.routed)) ||
+    (candidate.routed !== undefined &&
+      !WireSchema.isStringList(candidate.routed)) ||
     (candidate.told !== undefined && candidate.told !== true) ||
     (candidate.workspaceReplayRequired !== undefined &&
       candidate.workspaceReplayRequired !== true)
@@ -111,33 +115,20 @@ function isRecoveryTree(
   value: unknown,
 ): value is NonNullable<TtscProjectRecord["recoveryTree"]> {
   return (
-    isRecord(value) &&
+    WireSchema.isPlainRecord(value) &&
     typeof value.file === "string" &&
     path.isAbsolute(value.file) &&
-    (value.digest === null ||
-      (typeof value.digest === "string" && /^[0-9a-f]{64}$/.test(value.digest)))
-  );
-}
-
-/** A JSON dictionary, excluding arrays and null. */
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-/** A complete string list, rather than a list with some readable members. */
-function isStrings(value: unknown): value is string[] {
-  return (
-    Array.isArray(value) && value.every((entry) => typeof entry === "string")
+    WireSchema.isContentWitness(value.digest)
   );
 }
 
 /** The membership fields consumed by root-pattern and exclusion replay. */
 function isPolicy(value: unknown): boolean {
   if (
-    !isRecord(value) ||
-    !isStrings(value.excludedDirectories) ||
-    !isStrings(value.inputExtensions) ||
-    !isStrings(value.sources) ||
+    !WireSchema.isPlainRecord(value) ||
+    !WireSchema.isStringList(value.excludedDirectories) ||
+    !WireSchema.isStringList(value.inputExtensions) ||
+    !WireSchema.isStringList(value.sources) ||
     (value.useCaseSensitiveFileNames !== undefined &&
       typeof value.useCaseSensitiveFileNames !== "boolean")
   )
@@ -145,16 +136,16 @@ function isPolicy(value: unknown): boolean {
   const specs = value.rootFileSpecs;
   if (specs !== undefined) {
     if (
-      !isRecord(specs) ||
-      !isStrings(specs.files) ||
-      !isStrings(specs.include) ||
-      (specs.exclude !== undefined && !isStrings(specs.exclude))
+      !WireSchema.isPlainRecord(specs) ||
+      !WireSchema.isStringList(specs.files) ||
+      !WireSchema.isStringList(specs.include) ||
+      (specs.exclude !== undefined && !WireSchema.isStringList(specs.exclude))
     )
       return false;
     const root = specs.root;
     if (
       root !== undefined &&
-      (!isRecord(root) ||
+      (!WireSchema.isPlainRecord(root) ||
         typeof root.path !== "string" ||
         typeof root.realpath !== "string" ||
         (root.nativepath !== undefined && typeof root.nativepath !== "string"))
@@ -164,8 +155,8 @@ function isPolicy(value: unknown): boolean {
   const extensionOrigins = value.extensionOptionOrigins;
   if (
     extensionOrigins !== undefined &&
-    (!isRecord(extensionOrigins) ||
-      !isStrings(extensionOrigins.mapperExtensions) ||
+    (!WireSchema.isPlainRecord(extensionOrigins) ||
+      !WireSchema.isStringList(extensionOrigins.mapperExtensions) ||
       ["allowJs", "checkJs", "resolveJsonModule"].some(
         (key) =>
           extensionOrigins[key] !== undefined &&
@@ -181,8 +172,8 @@ function isPolicy(value: unknown): boolean {
   const origins = value.directoryExclusionOrigins;
   return (
     origins === undefined ||
-    (isRecord(origins) &&
-      isStrings(origins.exclude) &&
+    (WireSchema.isPlainRecord(origins) &&
+      WireSchema.isStringList(origins.exclude) &&
       (origins.declarationDir === undefined ||
         typeof origins.declarationDir === "string") &&
       (origins.outDir === undefined || typeof origins.outDir === "string") &&
@@ -197,19 +188,22 @@ function isMembership(
 ): value is TtscProjectRecord["membership"] {
   return (
     value === null ||
-    (isRecord(value) &&
+    (WireSchema.isPlainRecord(value) &&
       typeof value.digest === "string" &&
-      isStrings(value.directories) &&
+      WireSchema.isStringList(value.directories) &&
       isPolicy(value.policy))
   );
 }
 
 /** Every state codec the observer and detached record proof consume. */
 function isInputState(value: unknown): boolean {
-  if (!isRecord(value)) return false;
+  if (!WireSchema.isPlainRecord(value)) return false;
   switch (value.codec) {
     case "host":
-      return typeof value.hash === "string";
+      return (
+        typeof value.hash === "string" &&
+        (value.manifest === undefined || typeof value.manifest === "string")
+      );
     case "graph":
       return (
         typeof value.hash === "string" &&
@@ -231,7 +225,7 @@ function isInputEvidence(
   value: unknown,
 ): value is TtscProjectRecord["inputs"][string] {
   return (
-    isRecord(value) &&
+    WireSchema.isPlainRecord(value) &&
     value.workspace === undefined &&
     typeof value.identity === "string" &&
     typeof value.missing === "boolean" &&
@@ -247,16 +241,19 @@ function isInputEvidenceMap(
   value: unknown,
   directoryProof: boolean,
 ): value is TtscProjectRecord["inputs"] {
-  if (!isRecord(value)) return false;
-  for (const entry of Object.values(value)) {
-    if (!isInputEvidence(entry)) return false;
-    const state = entry.state;
-    if (
-      !directoryProof &&
-      (state?.codec === "host" || state?.codec === "graph") &&
-      state.hash === InputStateHash.directory
-    )
-      return false;
+  if (!WireSchema.isPlainRecord(value)) return false;
+  for (const key in value) {
+    if (Object.hasOwn(value, key)) {
+      const entry = value[key];
+      if (!isInputEvidence(entry)) return false;
+      const state = entry.state;
+      if (
+        !directoryProof &&
+        (state?.codec === "host" || state?.codec === "graph") &&
+        state.hash === InputStateHash.directory
+      )
+        return false;
+    }
   }
   return true;
 }
@@ -266,12 +263,10 @@ function isCompilerArguments(
   value: unknown,
 ): value is NonNullable<TtscProjectRecord["compilerArguments"]> {
   return (
-    isRecord(value) &&
-    typeof value.identity === "string" &&
-    /^[0-9a-f]{64}$/.test(value.identity) &&
+    WireSchema.isPlainRecord(value) &&
+    WireSchema.isSha256Digest(value.identity) &&
     (value.wholeEnvironment === undefined ||
-      (typeof value.wholeEnvironment === "string" &&
-        /^[0-9a-f]{64}$/.test(value.wholeEnvironment))) &&
+      WireSchema.isSha256Digest(value.wholeEnvironment)) &&
     (value.runExternalCode === undefined ||
       typeof value.runExternalCode === "boolean")
   );

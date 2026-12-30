@@ -1,9 +1,9 @@
 import path from "node:path";
 import { Worker } from "node:worker_threads";
 
-import { HostProcessStart } from "../../../compiler/internal/HostProcessStart";
 import { restoreCompilerError } from "../../../internal/restoreCompilerError";
 import { workerModuleUrl } from "../../../internal/workerModuleUrl";
+import { HostProcessStart } from "../../../system/process/HostProcessStart";
 import type { ListingQuestion } from "./ListingQuestion";
 
 /**

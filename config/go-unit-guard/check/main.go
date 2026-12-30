@@ -50,7 +50,7 @@ var functions = map[string][]string{
     SetFileInformationByHandle SetNamedSecurityInfo WaitForSingleObject
     AdjustTokenPrivileges AssignProcessToJobObject CancelIoEx CloseHandle
     CreateIoCompletionPort CreateJobObject CurrentProcess DeviceIoControl
-    DuplicateHandle EscapeArg GetExitCodeProcess GetFileAttributes
+    DuplicateHandle EscapeArg GetDriveType GetExitCodeProcess GetFileAttributes
     GetFileInformationByHandle GetFileInformationByHandleEx
     GetFinalPathNameByHandle GetProcessId GetProcessTimes GetShortPathName
     LockFileEx LookupPrivilegeValue NewLazySystemDLL NewNTUnicodeString
@@ -59,8 +59,8 @@ var functions = map[string][]string{
     ResumeThread SecurityDescriptorFromString SetFileTime SetInformationJobObject
     TerminateJobObject UTF16FromString UTF16PtrFromString UTF16ToString`),
   "syscall": strings.Fields(`
-    FindClose FindFirstFile Flock GetShortPathName Kill UTF16PtrFromString
-    UTF16ToString`),
+    FindClose FindFirstFile Flock GetShortPathName Kill Pathconf
+    UTF16PtrFromString UTF16ToString`),
 }
 
 // procedures holds the functions of a Windows library that a package may load by
@@ -563,7 +563,7 @@ func (c *checked) writes(source *ast.File) {
     case *ast.CallExpr:
       switch function := ast.Unparen(node.Fun).(type) {
       case *ast.Ident:
-        if builtin, _ := c.types.Uses[function].(*types.Builtin); builtin != nil && slices.Contains([]string{"clear", "copy", "delete"}, builtin.Name()) {
+        if builtin, _ := c.types.Uses[function].(*types.Builtin); builtin != nil && slices.Contains([]string{"append", "clear", "copy", "delete"}, builtin.Name()) {
           write(node.Args[0], true)
         }
       case *ast.SelectorExpr:

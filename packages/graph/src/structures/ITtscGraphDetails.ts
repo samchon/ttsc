@@ -204,10 +204,14 @@ export namespace ITtscGraphDetails {
     /** Assigned implementation span, when source comes from one. */
     implementation?: ITtscGraphEvidence;
 
-    /** Direct execution dependencies in source order, with edge evidence. */
+    /**
+     * Direct execution dependencies, with edge evidence. References in test
+     * files come last. The rest are ordered by relation, calls first, then
+     * project files before the bundled library, then by source position.
+     */
     calls?: IReference[];
 
-    /** Direct type dependencies in source order, with edge evidence. */
+    /** Direct type dependencies, with edge evidence, ordered as `calls` are. */
     types?: IReference[];
 
     /** Concrete nodes that implement or override this interface/base member. */

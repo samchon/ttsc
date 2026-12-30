@@ -85,7 +85,15 @@ export class AuthoredLauncherSystem implements LauncherSystem {
     else
       void (async () => {
         await new Promise((resolve) => setImmediate(resolve));
-        this.end(child, await this.program(request, child));
+        // A program that throws failed to run. Unhandled, its error would end
+        // the worker of the suite instead of the case.
+        let end: AuthoredLauncherSystem.IEnd;
+        try {
+          end = await this.program(request, child);
+        } catch (error) {
+          end = { error: error as Error };
+        }
+        this.end(child, end);
       })();
     return child as unknown as ChildProcess;
   };

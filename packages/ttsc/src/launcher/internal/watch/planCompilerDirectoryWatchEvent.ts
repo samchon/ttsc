@@ -46,7 +46,9 @@ import { compilerMayReadName } from "./compilerMayReadName";
  * missing key conservatively routes eligible lexical aliases without merging
  * stored members. A possible alias can survive while a different file appears
  * or disappears. On a structural event only a surviving member or a known
- * output settles the exact name without a listing (#3112).
+ * output settles the exact name without a listing (#3112). A tracked name in
+ * another letter case plans as the tracked file. Whether the disk renamed it is
+ * the caller's question (`WatchTopology.respelledEntry`, samchon/ttsc#3689).
  *
  * @evidence contracts/common.md#principled-implementation A named tracked survivor is a content candidate; absent localization requires conservative coverage and membership refresh. A named untracked path refreshes membership when it holds members, is a directory a backend may not descend into, or carries a name the compiler or a member-proven mapper can read; an output the current program emits is not one, as in tsc's watch. On Windows and Linux, whose backends report structure as rename, a content event of an untracked file refreshes only when its modification or change time is at or after, or within the file time's granularity slack before (`changedBeforeRead`), the start of the listing behind the current membership, since a read moves neither time and every write moves the change time; a Windows directory's content event lists nothing because its recursive backend reports the entries; macOS can report a copy as change, so other platforms keep the name rules.
  * @evidence contracts/common.md#clear-and-simple-design Candidate selection precedes the independent refresh decision with no backend-timing simulation.
@@ -371,8 +373,10 @@ function listedAsItIs(
  * come from FAT's two-second or another filesystem's one-second granularity,
  * and keeps two seconds of slack. A time with a sub-second part proves a finer
  * one; its slack covers only the coarse kernel clock some filesystems stamp
- * with. Both times come from the same clock, which a filesystem served by
- * another machine with a skewed clock does not guarantee.
+ * with.
+ *
+ * Both times come from the same clock. A caller that compares a time of a
+ * network drive takes it from `LocalEntryTimes`.
  *
  * @param fine The slack of a finer time, for a caller that asks so soon after a
  *   change that the default would doubt what it knows was read.

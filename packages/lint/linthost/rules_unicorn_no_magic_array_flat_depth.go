@@ -41,7 +41,7 @@ func (unicornNoMagicArrayFlatDepth) Check(ctx *Context, node *shimast.Node) {
   if arg == nil || arg.Kind != shimast.KindNumericLiteral {
     return
   }
-  if numericLiteralText(arg) == "1" || hasCommentBetween(ctx.File.Text(), access.Name().End(), node.End()) {
+  if numericLiteralText(arg) == "1" || hasCommentBetween(ctx, access.Name().End(), node.End()) {
     return
   }
   ctx.Report(node, "Don't use a magic-number depth in `Array#flat()` — use `Infinity` or a named constant.")

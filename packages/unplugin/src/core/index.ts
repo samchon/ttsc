@@ -29,10 +29,11 @@ export { projectMembershipMatches } from "./transform/project/projectMembershipM
 export type { TtscProjectInputHashSnapshot } from "./transform/project/TtscProjectInputHashSnapshot";
 export { walkProjectInputs } from "./transform/project/walkProjectInputs";
 export { transformTtsc } from "./transform/transformTtsc";
+export { BoundedMap } from "./transform/utils/BoundedMap";
+export { WireSchema } from "./transform/utils/WireSchema";
 export { compilerEnvironment } from "./transform/tsconfig/compilerEnvironment";
 export { compilerEnvironmentIdentity } from "./transform/tsconfig/compilerEnvironmentIdentity";
 export { resolveCompilerEnvironment } from "./transform/tsconfig/resolveCompilerEnvironment";
-export { ProcessOwner } from "./transform/utils/ProcessOwner";
 export { createWatchInputObservation } from "./transform/watch/captureWatchInputBaselines";
 export { captureWatchInputBaseline } from "./transform/watch/captureWatchInputBaseline";
 export { captureWatchInputFileBaseline } from "./transform/watch/captureWatchInputFileBaseline";
@@ -48,6 +49,7 @@ export type { TtscWatchInputState } from "./transform/watch/TtscWatchInputState"
 export { openTtscTransformSession } from "./transform/session/openTtscTransformSession";
 export { readTtscTransformSession } from "./transform/session/readTtscTransformSession";
 export { shareTtscTransformCache } from "./transform/session/shareTtscTransformCache";
+export { watchInputEvidenceHolds } from "./transform/watch/watchInputEvidenceHolds";
 export { watchInputEvidenceMatchesBaseline } from "./transform/watch/watchInputEvidenceMatchesBaseline";
 export { WatchInputWitnesses } from "./transform/watch/WatchInputWitnesses";
 export type { ITsconfigSourceSnapshotEntry } from "./tsconfig/ITsconfigSourceSnapshotEntry";

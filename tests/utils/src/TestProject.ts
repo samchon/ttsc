@@ -151,7 +151,13 @@ export namespace TestProject {
       // folders against a missing path only when the path ends with a slash.
       const result = checkout.git(
         "git",
-        ["check-ignore", "--quiet", "--", relative + "/"],
+        [
+          "--no-optional-locks",
+          "check-ignore",
+          "--quiet",
+          "--",
+          relative + "/",
+        ],
         {
           cwd: workspace,
           encoding: "utf8",

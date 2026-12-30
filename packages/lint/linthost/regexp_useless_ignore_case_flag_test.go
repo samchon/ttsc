@@ -51,6 +51,7 @@ func TestRegexpUselessIgnoreCaseFlag(t *testing.T) {
     {`/(?<year>\d{4})/i`, true, "a group name is never matched against the input"},
     {`/(?:\d{2,4})?/i`, true, "groups and quantifiers contribute no characters"},
     {`/[\d\s]|[.,]/i`, true, "both alternatives are case-invariant"},
+    {`/(?=\d)\s/i`, true, "a lookahead of digits re-cases nothing"},
     {`/(?:)/i`, true, "an empty pattern matches no character at all"},
 
     // Retained `i`: case-variant elements or conservative analysis keep the flag.
@@ -65,6 +66,7 @@ func TestRegexpUselessIgnoreCaseFlag(t *testing.T) {
     {`/\u0061/i`, false, "and \\u0061 decodes to a"},
     {`/[\u0061-\u007a]/i`, false, "an escaped range is still a-z"},
     {`/[\d-z]/i`, false, "Annex B reads [\\d-z] as \\d, -, z"},
+    {`/(?=x)\d/i`, false, "nor does a lookahead hide its letter"},
     {`/(?:\d|x)/i`, false, "a letter reachable only through a group counts"},
     {`/[\u00e9]/i`, false, "e-acute pairs with E-acute even without the u flag"},
     {`/[\u017f]/i`, false, "conservative: legacy mode keeps U+017F apart from s"},

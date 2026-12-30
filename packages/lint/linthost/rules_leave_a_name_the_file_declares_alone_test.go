@@ -36,13 +36,13 @@ func TestRulesLeaveANameTheFileDeclaresAlone(t *testing.T) {
     {rule: "react/no-array-index-key", name: "String", source: "a.map((b, i) => <li key={String(i)} />);"},
     {rule: "security/detect-eval-with-expression", name: "eval", source: "eval(a);"},
     {rule: "security/detect-new-buffer", name: "Buffer", source: "new Buffer(a);", module: "node:buffer"},
+    {rule: "security/detect-no-csrf-before-method-override", name: "express", source: "express.csrf(); express.methodOverride();"},
     {rule: "security/detect-non-literal-regexp", name: "RegExp", source: "new RegExp(a);"},
     {rule: "security/detect-unsafe-regex", name: "RegExp", source: "new RegExp('(a+)+');"},
     {rule: "solid/no-proxy-apis", name: "Proxy", source: "import 'solid-js'; new Proxy(a, b);"},
     {rule: "solid/no-proxy-apis", name: "Proxy", source: "import 'solid-js'; Proxy.revocable(a, b);"},
     {rule: "unicorn/better-regex", name: "RegExp", source: "new RegExp('[0-9]');"},
     {rule: "unicorn/consistent-date-clone", name: "Date", source: "new Date(a.getTime());"},
-    {rule: "unicorn/consistent-assert", name: "assert", source: "assert.equal(a, b);"},
     {rule: "unicorn/no-new-buffer", name: "Buffer", source: "new Buffer(1);", module: "buffer"},
     {rule: "unicorn/no-unnecessary-array-splice-count", name: "Number", source: "a.splice(1, Number.POSITIVE_INFINITY);"},
     {rule: "unicorn/no-unnecessary-slice-end", name: "Infinity", source: "a.slice(1, Infinity);"},
@@ -52,7 +52,7 @@ func TestRulesLeaveANameTheFileDeclaresAlone(t *testing.T) {
     {rule: "unicorn/prefer-date-now", name: "Date", source: "new Date().getTime();"},
     {rule: "unicorn/prefer-event-target", name: "EventEmitter", source: "new EventEmitter();", module: "node:events"},
     {rule: "unicorn/prefer-import-meta-properties", name: "fileURLToPath", source: "fileURLToPath(import.meta.url);", module: "node:url"},
-    {rule: "unicorn/prefer-json-parse-buffer", name: "JSON", source: "JSON.parse(a.toString());"},
+    {rule: "unicorn/prefer-json-parse-buffer", name: "JSON", source: "JSON.parse(a.readFileSync(b, 'utf8'));"},
     {rule: "unicorn/prefer-set-size", name: "Set", source: "[...new Set(a)].length;"},
     // The label "utf-8" is right for the decoder and wrong everywhere else.
     {rule: "unicorn/text-encoding-identifier-case", name: "TextDecoder", source: "new TextDecoder('utf8');", module: "util"},
@@ -88,9 +88,8 @@ func TestRulesLeaveANameTheFileDeclaresAlone(t *testing.T) {
   // A module that is the built-in itself gives it to any name, and the same
   // name from another module is another value.
   for source, want := range map[string]int{
-    "import check from 'node:assert'; check.equal(a, b);":                  1,
-    "import { strict as assert } from 'node:assert'; assert.equal(a, b);":  0,
-    "import { assert } from 'chai'; assert.equal(a, b);":                   0,
+    "import check from 'node:assert'; check(a);":                           1,
+    "import { assert } from 'chai'; assert(a);":                            0,
     "import Emitter from 'events'; new Emitter();":                         1,
     "import { EventEmitter } from '@angular/core'; new EventEmitter();":    0,
     "import * as url from 'node:url'; url.fileURLToPath(import.meta.url);": 1,

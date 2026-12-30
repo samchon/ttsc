@@ -2,13 +2,12 @@ package evidence
 
 import "crypto/sha256"
 
-// markdownCacheLimit bounds the parsed Markdown inventory cache so a resident
-// host serving multiple projects cannot grow without end. Entries are evicted
-// least-recently-used so active contract documents stay warm across cycles.
+// markdownCacheLimit bounds the parsed Markdown inventories that no recent round
+// used, so a resident host serving multiple projects cannot grow without end.
 const markdownCacheLimit = 2048
 
-// markdownInventories remembers scanned Markdown inventories by address and
-// content digest across resident Check cycles.
+// markdownInventoryCache remembers scanned Markdown inventories by address and
+// content digest across resident Check cycles. A nil cache scans directly.
 //
 // `scanMarkdownInventory` runs one or two full Goldmark CommonMark passes plus
 // line masking and SHA-256 section digests on every file. A watch cycle after a
@@ -16,8 +15,6 @@ const markdownCacheLimit = 2048
 // every project. Callers still read raw bytes through `evidenceInputReader`
 // before consulting this cache so host input observations remain exact, and any
 // single-byte edit changes the SHA-256 key and misses immediately.
-var markdownInventories = newMarkdownInventoryCache()
-
 type markdownInventoryKey struct {
   key      string
   relative string
@@ -25,24 +22,17 @@ type markdownInventoryKey struct {
   digest   [32]byte
 }
 
-type markdownCacheEntry struct {
-  key       markdownInventoryKey
-  inventory *artifactInventory
-}
-
 type markdownInventoryCache struct {
-  lruCache[markdownInventoryKey, *markdownCacheEntry]
+  lruCache[markdownInventoryKey, *artifactInventory]
 }
 
-func newMarkdownInventoryCache() *markdownInventoryCache {
-  return newMarkdownInventoryCacheWithLimit(markdownCacheLimit)
+func newMarkdownInventoryCache(rounds ...*checkRounds) *markdownInventoryCache {
+  return newMarkdownInventoryCacheWithLimit(markdownCacheLimit, rounds...)
 }
 
-func newMarkdownInventoryCacheWithLimit(limit int) *markdownInventoryCache {
+func newMarkdownInventoryCacheWithLimit(limit int, rounds ...*checkRounds) *markdownInventoryCache {
   return &markdownInventoryCache{
-    lruCache: newLRUCache(limit, markdownCacheLimit, func(entry *markdownCacheEntry) markdownInventoryKey {
-      return entry.key
-    }),
+    lruCache: newLRUCache[markdownInventoryKey, *artifactInventory](limit, rounds...),
   }
 }
 
@@ -62,15 +52,12 @@ func (cache *markdownInventoryCache) scan(
     display:  address.Display,
     digest:   sha256.Sum256(content),
   }
-  if entry, hit := cache.get(key); hit {
-    return entry.inventory
+  if inventory, hit := cache.get(key); hit {
+    return inventory
   }
 
   // Parsing runs outside the lock so concurrent checks of unrelated projects do
   // not block behind Goldmark work.
   inventory, _ := scanMarkdownInventory(address, string(content))
-  return cache.putIfAbsent(key, &markdownCacheEntry{
-    key:       key,
-    inventory: inventory,
-  }).inventory
+  return cache.putIfAbsent(key, inventory)
 }

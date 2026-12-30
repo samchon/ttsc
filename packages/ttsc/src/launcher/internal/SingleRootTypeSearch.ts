@@ -2,9 +2,11 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { OwnedTempDirectory } from "../../internal/OwnedTempDirectory";
+import { nativeRealpath } from "../../internal/pathIdentity/nativeRealpath";
 import { systemTempOutsideProject } from "../../internal/systemTempOutsideProject";
 import { SourceBuildCacheLayout } from "../../plugin/internal/source/SourceBuildCacheLayout";
 import { isPathWithin } from "../../plugin/internal/source/isPathWithin";
+import { isMissingPathError } from "../../system/path/isMissingPathError";
 import { RuntimeFilesystem } from "./runtime/RuntimeFilesystem";
 
 /**
@@ -37,7 +39,7 @@ export namespace SingleRootTypeSearch {
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources No resource is acquired.
    */
   export function preserves(directory: string, configDir: string): boolean {
-    const owner = fs.realpathSync.native(configDir);
+    const owner = nativeRealpath(configDir);
     if (!isPathWithin(directory, owner)) return false;
     for (
       let candidate = directory;
@@ -178,7 +180,7 @@ export namespace SingleRootTypeSearch {
       if (!fs.statSync(bytes ?? target).isDirectory()) return undefined;
       return bytes === undefined ? target : candidate;
     } catch (error) {
-      if (!RuntimeFilesystem.isMissingPathError(error)) throw error;
+      if (!isMissingPathError(error)) throw error;
       return undefined;
     }
   }

@@ -1,8 +1,6 @@
-import fs from "node:fs";
 import path from "node:path";
 
 import { MANAGED_PROJECT_RECORDS } from "../../bridge/MANAGED_PROJECT_RECORDS";
-import { privateProjectRecordAvailable } from "../../bridge/privateProjectRecordAvailable";
 import { projectRecordFile } from "../../bridge/projectRecordFile";
 import { hostSpelling } from "../envelope/hostSpelling";
 import { TtscUnstableGenerationError } from "../errors/TtscUnstableGenerationError";
@@ -12,6 +10,7 @@ import type { TtscWatchSelection } from "./TtscWatchSelection";
 import { handWatchInputs } from "./handWatchInputs";
 import { notifyFailedGenerationInputs } from "./notifyFailedGenerationInputs";
 import { projectRecordDirectories } from "./projectRecordDirectories";
+import { recordStamp } from "./recordStamp";
 import { routedWatchInputs } from "./routedWatchInputs";
 
 /**
@@ -44,7 +43,7 @@ import { routedWatchInputs } from "./routedWatchInputs";
  * @evidence contracts/common.md#clear-and-simple-design The unstable branch delegates generation recovery, while the generation-free branch has one routing batch shared by record and module callbacks.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts The selected config comes from actual project selection, not a guessed dependency. Existing project records gain no newly accepted digest; absent records request a supplied volatility callback rather than inventing persistence or guaranteeing a host cache effect.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs distinguish rejection categories and limited recovery coverage, with documented parameters and separated tags following documentation guidance.
- * @evidence contracts/portability.md#os-neutral-implementation The delivery's filesystem supplies project physical identity, native path operations provide spelling and actual record existence selects only a host-approved directory.
+ * @evidence contracts/portability.md#os-neutral-implementation The delivery's filesystem supplies project physical identity, native path operations provide spelling, and a regular record file selects only a host-approved directory.
  * @evidence contracts/performance.md#efficient-algorithms The generation-free path resolves the selected root's native identity, chooses host spelling, dedupes reported routing names plus the selected config and observes each retained spelling's current host state. Cost includes bytes, path/key text, cold native ancestor/case observations and callback work; optional native record lookup considers at most two approved addresses. Arrays/context entries and callback-transferred inputs follow these populations. Unstable recovery includes its delegated retained-path/diagnostic/record computation rather than fixed work.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work Recovery registration is a delivery effect and rejection without a generation offers no equivalent completed compiler computation to cache here.
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The recovery batch and record candidate list are local; host watchers own any retained dependencies after callbacks return.
@@ -94,10 +93,9 @@ export function notifyRejectedGenerationInputs(
         file: projectRecordFile(directory, selection.tsconfig),
         privateStorage,
       }))
-      .find(({ file, privateStorage }) =>
-        privateStorage
-          ? privateProjectRecordAvailable(file)
-          : fs.existsSync(file),
+      .find(
+        ({ file, privateStorage }) =>
+          recordStamp(file, privateStorage) !== undefined,
       );
     if (record !== undefined) {
       hooks.project.register({

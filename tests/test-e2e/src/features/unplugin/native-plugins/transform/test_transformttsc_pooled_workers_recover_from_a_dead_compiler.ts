@@ -38,7 +38,7 @@ export async function test_transformttsc_pooled_workers_recover_from_a_dead_comp
   const compiles = () =>
     fs.existsSync(project.runLog) ? fs.statSync(project.runLog).size : 0;
   const locks = () =>
-    fs.readdirSync(session).filter((entry) => entry.endsWith(".lock"));
+    fs.readdirSync(session).filter((entry) => entry.endsWith(".lock.v3"));
 
   const actors: {
     child: ChildProcess;

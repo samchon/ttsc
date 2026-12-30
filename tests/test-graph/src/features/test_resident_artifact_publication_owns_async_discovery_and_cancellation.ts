@@ -1,11 +1,9 @@
 import assert from "node:assert/strict";
 import type { CapabilityPluginResolver } from "ttsc";
 
+import { ArtifactFreshness } from "../../../../packages/graph/src/model/ArtifactFreshness";
+import { ArtifactPublication } from "../../../../packages/graph/src/model/ArtifactPublication";
 import type { TtscLintDaemon } from "../../../../packages/graph/src/model/TtscLintDaemon";
-import {
-  artifactsAreStaleResident,
-  publishArtifactsResident,
-} from "../../../../packages/graph/src/model/publishedArtifacts";
 import { TestProject } from "../../../utils/src/TestProject";
 
 /**
@@ -28,7 +26,7 @@ import { TestProject } from "../../../utils/src/TestProject";
  *    release. Cancel a daemon request and join its close before releasing
  *    publication authority.
  *
- * @evidence contracts/testing.md#behavioral-verification Calls actual publishArtifactsResident and artifactsAreStaleResident with explicit SDK/daemon contract implementations. Late cancelled discovery must release once without running verbs; direct fallback preserves argv and phase order, freshness calls the original proof, and cancelled publisher phases join every owner before release.
+ * @evidence contracts/testing.md#behavioral-verification Calls actual ArtifactPublication.publishResident and ArtifactFreshness.isStaleResident with explicit SDK/daemon contract implementations. Late cancelled discovery must release once without running verbs; direct fallback preserves argv and phase order, freshness calls the original proof, and cancelled publisher phases join every owner before release.
  * @evidence contracts/testing.md#independent-expectations Authored gates, cancellation signals, command arguments and event order define the oracle independently of publication code. Empty graph output is legitimate resolved absence; this unit does not certify SDK worker execution or kernel process containment.
  * @evidence contracts/testing.md#distinguishing-cases Cold unresolved discovery, already-aborted admission, fresh/withdrawn proof, resolved/unavailable empty lookups, cancellation during a false freshness reply, release failure preserving cancellation, two publisher commands with asymmetric cancellation completion, and successful/failed daemon close retain separate failure identities. Real native cold builds belong to the installed E2E population.
  * @evidence contracts/testing.md#execution-ownership Runs the portable publication owner directly in the source-unit process with explicit dependency contracts and temporary project coordinates. No foreign method is replaced and no native artifact, worker, compiler Program or product host is launched.
@@ -64,7 +62,7 @@ export async function test_resident_artifact_publication_owns_async_discovery_an
     },
   );
   const cancelled = new AbortController();
-  const cold = publishArtifactsResident(
+  const cold = ArtifactPublication.publishResident(
     { ...options, signal: cancelled.signal },
     () => undefined,
     {
@@ -88,7 +86,7 @@ export async function test_resident_artifact_publication_owns_async_discovery_an
   assert.equal(releaseCount, 1);
   assert.equal(commands, 0);
   await assert.rejects(
-    publishArtifactsResident(
+    ArtifactPublication.publishResident(
       { ...options, signal: cancelled.signal },
       () => undefined,
       {
@@ -106,37 +104,41 @@ export async function test_resident_artifact_publication_owns_async_discovery_an
   assert.equal(resolveCount, 1);
 
   const verbs: string[] = [];
-  const published = await publishArtifactsResident(options, () => undefined, {
-    resolve: async () => proof,
-    runCommand: async (command, args, spawnOptions, request) => {
-      assert.equal(command, plugin.binary);
-      assert.deepEqual(args.slice(1, 6), [
-        "--cwd",
-        cwd,
-        "--tsconfig",
-        options.tsconfig,
-        "--plugins-json=manifest",
-      ]);
-      assert.ok(args.includes("--project-context-json=context"));
-      assert.equal(spawnOptions.windowsHide, true);
-      assert.equal(request?.signal, undefined);
-      verbs.push(args[0]!);
-      return {
-        pid: 1,
-        output: [],
-        stdout: args[0] === "project-inputs" ? "{}" : "[]",
-        stderr: "",
-        status: 0,
-        signal: null,
-      };
+  const published = await ArtifactPublication.publishResident(
+    options,
+    () => undefined,
+    {
+      resolve: async () => proof,
+      runCommand: async (command, args, spawnOptions, request) => {
+        assert.equal(command, plugin.binary);
+        assert.deepEqual(args.slice(1, 6), [
+          "--cwd",
+          cwd,
+          "--tsconfig",
+          options.tsconfig,
+          "--plugins-json=manifest",
+        ]);
+        assert.ok(args.includes("--project-context-json=context"));
+        assert.equal(spawnOptions.windowsHide, true);
+        assert.equal(request?.signal, undefined);
+        verbs.push(args[0]!);
+        return {
+          pid: 1,
+          output: [],
+          stdout: args[0] === "project-inputs" ? "{}" : "[]",
+          stderr: "",
+          status: 0,
+          signal: null,
+        };
+      },
     },
-  });
+  );
   assert.deepEqual(verbs, ["project-inputs", "graph-nodes"]);
   assert.equal(published.file, null);
   assert.equal(published.discovery, proof);
-  assert.equal(await artifactsAreStaleResident(published), false);
+  assert.equal(await ArtifactFreshness.isStaleResident(published), false);
   current = false;
-  assert.equal(await artifactsAreStaleResident(published), true);
+  assert.equal(await ArtifactFreshness.isStaleResident(published), true);
   assert.equal(freshnessCalls, 2);
   await published.discovery.release();
   assert.equal(releaseCount, 2);
@@ -177,7 +179,7 @@ export async function test_resident_artifact_publication_owns_async_discovery_an
       Pick<TtscLintDaemon, "ask" | "release" | "close">
     >();
     const asked: string[] = [];
-    const answered = await publishArtifactsResident(
+    const answered = await ArtifactPublication.publishResident(
       options,
       ({ binary }) => {
         const known = sidecars.get(binary);
@@ -230,7 +232,7 @@ export async function test_resident_artifact_publication_owns_async_discovery_an
     );
   }
   for (const status of ["resolved", "unavailable"] as const) {
-    const absent = await publishArtifactsResident(
+    const absent = await ArtifactPublication.publishResident(
       options,
       () => {
         assert.fail("an empty lookup must not open a publisher");
@@ -250,7 +252,7 @@ export async function test_resident_artifact_publication_owns_async_discovery_an
     assert.equal(absent.file, null);
     current = true;
     assert.equal(
-      await artifactsAreStaleResident(absent),
+      await ArtifactFreshness.isStaleResident(absent),
       status === "unavailable",
     );
     await absent.discovery.release();
@@ -279,7 +281,7 @@ export async function test_resident_artifact_publication_owns_async_discovery_an
       releaseCount++;
     },
   };
-  const grouped = publishArtifactsResident(
+  const grouped = ArtifactPublication.publishResident(
     { ...options, signal: group.signal },
     () => undefined,
     {
@@ -328,7 +330,7 @@ export async function test_resident_artifact_publication_owns_async_discovery_an
     finishAsk = resolve;
   });
   let daemonClosed = false;
-  const daemonPublication = publishArtifactsResident(
+  const daemonPublication = ArtifactPublication.publishResident(
     { ...options, signal: daemonAbort.signal },
     () => ({
       ask: async () => {
@@ -371,7 +373,7 @@ export async function test_resident_artifact_publication_owns_async_discovery_an
   const closingStarted = new Promise<void>((resolve) => {
     closeStarted = resolve;
   });
-  const failedDaemon = publishArtifactsResident(
+  const failedDaemon = ArtifactPublication.publishResident(
     { ...options, signal: closeAbort.signal },
     () => ({
       ask: async () => {
@@ -406,7 +408,7 @@ export async function test_resident_artifact_publication_owns_async_discovery_an
 
   const staleAbort = new AbortController();
   await assert.rejects(
-    artifactsAreStaleResident(
+    ArtifactFreshness.isStaleResident(
       {
         ...published,
         discovery: {
@@ -427,7 +429,7 @@ export async function test_resident_artifact_publication_owns_async_discovery_an
   const releaseAbort = new AbortController();
   const cleanupFailure = new Error("proof release failed");
   await assert.rejects(
-    publishArtifactsResident(
+    ArtifactPublication.publishResident(
       { ...options, signal: releaseAbort.signal },
       () => undefined,
       {

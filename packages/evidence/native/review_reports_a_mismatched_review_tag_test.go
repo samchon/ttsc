@@ -37,18 +37,18 @@ export interface ISale {
   price: number;
 }
 `)
-  assertReportedAmong(
+  assertProblemContains(
     t,
     messages,
     "Mismatched @evidenceExcludeReview for 'docs/spec.md#pricing'",
   )
-  assertReportedAmong(
+  assertProblemContains(
     t,
     messages,
     "Mismatched @evidenceReview for 'docs/spec.md#tax'",
   )
-  assertReportedAmong(t, messages, "Rewrite this review as '@evidenceReview docs/spec.md#pricing")
-  assertReportedAmong(
+  assertProblemContains(t, messages, "Rewrite this review as '@evidenceReview docs/spec.md#pricing")
+  assertProblemContains(
     t,
     messages,
     "Rewrite this review as '@evidenceExcludeReview docs/spec.md#tax",

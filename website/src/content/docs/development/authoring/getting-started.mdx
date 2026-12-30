@@ -58,7 +58,7 @@ module.exports = function createHelloPlugin(context) {
 - `name`: human-readable name shown in errors and logs.
 - `source`: Go command package directory. Absolute, derived from `context.dirname` (the directory of this descriptor module, the load-mode-independent replacement for `__dirname`, which is undefined when `ttsc` loads the descriptor through `ttsx` or as ESM).
 - `stage: "transform"`: participate in the AST transform path. Because this example points at an executable `package main` sidecar, the host can spawn `check`, `transform`, and `build` subcommands.
-- `hostInputHashes: {}`: declares that the factory read no file outside its module graph, so a later launch reuses this evaluation instead of running the factory again. Without it, every launch evaluates the descriptor again, because `ttsc` cannot observe a plain `fs` read. A factory that reads a file, such as a config file, lists each one with its fingerprint instead: see [Plugin protocol → Shape](/docs/development/concepts/protocol#shape) and the [banner descriptor](/docs/development/walkthroughs/banner#the-js-descriptor-srcindexts).
+- `hostInputHashes: {}`: declares that the factory read no file outside its module graph, so a later launch reuses this evaluation instead of running the factory again. Without it, every launch evaluates the descriptor again, because `ttsc` cannot observe a plain `fs` read. A factory that reads a file, such as a config file, lists each one with its fingerprint instead: see [Plugin protocol → Shape](/docs/development/concepts/protocol#shape) and the [banner descriptor](/docs/development/walkthroughs/banner#the-js-descriptor-srccreatettscbannerts).
 
 ## 3. Write the Go Module
 
@@ -140,7 +140,7 @@ func runTransform(args []string) int {
         if file == nil || file.IsDeclarationFile {
             continue
         }
-        out.TypeScript[outputKey(cwd, file.FileName())] = shimprinter.EmitSourceFile(printer, file)
+        out.TypeScript[outputKey(cwd, string(file.FileName()))] = shimprinter.EmitSourceFile(printer, file)
     }
     data, err := json.Marshal(out)
     if err != nil {
@@ -206,7 +206,7 @@ What matters:
 
 - The plugin calls `driver.LoadProgram`: the canonical bootstrap. See [Reference → Driver API](/docs/development/reference/driver-api).
 - `shimprinter.EmitSourceFile` renders each `*SourceFile` back to text. This is the _only_ way to surface AST changes through the `transform` subcommand. The host treats the value at each `typescript[path]` as opaque text and does not re-render.
-- `defer prog.Close()` releases the leased checker back to the pool. Without it, subsequent loads stall.
+- `defer prog.Close()` releases the leased checker and stops the project's content mappers. Without it, their processes run until the plugin exits.
 - `runBuild` uses `prog.EmitAllRaw(nil)` to let tsgo own JavaScript, declaration, and source-map printing.
 - The `version` subcommand is a smoke verb (`go run ./plugin version`); the host never invokes it.
 - The `default` case rejects unknown commands with exit 2: including `fix` / `format`, which the host only spawns on `stage: "check"` plugins.
@@ -227,7 +227,7 @@ Consumer `package.json`:
   "private": true,
   "devDependencies": {
     "ttsc": "^0.18.0",
-    "typescript": "^7.0.2",
+    "typescript": "^7.1.2",
     "ttsc-plugin-hello": "0.1.0"
   }
 }
@@ -251,7 +251,7 @@ Consumer `tsconfig.json`. Use the explicit form so the wiring is unambiguous:
 }
 ```
 
-Auto-discovery via `package.json#dependencies` also works ([Concepts → Auto-discovery](/docs/development/concepts#auto-discovery-vs-explicit-plugin-entries)), but the explicit form mirrors every fixture under `tests/projects/`.
+Auto-discovery via `package.json#dependencies` also works ([Concepts → Auto-discovery](/docs/development/concepts#auto-discovery-vs-explicit-plugin-entries)), but the explicit form matches the [minimal plugin fixture](https://github.com/samchon/ttsc/tree/master/packages/ttsc/test/go-source-plugin).
 
 Consumer `src/main.ts`:
 
@@ -269,7 +269,7 @@ The first run builds and caches the Go binary. Later runs reuse it until the plu
 
 ## 6. Verify with a Test
 
-End the cycle with a real test that asserts on observable output, every regression in this repo follows the [AGENTS.md §2.2 testing shape](/docs/development/authoring/testing#doc-comment-one-case-per-file). One Go unit test for the pure transform logic, one end-to-end test that spawns `ttsc` against a fixture. See [Testing](/docs/development/authoring/testing) for the full pattern.
+End the cycle with a real test that asserts on observable output, as every regression test in this repo does. Follow the [one-case-per-file shape](/docs/development/authoring/testing#doc-comment--one-case-per-file). One Go unit test for the pure transform logic, one end-to-end test that spawns `ttsc` against a fixture. See [Testing](/docs/development/authoring/testing) for the full pattern.
 
 ## Next
 

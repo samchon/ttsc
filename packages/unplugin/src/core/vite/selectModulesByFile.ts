@@ -66,7 +66,6 @@ export function selectModulesByFile(
     if (byIdentity === undefined) {
       byIdentity = new Map<string, ViteModuleNodeLike[]>();
       for (const [file, nodes] of graph.fileToModulesMap ?? []) {
-        if (typeof file !== "string") continue;
         const key = pathIdentityKey(file, identities);
         let bucket = byIdentity.get(key);
         if (bucket === undefined) {
@@ -83,10 +82,7 @@ export function selectModulesByFile(
   const identity = pathIdentityKey(importer, identities);
   const output: ViteModuleNodeLike[] = [];
   for (const [file, nodes] of graph.fileToModulesMap ?? []) {
-    if (
-      typeof file === "string" &&
-      pathIdentityKey(file, identities) === identity
-    ) {
+    if (pathIdentityKey(file, identities) === identity) {
       for (const entryToAppend of nodes) output.push(entryToAppend);
     }
   }

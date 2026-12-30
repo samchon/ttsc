@@ -17,14 +17,16 @@ import (
  *  1. Resolve a TypeScript claim against a root that does not exist.
  *  2. Materialize its claim-side population and apply activation.
  *  3. Assert the unresolvable claim remains active for diagnostic evaluation.
+ *  4. Drop the recorded failure and assert the claim becomes inactive.
  *
- * @evidence contracts/testing.md#behavioral-verification activeGraphConfig, typeScriptBaseProblems is exercised with the scenario below; the assertions require the unresolvable claim remains active for diagnostic evaluation.
- * @evidence contracts/testing.md#independent-expectations A missing root yields the same zero matched paths as an intentionally empty population, but the failure means the absence is not evidence. Activation learns this the way it learns every other broken population, from the failure the claim-side pass recorded against the base; TypeScript walks nothing, so typeScriptBaseProblems is what records it there. Handing this an empty map would test a state the pipeline cannot produce.
- * @evidence contracts/testing.md#distinguishing-cases Resolve a TypeScript claim against a root that does not exist. Materialize its claim-side population and apply activation. Assert the unresolvable claim remains active for diagnostic evaluation.
+ * @evidence contracts/testing.md#behavioral-verification typeScriptBaseProblems records the root that does not resolve and reports it once. activeGraphConfig must keep the claim with that record and drop it without.
+ * @evidence contracts/testing.md#independent-expectations A missing root yields the same zero matched paths as an intentionally empty population, but the failure means the absence is not evidence.
+ * @evidence contracts/testing.md#distinguishing-cases The two calls differ in the failure record alone.
  * @evidence contracts/testing.md#execution-ownership TestUnresolvableTypeScriptClaimRootDoesNotBecomeInactive is a Go unit entry beside the owning evidence package. The repository Go runner executes it in the native test process; fixtures and direct rule calls exercise portable operations without installing a consumer or building a producer.
  */
 func TestUnresolvableTypeScriptClaimRootDoesNotBecomeInactive(t *testing.T) {
-  config := newMemoryProject("", nil).config(t, `{"claims":[{
+  project := newMemoryProject("", nil)
+  config := project.config(t, `{"claims":[{
     "type":"typescript",
     "root":"missing-source-root",
     "files":["src/**/*.ts"],
@@ -33,16 +35,14 @@ func TestUnresolvableTypeScriptClaimRootDoesNotBecomeInactive(t *testing.T) {
   }]}`)
   typescript := map[string]*artifactInventory{}
   claims := claimPopulationConfig(config, artifactTypeScript)
-  if problems := typeScriptBaseProblems(claims, typescript); len(problems) != 1 {
+  if problems := typeScriptBaseProblems(claims, project.inputReader(), typescript); len(problems) != 1 {
     t.Fatalf("an unresolvable root must produce one problem, got %v", problems)
   }
-  active := activeGraphConfig(
-    config,
-    map[string]*artifactInventory{},
-    map[string]*artifactInventory{},
-    typescript,
-  )
+  active := activeGraphConfig(config, graphInventories{TypeScript: typescript})
   if len(active.Claims) != 1 {
     t.Fatal("an unresolvable TypeScript root must remain active for its root diagnostic")
+  }
+  if active := activeGraphConfig(config, graphInventories{}); len(active.Claims) != 0 {
+    t.Fatal("a resolved root that selects no source must deactivate its claim")
   }
 }

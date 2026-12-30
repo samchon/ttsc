@@ -54,6 +54,19 @@ export namespace WatchTopologyWorkerProtocol {
     ConstructorParameters<typeof WatchTopology>[1],
     "beginNotificationBatch"
   > & {
+    /**
+     * A refresh left every wanted watch standing, so the losses told before it
+     * are over. What they missed stays unheard (samchon/ttsc#3642).
+     */
+    onCovered?(): void;
+    /**
+     * Whether a loss told before still stands. Each delivery before a batch
+     * then compares every input, and `onCompared` receives the answer
+     * (samchon/ttsc#3905).
+     */
+    mayMissChanges?(): boolean;
+    /** Every change was announced if the comparison reached every input. */
+    onCompared?(reached: boolean): void;
     /** Terminal thread loss requires the launcher to retire its watch session. */
     onFailure(error: unknown): void;
     /**
@@ -101,6 +114,13 @@ export namespace WatchTopologyWorkerProtocol {
         workspace?: ITtscCompilerTransformation.ISuccess["workspaceInputs"];
         repairedWorkspaceAnchors?: readonly string[];
       }
+    | {
+        /** What decided the plugin descriptors of the last load. */
+        method: "setDescriptorInputs";
+        inputs: readonly string[];
+        /** When that load began, before it read them. */
+        since: number;
+      }
     | { method: "setProjectInputs"; inputs: ITtscProjectInputSnapshot }
     /** What the last build left unresolved, as `unresolvedImportsOf` tells it. */
     | { method: "followUnresolvedImports"; imports: string }
@@ -116,8 +136,11 @@ export namespace WatchTopologyWorkerProtocol {
         question: number;
         answer: ResidentCheckLookups | undefined;
       }
-    /** Deliver queued notifications once, even if more keep arriving. */
-    | { method: "flushNotifications" }
+    /**
+     * Deliver queued notifications once, even if more keep arriving. With
+     * `compare`, a watch may be missing, so every input is compared as well.
+     */
+    | { method: "flushNotifications"; compare?: true }
     | { method: "whenIdle" }
     | { method: "close" };
 
@@ -139,7 +162,9 @@ export namespace WatchTopologyWorkerProtocol {
    * Callbacks and answers use one FIFO port, preserving their causal order.
    * Change callbacks carry the worker's revision after the notification. A
    * recoverable error carries `reload` when the lost watch covered a config,
-   * response file or other input that selects execution (#3218).
+   * response file or other input that selects execution (#3218). The answer to
+   * a refresh carries `covered` when no loss is left as it is posted. The
+   * answer to a comparison carries whether it reached every input.
    *
    * @evidence contracts/common.md#principled-implementation Event tags distinguish callbacks from correlated success or failure, and one MessagePort orders callback transmission before operation completion.
    * @evidence contracts/common.md#clear-and-simple-design One union carries observed changes, coverage reports, recoverable errors and request outcomes.
@@ -151,12 +176,25 @@ export namespace WatchTopologyWorkerProtocol {
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Message and correlation retention belongs to worker and facade implementations.
    */
   export type Reply =
-    | { id: number; ok: true }
+    | { id: number; ok: true; compared?: boolean; covered?: true }
     | { id: number; ok: false; error: unknown }
-    | { event: "input"; change: WatchInputChange; membershipRevision: number }
+    /** With a time when the load of a build can have written the input. */
+    | {
+        event: "input";
+        change: WatchInputChange;
+        membershipRevision: number;
+        changedAt?: number;
+        seenAt?: number;
+      }
     /** Consecutive named compiler edits after the first, in arrival order. */
     | { event: "edits"; paths: string[]; membershipRevision: number }
-    | { event: "rewrite"; change: WatchInputChange; changedAt: number }
+    /** `seenAt` is there when the clock of a server wrote `changedAt`. */
+    | {
+        event: "rewrite";
+        change: WatchInputChange;
+        changedAt: number;
+        seenAt?: number;
+      }
     | { event: "topology"; membershipRevision: number }
     | { event: "candidates"; question: number; paths: readonly string[] }
     | { event: "lookups"; question: number }

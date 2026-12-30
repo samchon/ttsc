@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 
+import { lineColumnOf } from "../../../../packages/playground/src/compiler/lineColumnOf";
 import { mapDiagnostic } from "../../../../packages/playground/src/compiler/mapDiagnostic";
 
 type Native = Parameters<typeof mapDiagnostic>[0];
@@ -21,11 +22,13 @@ type Native = Parameters<typeof mapDiagnostic>[0];
  *    non-finite line and column values, and a negative or NaN start.
  * 3. Send missing, zero, negative, fractional, overlong and code-point-splitting
  *    lengths, a warning, and an unknown category.
+ * 4. Ask lineColumnOf for no offset, NaN and a negative one, and require the
+ *    beginning.
  *
  * @evidence contracts/testing.md#behavioral-verification Coordinate rows call mapDiagnostic without a valid start; span and severity rows supply a valid byte start. Every row deep-compares normalized line, column, length, severity, message and code, collecting mismatches together. The matrix adds line-and-byte-column fallback, malformed span normalization and warning/unknown-category branches beyond the byte-start matrix.
  * @evidence contracts/testing.md#independent-expectations The expected coordinates are hand-written from the declared contract: line and character are one-based, character counts UTF-8 bytes from the line start, the editor counts UTF-16 units, and a line terminator is LF, CR, CRLF, U+2028 or U+2029. For example the y after an astral character sits at byte column 5 and must map to column 3.
  * @evidence contracts/testing.md#distinguishing-cases Rows contrast five line-separator kinds, an astral prefix on the located line, an ASCII line, a line before the first and past the last, fractional and non-finite coordinates, a negative or NaN start that must fall back instead of being used, and each span class (missing, zero, negative, fractional, past the end, splitting a code point). A warning and an unknown category contrast with the error default.
- * @evidence contracts/testing.md#execution-ownership Unit-layer entry exported from src/features that calls only the pure mapDiagnostic function in the test process; no compiler, wasm host or consumer is involved. The byte-start matrix is owned by test_map_diagnostic_converts_native_bytes_to_editor_units.
+ * @evidence contracts/testing.md#execution-ownership Unit-layer entry exported from src/features that calls only the pure mapDiagnostic and lineColumnOf functions in the test process; no compiler, wasm host or consumer is involved. The byte-start matrix is owned by test_map_diagnostic_converts_native_bytes_to_editor_units.
  */
 export function test_map_diagnostic_derives_a_missing_start_from_line_and_byte_column(): void {
   const base = {
@@ -222,4 +225,8 @@ export function test_map_diagnostic_derives_a_missing_start_from_line_and_byte_c
       failures,
       "Diagnostic line-and-column fallback matrix failed",
     );
+
+  // The public helper takes an offset alone and has no line to fall back to.
+  for (const start of [undefined, Number.NaN, -1])
+    assert.deepEqual(lineColumnOf("ab\ncd", start), { line: 1, column: 1 });
 }

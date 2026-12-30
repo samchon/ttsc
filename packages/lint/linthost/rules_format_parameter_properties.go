@@ -28,17 +28,6 @@ import (
 // skipped.
 type formatParameterProperties struct{ optionsRule }
 
-// formatParameterPropertiesOptions carries the indentation + EOL settings
-// the rewrite needs. The config layer mirrors
-// format.tabWidth/useTabs/endOfLine in.
-type formatParameterPropertiesOptions struct {
-  TabWidth  *int    `json:"tabWidth"`
-  UseTabs   *bool   `json:"useTabs"`
-  EndOfLine *string `json:"endOfLine"`
-}
-
-var formatParameterPropertiesOptionsCache = newJSONOptionsCache[formatParameterPropertiesOptions](nil)
-
 func (formatParameterProperties) Name() string   { return "format/parameter-properties" }
 func (formatParameterProperties) IsFormat() bool { return true }
 
@@ -47,11 +36,8 @@ func (formatParameterProperties) Visits() []shimast.Kind {
 }
 
 func (formatParameterProperties) Check(ctx *Context, node *shimast.Node) {
-  if ctx == nil || ctx.File == nil || node == nil {
-    return
-  }
   ctor := node.AsConstructorDeclaration()
-  if ctor == nil || ctor.Parameters == nil {
+  if ctor.Parameters == nil {
     return
   }
   params := ctor.Parameters.Nodes
@@ -65,16 +51,10 @@ func (formatParameterProperties) Check(ctx *Context, node *shimast.Node) {
   // The constructor must be the first token on its line so its leading
   // whitespace is a sound base indent; otherwise abstain.
   ctorStart := shimscanner.SkipTrivia(src, node.Pos())
-  if ctorStart < 0 || ctorStart > len(src) {
+  if ctorStart < 0 || ctorStart > len(src) || !beginsLine(ctx.File, ctorStart) {
     return
   }
-  lineStart := lineStartOffset(ctx.File, ctorStart)
-  for i := lineStart; i < ctorStart; i++ {
-    if src[i] != ' ' && src[i] != '\t' {
-      return
-    }
-  }
-  indent := src[lineStart:ctorStart]
+  indent := src[lineStartOffset(ctx.File, ctorStart):ctorStart]
 
   // A node starts where the token before it ends, so the `(` stands right
   // before the first parameter.
@@ -83,19 +63,15 @@ func (formatParameterProperties) Check(ctx *Context, node *shimast.Node) {
   if closePos < 0 {
     return
   }
-  region := src[openPos : closePos+1]
-  if strings.ContainsRune(region, '\n') {
-    ownLine := func(pos int) bool {
-      return isIndentation(src[lineStartOffset(ctx.File, pos):pos])
-    }
-    broken := ownLine(closePos)
+  if hasLineBreak(src[openPos : closePos+1]) {
+    broken := beginsLine(ctx.File, closePos)
     for _, param := range params {
       start := shimscanner.SkipTrivia(src, param.Pos())
       // Moving a parameter over several lines would leave its inner lines behind.
       if sliceContainsNewline(src, start, param.End()) {
         return
       }
-      broken = broken && ownLine(start)
+      broken = broken && beginsLine(ctx.File, start)
     }
     if broken {
       return
@@ -103,34 +79,18 @@ func (formatParameterProperties) Check(ctx *Context, node *shimast.Node) {
   }
   // The rewrite copies each parameter with the comments inside it. One outside
   // of them would be lost, so abstain.
-  gaps := commentGaps{src: src, cursor: openPos}
+  gaps := commentGaps{file: ctx.File, cursor: openPos}
   if slices.ContainsFunc(params, gaps.commentBefore) || gapHasComment(src, gaps.cursor, closePos) {
     return
   }
 
-  opts, _ := formatParameterPropertiesOptionsCache.getForContext(ctx)
-  oneLevel := "  "
-  if opts.UseTabs != nil && *opts.UseTabs {
-    oneLevel = "\t"
-  } else if opts.TabWidth != nil && *opts.TabWidth > 0 {
-    oneLevel = strings.Repeat(" ", *opts.TabWidth)
-  }
-  // The synthesized break mirrors loadFormatLayout: `"\n"` by default,
-  // `"\r\n"` under endOfLine:"crlf", so a broken CRLF constructor keeps
-  // consistent line endings instead of gaining lone LFs.
-  eol := "\n"
-  if opts.EndOfLine != nil && *opts.EndOfLine == "crlf" {
-    eol = "\r\n"
-  }
-  inner := indent + oneLevel
+  layout := loadFormatLayout(ctx)
+  inner := indent + layout.indent(1)
 
   var b strings.Builder
   b.WriteString("(")
-  b.WriteString(eol)
+  b.WriteString(layout.eol)
   for i, p := range params {
-    if p == nil {
-      return
-    }
     ps := shimscanner.SkipTrivia(src, p.Pos())
     pe := p.End()
     if ps < 0 || pe < ps || pe > len(src) {
@@ -141,7 +101,7 @@ func (formatParameterProperties) Check(ctx *Context, node *shimast.Node) {
     if i < len(params)-1 {
       b.WriteByte(',')
     }
-    b.WriteString(eol)
+    b.WriteString(layout.eol)
   }
   b.WriteString(indent)
   b.WriteByte(')')

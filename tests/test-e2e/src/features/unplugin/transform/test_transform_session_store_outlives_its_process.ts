@@ -273,7 +273,7 @@ async function exerciseSharedClaims(
 ): Promise<void> {
   const identity = "a".repeat(32);
   const state = "b".repeat(64);
-  const lock = path.join(store, `${identity}-${state}.lock`);
+  const lock = path.join(store, `${identity}-${state}.lock.v3`);
   const publication: TtscSharedCompilePublication = {
     externalInputHashes: { [path.resolve("/outside/helper.ts")]: "hash" },
     externalInputRealpaths: {
@@ -340,8 +340,14 @@ async function exerciseSharedClaims(
   assert.equal(unusable?.kind, "compile", "a failed envelope is never adopted");
   if (unusable?.kind === "compile") unusable.release();
 
-  fs.mkdirSync(lock);
-  fs.writeFileSync(path.join(lock, "owner"), `${dead}:gone`);
+  const displaced = await claimSharedCompile(store, identity, state, {
+    adopt: false,
+  });
+  assert.equal(displaced?.kind, "compile");
+  const owner = path.join(lock, "current", "owner.json");
+  const record = JSON.parse(fs.readFileSync(owner, "utf8"));
+  assert.equal(record.pid, process.pid);
+  fs.writeFileSync(owner, JSON.stringify({ ...record, pid: dead }));
   const successor = await claimSharedCompile(store, identity, state, {
     adopt: false,
   });
@@ -350,18 +356,13 @@ async function exerciseSharedClaims(
     "compile",
     "a lock whose holder died is taken over",
   );
-  const successorToken = fs.readFileSync(path.join(lock, "owner"), "utf8");
-  assert.match(successorToken, new RegExp(`^${process.pid}-`));
-  const displaced = await claimSharedCompile(store, identity, "d".repeat(64), {
-    adopt: false,
-  });
-  assert.equal(displaced?.kind, "compile");
-  const displacedLock = path.join(store, `${identity}-${"d".repeat(64)}.lock`);
-  fs.writeFileSync(path.join(displacedLock, "owner"), successorToken);
+  const taken = JSON.parse(fs.readFileSync(owner, "utf8"));
+  assert.equal(taken.pid, process.pid);
+  assert.notEqual(taken.generation, record.generation);
   if (displaced?.kind === "compile") displaced.release();
-  assert.equal(
-    fs.existsSync(displacedLock),
-    true,
+  assert.deepEqual(
+    JSON.parse(fs.readFileSync(owner, "utf8")),
+    taken,
     "a holder never releases a lock another worker took over",
   );
   if (successor?.kind === "compile") {

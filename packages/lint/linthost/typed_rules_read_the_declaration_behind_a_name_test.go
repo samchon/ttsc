@@ -95,6 +95,9 @@ func TestTypedRulesReadTheDeclarationBehindAName(t *testing.T) {
     {rule: "no-for-in-array", source: "declare const arr: number[];\nfor (const key in arr) { key; }", lines: []int{2}},
     {rule: "no-for-in-array", source: "declare const record: { value: number };\nfor (const key in record) { key; }"},
     {rule: "no-for-in-array", source: "declare const a: string[] | undefined, b: string[] & { c: 1 };\nfor (const k in a) {}\nfor (const k in b) {}\nfunction f<T extends string[]>(c: T) { for (const k in c) {} }", lines: []int{2, 3, 4}},
+    // Every list with numeric keys and a `length` yields its keys as strings.
+    {rule: "no-for-in-array", source: "declare const a: Uint8Array | null, b: RegExpMatchArray, c: string;\nfor (const k in a) {}\nfor (const k in b) {}\nfor (const k in c) {}\nfunction f() { for (const k in arguments) {} }", lines: []int{2, 3, 4, 5}},
+    {rule: "no-for-in-array", source: "declare const a: { [k: number]: 1 }, b: { [k: number]: 1; length: string }, c: { length: number }, d: Map<1, 1>;\nfor (const k in a) {} for (const k in b) {} for (const k in c) {} for (const k in d) {}"},
     {rule: "no-for-in-array", source: "declare const a: string[] | { b: 1 }, c: undefined, d: any;\nfor (const k in a) {} for (const k in c) {} for (const k in d) {}\nfunction f<T>(e: T) { for (const k in e) {} }"},
     {rule: "no-meaningless-void-operator", source: "function fn(): void {}\nvoid fn();", lines: []int{2}},
     {rule: "no-meaningless-void-operator", source: "function fn(): number { return 1; }\nvoid fn();"},
@@ -115,6 +118,12 @@ func TestTypedRulesReadTheDeclarationBehindAName(t *testing.T) {
     {rule: "no-unnecessary-template-expression", source: "declare const id: string & { brand: 1 };\nconst s = `${id}`;", lines: []int{2}},
     {rule: "no-unnecessary-template-expression", source: "const a = `x\\`y`;\nconst b = `x\ny`;"},
     {rule: "no-unnecessary-template-expression", source: "declare const label: string;\nconst s = label;"},
+    // A literal can stand in the text of the template itself.
+    {rule: "no-unnecessary-template-expression", source: "declare const n: number;\n`a${'b'}`;\n`${1}${(true)} ${null}`;\n`${n}${undefined}, ${Infinity}`;\n`a${`b${n}`}`;\n`a${`b`}`;\n`a${'  '}b`;", lines: []int{2, 3, 3, 3, 4, 4, 5, 6, 7}, texts: []string{"${'b'}", "${1}", "${(true)}", "${null}", "${undefined}", "${Infinity}", "${`b${n}`}", "${`b`}", "${'  '}"}},
+    // A comment has no place in the text, and an editor strips blanks at the end of a line.
+    {rule: "no-unnecessary-template-expression", source: "declare const n: number, label: string;\n`a${n}`; `a${-1}`; `a${label}`; `${/* a */ 'b'}`; `${label /* a */}`; `a${'  '}\n`; `a${`  `}\n`; `a${''}\n`;\nfunction f(undefined: string) { return `a${undefined}`; }"},
+    {rule: "no-unnecessary-template-expression", source: "type A = 'a' | 'b';\ntype B = `${A}`;\ntype C = `a${'b'}${1}`;\ntype D = `${A}${null}${undefined}${`c`}`;", lines: []int{2, 3, 3, 4, 4, 4}, texts: []string{"`${A}`", "${'b'}", "${1}", "${null}", "${undefined}", "${`c`}"}},
+    {rule: "no-unnecessary-template-expression", source: "enum E { A = 'a' }\ntype B = `${E}`; type C<T extends string> = `${T}`; type D = `a${string}`; type F = `${number}`; type G = `a${-1}`; type H = `a${/* b */ 'c'}`;"},
     // A tag reads the text of its own template and the value of what is in it.
     {rule: "no-unnecessary-template-expression", source: "declare const label: string; declare function tag(...a: unknown[]): any;\ntag`a`; tag`${label}`;\ntag`${`${label}`}`;\ntag`${`a`}`;\ntag(`b`)`c`;", lines: []int{3, 4, 5}, texts: []string{"`${label}`", "`a`", "`b`"}},
 
@@ -207,11 +216,20 @@ func TestTypedRulesReadTheDeclarationBehindAName(t *testing.T) {
     {rule: "restrict-plus-operands", source: "const sum = 1 + 2;"},
     {rule: "restrict-template-expressions", source: "declare const obj: { id: number };\nconst s = `value=${obj}`;", lines: []int{2}},
     {rule: "restrict-template-expressions", source: "declare const value: string;\nconst s = `value=${value}`;"},
+    // These library objects print their content. A type of the project under such a name need not.
+    {rule: "restrict-template-expressions", source: "class E extends Error {} interface R extends RegExp {}\ndeclare const e: E | TypeError, r: R, x: RegExp, u: URL, q: URLSearchParams | string; function f<T extends Error>(t: T) { return `${t}`; }\n`${e}${r}${x}${u}${q}`;"},
+    {rule: "restrict-template-expressions", source: "declare const e: Error | null, d: Date, m: Map<1, 1>;\n`${e}${d}${m}`;\n{ class URL { a = 1; } const u = new URL(); `${u}`; }", lines: []int{2, 2, 2, 3}, texts: []string{"e", "d", "m", "u"}},
 
     {rule: "return-await", source: promise + "async function main(): Promise<number> {\n  try {\n    return p();\n  } catch (err) {\n    return 0;\n  }\n}", lines: []int{4}},
     {rule: "return-await", source: promise + "async function main(): Promise<number> { try { return await p(); } catch (err) { return 0; } }"},
     {rule: "return-await", source: promise + "async function main() { try { return 1; } catch { return p(); } finally { p; } }", lines: []int{2}, texts: []string{"return p();"}},
     {rule: "return-await", source: promise + "async function main() { try { return 1; } catch { return p(); } }"},
+    // A `finally`, and a `catch` without one, leave the decision to the outer statement.
+    {rule: "return-await", source: promise + "async function main() { try { p; } finally { return p(); } }\nasync function nested() { try { p; } finally { try { p; } catch { return p(); } } }\nasync function twice() { try { p; } catch { try { p; } catch { return p(); } } }"},
+    {rule: "return-await", source: promise + "async function main() {\n  try {\n    try { p; } finally { return p(); }\n  } catch {}\n}\nasync function nested() {\n  try { p; } catch {\n    try { p; } finally { return p(); }\n  } finally { p; }\n}", lines: []int{4, 9}, texts: []string{"return p();", "return p();"}},
+    // A resource of an earlier `using` is disposed when its scope ends.
+    {rule: "return-await", source: promise + "declare function open(): Disposable & AsyncDisposable;\nasync function plain() { using file = open(); return p(); }\nasync function awaited(f: boolean) { await using file = open(); if (f) { return p(); } return 1; }\nasync function loop() { for (using file of [open()]) { return p(); } return 1; }\nasync function caught() { try { p; } catch { using file = open(); return p(); } return 1; }", lines: []int{3, 4, 5, 6}},
+    {rule: "return-await", source: promise + "declare function open(): Disposable;\nasync function later(f: boolean) { if (f) return p(); using file = open(); return await p(); }\nasync function beside() { { using file = open(); } const kept = open(); return p(); }\nasync function outer() { using file = open(); const inner = async () => { return p(); }; await inner(); }\nasync function value() { using file = open(); return 1; }"},
     // Only an async function can await, and each part of a value has its own type.
     {rule: "return-await", source: promise + "function main() { try { return p(); } catch { return null; } }\nasync function outer() { try { return () => { try { return p(); } catch { return null; } }; } catch { return null; } }"},
     {rule: "return-await", source: promise + "async function main(f: boolean, q?: Promise<number>) {\n  try {\n    if (f) return f ? p() : 1;\n    if (q) return q ?? 1;\n    if (f) return f && p();\n    return p() as Promise<number>;\n  } catch { return 0; }\n}", lines: []int{4, 5, 6, 7}},
@@ -240,6 +258,12 @@ func TestTypedRulesReadTheDeclarationBehindAName(t *testing.T) {
     {rule: "no-unnecessary-boolean-literal-compare", source: "function f<T extends boolean>(t: T) { return t === true; }", lines: []int{1}},
     {rule: "no-unnecessary-boolean-literal-compare", source: "declare const b: boolean | undefined;\nb === true;"},
     {rule: "prefer-includes", source: "declare const id: string & { brand: 1 };\nid.indexOf('a') !== -1;\nfunction f<T extends string[]>(t: T) { return t.indexOf('a') < 0; }", lines: []int{2, 3}},
+    // Another type with a matching pair of methods takes the same advice.
+    {rule: "prefer-includes", source: "declare const a: Uint8Array, b: RegExpMatchArray, c: { indexOf(x: 1, y?: 2): number; includes(x: 1, y?: 2): boolean };\na.indexOf(1) !== -1;\nb.indexOf('a') < 0;\nc.indexOf(1) >= 0;\nconst none = -1; b.indexOf('a', 1) === none;", lines: []int{2, 3, 4, 5}},
+    {rule: "prefer-includes", source: "declare const a: { indexOf(x: 1, y?: 2): number; includes(x: 1): boolean }, b: { indexOf(x: 1): number; includes: boolean };\na.indexOf(1) !== -1; b.indexOf(1) !== -1;"},
+    // A test of one fixed text asks a string for it.
+    {rule: "prefer-includes", source: "declare const s: string;\n/ab/.test(s);\n/a\\.b/u.test(s);\nconst p = new RegExp('ab'); p.test(s);", lines: []int{2, 3, 4}, texts: []string{"/ab/.test(s)", "/a\\.b/u.test(s)", "p.test(s)"}},
+    {rule: "prefer-includes", source: "declare const s: string, x: any, l: string[], t: { test(s: string): 1 };\n/ab/i.test(s); /ab/g.test(s); /ab/y.test(s); /a[rz]/.test(s); /a|b/.test(s); /^ab/.test(s); /ab/.test(x); /ab/.exec(s); t.test(s);\nfunction f(RegExp: any) { return new RegExp('a').test(s); }"},
     {rule: "prefer-includes", source: "declare const a: { indexOf(x: 1): number }, b: string[] | undefined;\na.indexOf(1) !== -1; b?.indexOf('a') !== -1;\nfunction f<T extends { indexOf(x: 1): number }>(t: T) { return t.indexOf(1) < 0; }"},
     {rule: "prefer-regexp-exec", source: "function f<T extends string>(t: T) { return t.match(/a/); }", lines: []int{1}},
     // The page of the rule states these two readings of the types, which upstream
@@ -254,6 +278,14 @@ func TestTypedRulesReadTheDeclarationBehindAName(t *testing.T) {
     // starts at index 0, and `reduce<T>` checks what an assertion claims.
     {rule: "prefer-find", source: "declare const xs: string[] | undefined;\nxs?.filter((x) => x)[0];\nfunction f<T extends string[]>(t: T) { return t.filter((x) => x).at(0); }", lines: []int{2, 3}},
     {rule: "prefer-find", source: "declare const xs: string[], ys: { filter(f: unknown): string[] };\nxs.filter((x) => x)[0] = 'a'; delete xs.filter((x) => x)[0]; (xs.filter((x) => x)[0]) = 'a'; [xs.filter((x) => x)[0]] = ['a'];\nys.filter(1)[0];"},
+    // Any constant that means the first entry counts, and `at` cuts a fraction off.
+    {rule: "prefer-find", source: "declare const xs: string[], f: (x: string) => boolean; const first = 0;\nxs.filter(f)[first];\nxs.filter(f)[-0];\nxs.filter(f)['0'];\nxs.filter(f)[0n as any];\nxs.filter(f).at(0.5);\nxs.filter(f).at(-0);\nxs.filter(f).at(null as any);", lines: []int{2, 3, 4, 5, 6, 7, 8}},
+    {rule: "prefer-find", source: "declare const xs: string[], f: (x: string) => boolean, i: number; let second = 0; second++;\nxs.filter(f)[1]; xs.filter(f)[-1]; xs.filter(f)[0.5]; xs.filter(f)[i]; xs.filter(f)[second]; xs.filter(f)['length'];\nxs.filter(f).at(1); xs.filter(f).at(-1); xs.filter(f).at(i); xs.filter(f).at(...[0]); xs.map(f)[0];"},
+    // A sequence is its last part, and both branches of a `?:` have to filter.
+    {rule: "prefer-find", source: "declare const xs: string[], f: (x: string) => boolean, on: boolean;\n(f(''), xs.filter(f))[0];\n(on ? xs.filter(f) : (xs.filter(f)))[0];\n(on ? xs.filter(f) : xs)[0]; (on ? xs : xs.filter(f)).at(0); (xs.filter(f), xs)[0];", lines: []int{2, 3}},
+    // A list that may be missing at the index itself has no `find` to call.
+    {rule: "prefer-find", source: "declare const xs: string[], f: (x: string) => boolean;\nxs.filter(f)?.[0]; xs.filter(f)?.at(0); xs.filter?.(f)[0];"},
+    {rule: "prefer-includes", source: "declare const xs: string[]; const one = 1;\nxs.indexOf('a') !== -(1);\nxs.indexOf('a') > -one;\nxs.indexOf('a') >= -0;\nxs.indexOf('a') !== 1; xs.indexOf('a') >= -1; xs.indexOf('a') < 1; xs.indexOf('a') !== ('-1' as any);", lines: []int{2, 3, 4}},
     {rule: "prefer-string-starts-ends-with", source: "declare const id: string & { brand: 1 };\nid.indexOf('a') === 0;\n/^a/y.test(id);\n/a$/.test(id);", lines: []int{2, 3, 4}},
     {rule: "prefer-string-starts-ends-with", source: "declare const text: string;\n/a$/y.test(text); /a$/i.test(text);"},
     // A spread may hold the position to start from.

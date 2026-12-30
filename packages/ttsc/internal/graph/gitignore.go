@@ -8,8 +8,9 @@ import (
   "slices"
   "strings"
 
+  "github.com/samchon/ttsc/packages/ttsc/driver/childprocess"
   "github.com/samchon/ttsc/packages/ttsc/driver/configevaluations"
-  "github.com/samchon/ttsc/packages/ttsc/internal/e2etrace"
+  "github.com/samchon/ttsc/packages/ttsc/driver/e2etrace"
 )
 
 // GitCommand runs git with the arguments, writes input to its standard input
@@ -28,18 +29,23 @@ type GitCommand func(arguments []string, input string) ([]byte, error)
 
 // RunGit is the GitCommand of the git executable on PATH.
 //
-// @evidence contracts/common.md#principled-implementation Cmd.Output returns the printed bytes with the exit status or start failure as its error, which is what GitCommand asks for.
+// @evidence contracts/common.md#principled-implementation childprocess.Output returns the printed bytes with the exit status or start failure as its error, which is what GitCommand asks for, and does not wait for a daemon that Git leaves behind.
 // @evidence contracts/common.md#clear-and-simple-design It only runs the command; the question and the reading of the answer belong to GitIgnoredPaths.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts A failure is returned, not turned into an empty answer here.
 // @evidence contracts/common.md#meaningful-documentation The comment names the executable that is run.
 // @evidence contracts/portability.md#os-neutral-implementation Executable and arguments go to os/exec separately, without a shell.
 // @evidence contracts/performance.md#efficient-algorithms One child process per call.
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work The caller decides when an answer can be kept.
-// @evidence contracts/performance.md#bound-retention-and-release-resources Cmd.Output owns the child, its pipes and its copy goroutines until it returns.
+// @evidence contracts/performance.md#bound-retention-and-release-resources childprocess.Output owns the child, its pipes and its copy goroutines until it returns, a second after the end of the child at the latest.
 func RunGit(arguments []string, input string) ([]byte, error) {
-  cmd := gitProcess(arguments, input, os.Environ())
+  return runGitProcess(gitProcess(arguments, input, os.Environ()))
+}
+
+// runGitProcess runs a prepared Git command. A hook or a daemon that outlives
+// Git and holds its output open is not waited for (samchon/ttsc#3834).
+func runGitProcess(cmd *exec.Cmd) ([]byte, error) {
   observation := e2etrace.BeginCommand(cmd, "Output")
-  out, err := cmd.Output()
+  out, err := childprocess.Output(cmd)
   observation.Result(err)
   return out, err
 }
@@ -94,9 +100,6 @@ func GitIgnoredFiles(project string, g *Graph, git GitCommand) map[string]bool {
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work Each graph is a new input; callers keep the list they need.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Nothing outlives the returned list.
 func PhysicalSources(g *Graph) []string {
-  if g == nil {
-    return nil
-  }
   files := map[string]bool{}
   for _, node := range g.Nodes {
     if node.File != "" && !strings.HasPrefix(node.File, "bundled:///") {
@@ -135,13 +138,10 @@ func GitIgnoredPaths(project string, files []string, git GitCommand) map[string]
   ignored := map[string]bool{}
   repositories := newGitRepositories()
   groups, spellings := repositories.group(files)
-  folder, holder, below := "", "", func(string) bool { return false }
+  folder, holder := "", ""
   if project != "" {
     folder = filepath.Dir(repositories.locate(filepath.Join(project, "tsconfig.json")))
     holder = repositories.top(folder)
-    below = func(path string) bool {
-      return strings.HasPrefix(filepath.Clean(path), strings.TrimSuffix(folder, string(filepath.Separator))+string(filepath.Separator))
-    }
   }
   for top, owned := range groups {
     if top == "" {
@@ -160,7 +160,8 @@ func GitIgnoredPaths(project string, files []string, git GitCommand) map[string]
     out, _ := git([]string{"-C", top, "check-ignore", "--stdin", "-z"}, gitIgnoreQuery(owned))
     answer := gitIgnoredAnswer(string(out))
     if asksFolder && slices.Contains(answer, folder) {
-      answer = slices.DeleteFunc(answer, below)
+      below := strings.TrimSuffix(folder, string(filepath.Separator)) + string(filepath.Separator)
+      answer = slices.DeleteFunc(answer, func(path string) bool { return strings.HasPrefix(filepath.Clean(path), below) })
     }
     for _, path := range answer {
       for _, file := range spellings[path] {

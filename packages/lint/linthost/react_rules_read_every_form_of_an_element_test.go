@@ -28,13 +28,19 @@ func TestReactRulesReadEveryFormOfAnElement(t *testing.T) {
     want         []string
   }
   rows := []ruleRow{
-    {"react/jsx-no-undef", "import Q = N.Q; const { A, b: B, ...C } = x, [D] = y; const f = ({ E }, [F = G]) => <><A /><B /><C /><D /><E /><F /><Q /></>; const g = class H { m() { return <H />; } }; const h = function I() { return <I />; }; <b />; <X.Y />; <G />;", []string{"<G />"}},
+    {"react/jsx-no-undef", "import Q = N.Q; const { A, b: B, ...C } = x, [D] = y; const f = ({ E }, [F = G]) => <><A /><B /><C /><D /><E /><F /><Q /></>; const g = class H { m() { return <H />; } }; const h = function I() { return <I />; }; <b />; <X.Y />; <G />;", []string{"<X.Y />", "<G />"}},
+    // A name counts where its declaration reaches. Upstream takes the names of the
+    // first scope in the file for visible everywhere.
+    {"react/jsx-no-undef", "function f(A) { const B = 1; return <A.C><B /></A.C>; } { let D = 1; <D />; } <A></A>; <B.C.E />; <D />;", []string{"<A>", "<B.C.E />", "<D />"}},
+    {"react/jsx-no-undef", "namespace A { const B = 1; export const C = <B />; } <A.C />; <B />;", []string{"<B />"}},
+    {"react/jsx-no-undef", "declare const A: any; declare namespace B { const C: any; } declare function D(): any; interface E {} import type { F } from 'f'; <><A /><B.C /><D /><E /><F /></>;", nil},
+    {"react/jsx-no-undef", "class A { m() { return <this.b />; } } <a.b />; <c:d />; <c-d />; <_e />; <$f />;", []string{"<a.b />", "<_e />", "<$f />"}},
 
     {"react/jsx-no-useless-fragment", "<Fragment key={a}><b /></Fragment>; <React.Fragment key={a} />; <Fragment><b /></Fragment>; <React.Fragment />; <>{a}</>; <>text</>; <> <b /> {/* c */} </>;", []string{"<Fragment><b /></Fragment>", "<React.Fragment />", "<> <b /> {/* c */} </>"}},
 
     {"react/no-direct-mutation-state", "class A extends Component<P> { m() { this.state.a++; --this.state.b; this.state.d[0] = 1; this['state'].e = 1; this.state!.f = 1; (this.state as any).g += 1; this.state = {}; } } createReactClass({ m() { this.state.h = 1; } });", []string{"this.state.a", "this.state.b", "this.state.d[0]", "this['state'].e", "this.state!.f", "(this.state as any).g", "this.state", "this.state.h"}},
     {"react/no-direct-mutation-state", "class A extends React.PureComponent { constructor() { this.state = {}; this.state.a = 1; f(() => { this.state.b = 1; }); } m() { !this.state.a; -this.state.b; this.state.c === 1; this.props.d++; state.e = 1; this.#state = 1; other.state.f = 1; } }", []string{"this.state.b"}},
-    {"react/no-direct-mutation-state", "class A { m() { this.state.a = 1; } } class B extends Machine { m() { this.state.a = 1; } } class C extends Component { m() { delete this.state.a; [this.state.b, this.state.c = 1] = xs; ({ d: this.state.d } = x); for (this.state.e of xs) {} } }", nil},
+    {"react/no-direct-mutation-state", "class A { m() { this.state.a = 1; } } class B extends Machine { m() { this.state.a = 1; } } class C extends Component { m() { delete this.state.a; [this.state.b, this.state.c = 1] = xs; ({ d: this.state.d } = x); for (this.state.e of xs) {} } } this.state.f = 1;", nil},
 
     // Upstream asks for the index as a bare name. A type assertion changes no
     // value, so `i!` is the index too.
@@ -46,7 +52,7 @@ func TestReactRulesReadEveryFormOfAnElement(t *testing.T) {
     {"react/no-array-index-key", "const { createElement } = React; xs.map((x, i) => createElement('a', { key: i })); xs.map((x, i) => React.createElement('b', { 'key': i }));", []string{"key: i", "'key': i"}},
     // Upstream compares names alone and reports this parameter, which is no index.
     {"react/no-array-index-key", "xs.map((x, i) => { const g = (i) => <a key={i} />; return g(x); });", nil},
-    {"react/no-array-index-key", "xs.map((x, i) => createElement('b', { key: i })); xs.map((x, i) => React.createElement('c', { key: x })); xs.map((x, i) => <d key={`${String(i)}`} />); xs.map((x, i) => <e key={i ?? x} />); xs.map(f, (x, i) => <g key={i} />);", nil},
+    {"react/no-array-index-key", "xs.map((x, i) => createElement('b', { key: i })); xs.map((x, i) => React.createElement('c', { key: x })); xs.map((x, i) => <d key={`${String(i)}`} />); xs.map((x, i) => <e key={i ?? x} />); xs.map(f, (x, i) => <g key={i} />); xs.map((x, i) => React.createElement('h', { key() { return i; } }));", nil},
     {"react/no-array-index-key", "xs.map((x, i) => <a key={`${x.id}`} />); xs.map((x, i) => <b key={x.toString()} />); xs.map((x, i) => <c key={f(i)} />); xs.each((x, i) => <e key={i} />); Array.from(xs, (x, i) => <f key={i} />); xs.map((x) => <g key={i} />); xs.map((x, i) => <h key='i' />);", nil},
 
     {"react/jsx-key", "xs.map((x) => { return <a />; }); xs.map(((x) => <b />)); xs.flatMap((x) => <c />); Array.from(xs, (x) => <d />); Array.from(<e />, f); [<g />]; [() => <h />]; [<i key='i'><j /></i>]; xs.filter((x) => <k />); (() => { return <l />; })();", []string{"<a />", "<b />", "<c />", "<d />", "<g />"}},
@@ -57,7 +63,7 @@ func TestReactRulesReadEveryFormOfAnElement(t *testing.T) {
     {"react/jsx-no-target-blank", "<a target='_BLANK' href={b} />; <a target={c ? '_blank' : undefined} href={d} />; <a target={c ? '_self' : '_Blank'} href={d} rel={e} />; <a target={c ? '_blank' : ''} href={d} rel={f ? 'noreferrer' : ''} />;", []string{"<a target='_BLANK' href={b} />", "<a target={c ? '_blank' : undefined} href={d} />", "<a target={c ? '_self' : '_Blank'} href={d} rel={e} />", "<a target={c ? '_blank' : ''} href={d} rel={f ? 'noreferrer' : ''} />"}},
     {"react/jsx-no-target-blank", "<a target={c ? '_self' : undefined} href={d} />; <a target={c ? '_blank' : undefined} href='/e' />; <a target={c ? '_blank' : undefined} href={d} rel='noreferrer' />; <a target={c ? '_blank' : ''} href={d} rel={c ? 'noreferrer' : ''} />; <a target='_blank' href={d} rel={f ? 'noreferrer' : 'noopener noreferrer'} />;", nil},
     // The two attributes may share any condition, also one of them turned around.
-    {"react/jsx-no-target-blank", "<a target={!c ? '_blank' : ''} href={d} rel={!c ? 'noreferrer' : ''} />; <a target={c === 1 ? '_blank' : ''} href={d} rel={(c === 1) ? 'noreferrer' : ''} />; <a target={f(d) ? '_blank' : ''} href={d} rel={f(d) ? 'noreferrer' : ''} />; <a target={!c ? '_blank' : ''} href={d} rel={c ? '' : 'noreferrer'} />; <a target={p['c'] ? '_blank' : ''} href={d} rel={p!.c ? 'noreferrer' : ''} />;", nil},
+    {"react/jsx-no-target-blank", "<a target={!c ? '_blank' : ''} href={d} rel={!c ? 'noreferrer' : ''} />; <a target={c === 1 ? '_blank' : ''} href={d} rel={(c === 1) ? 'noreferrer' : ''} />; <a target={f(d) ? '_blank' : ''} href={d} rel={f(d) ? 'noreferrer' : ''} />; <a target={!c ? '_blank' : ''} href={d} rel={c ? '' : 'noreferrer'} />; <a target={p['c'] ? '_blank' : ''} href={d} rel={p!.c ? 'noreferrer' : ''} />; <a target={-c ? '_blank' : ''} href={d} rel={-c ? 'noreferrer' : ''} />;", nil},
     {"react/jsx-no-target-blank", "<a target={!c ? '_blank' : ''} href={d} rel={c ? 'noreferrer' : ''} />; <a target={c === 1 ? '_blank' : ''} href={d} rel={c === 2 ? 'noreferrer' : ''} />;", []string{"<a target={!c ? '_blank' : ''} href={d} rel={c ? 'noreferrer' : ''} />", "<a target={c === 1 ? '_blank' : ''} href={d} rel={c === 2 ? 'noreferrer' : ''} />"}},
 
     {"react/jsx-no-duplicate-props", "<a b='1' B='2' c='3' {...d} b='4' />;", []string{"b='4'"}},
@@ -71,10 +77,21 @@ func TestReactRulesReadEveryFormOfAnElement(t *testing.T) {
     {"react/button-has-type", "import { createElement as h } from 'react'; import * as R from 'react'; import { createElement } from 'other'; h('button'); R.createElement('button'); createElement('button');", []string{"h('button')", "R.createElement('button')"}},
     {"react/jsx-no-script-url", "<a href=' JavaScript:a' />; <a src={'javascript:b'} />; <form action={`javascript:c`} />; <button formAction='javascript:d' />; <a title='javascript:e' />; <a href={'java' + 'script:f'} />;", []string{"href=' JavaScript:a'", "src={'javascript:b'}", "action={`javascript:c`}", "formAction='javascript:d'"}},
     {"react/jsx-no-script-url", "<a href={'java\\nscript:a'} />; <a href={'\\u0001 j\\ta\\rvascript:b'} />; <a href='java script:c' />; <a href='/javascript:d' />;", []string{"href={'java\\nscript:a'}", "href={'\\u0001 j\\ta\\rvascript:b'}"}},
+    // Parentheses change no value.
+    {"react/jsx-no-script-url", "<a href={('javascript:a')} />; <a href={((`javascript:b`))} />; <a href={(c)} />;", []string{"href={('javascript:a')}", "href={((`javascript:b`))}"}},
+    {"react/jsx-no-target-blank", "<a target={('_blank')} href='https://a.b' />; <a target='_blank' href={('/c')} />; <a target='_blank' href='https://a.b' rel={('noreferrer')} />;", []string{"<a target={('_blank')} href='https://a.b' />"}},
+    {"react/button-has-type", "<button type={('menu')} />; <button type={('reset')} />;", []string{"type={('menu')}"}},
     {"react/no-danger-with-children", "<a dangerouslySetInnerHTML={b} children='c' />; <a dangerouslySetInnerHTML={b}> {/* c */} </a>; <a dangerouslySetInnerHTML={b}>{c}</a>; <a children='c' />;", []string{"dangerouslySetInnerHTML={b}", "dangerouslySetInnerHTML={b}"}},
     {"react/no-string-refs", "<a ref={'b'} />; <a ref={`c`} />; <a ref={d} />; <a ref='' />;", []string{"ref={'b'}", "ref=''"}},
     {"react/no-unescaped-entities", "<a>it's</a>; <a>\"b\"</a>; <a>&gt; c</a>; <a>{'\"'}</a>;", []string{"it's", "\"b\""}},
     {"react/style-prop-object", "<a style={'b'} />; <a style={`c`} />; <a style={{ d: 1 }} />; <a style={e} />;", []string{"style={'b'}", "style={`c`}"}},
+    // An attribute without a value gives `true`.
+    {"react/style-prop-object", "<a style />;", []string{"style"}},
+    // The text of an element holds no comment, whatever it starts with.
+    {"react/no-unescaped-entities", "<a>// it's</a>; <a>/* \"b\" */ c</a>; <a> it's </a>; <a>// b</a>;", []string{"// it's", "/* \"b\" */ c", "it's "}},
+    {"react/jsx-no-useless-fragment", "<>// a</>; <>/* b */<c /></>; <><d /><e /></>;", nil},
+    {"react/no-danger-with-children", "<a dangerouslySetInnerHTML={b}>// c</a>;", []string{"dangerouslySetInnerHTML={b}"}},
+    {"react/void-dom-elements-no-children", "<br>/* a */</br>;", []string{"<br>"}},
     {"react/no-find-dom-node", "findDOMNode(a); ReactDOM.findDOMNode(b); findDOMNode; c.find();", []string{"findDOMNode(a)", "ReactDOM.findDOMNode(b)"}},
     {"react/no-is-mounted", "class A { m() { this.isMounted(); isMounted(); a.isMounted(); this.isMounted; } b = () => this.isMounted(); } f({ c() { g(() => this.isMounted()); }, d: () => this.isMounted() }); this.isMounted();", []string{"this.isMounted()", "this.isMounted()", "this.isMounted()"}},
 

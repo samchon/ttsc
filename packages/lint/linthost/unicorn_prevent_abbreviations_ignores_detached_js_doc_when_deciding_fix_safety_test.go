@@ -4,9 +4,17 @@ import (
   "testing"
 )
 
-// TestUnicornPreventAbbreviationsIgnoresDetachedJSDocWhenDecidingFixSafety verifies that actual fix execution compares each named detached-comment case with authored full output.
+// TestUnicornPreventAbbreviationsIgnoresDetachedJSDocWhenDecidingFixSafety
+// verifies that a comment which is not attached to the function does not
+// withhold the rename of its parameter.
 //
-// Detached comments and the longer @parameter tag do not trigger attached @param protection, allowing the rename while preserving comment text.
+// An `@param` names the parameter only in the comment that documents the
+// function. Any other comment is prose and must not stop the fix or be edited
+// by it.
+//
+//  1. Fix functions behind a detached comment, or behind one with a tag that
+//     only begins like `@param`.
+//  2. Compare each whole output with the authored one, comment included.
 //
 // @evidence contracts/testing.md#behavioral-verification Actual fix execution compares each named detached-comment case with authored full output.
 // @evidence contracts/testing.md#independent-expectations Two line breaks detach the JSDoc, an intervening ordinary comment becomes the nearest comment, and @parameter is not the @param tag. These authored distinctions allow the binding rename while preserving every original comment byte; a differently named parameter in an attached @param is not tested here.

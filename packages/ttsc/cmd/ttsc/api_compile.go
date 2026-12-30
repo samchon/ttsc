@@ -17,7 +17,7 @@ import (
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
-  cwdutil "github.com/samchon/ttsc/packages/ttsc/internal/cwd"
+  "github.com/samchon/ttsc/packages/ttsc/driver/hostcommand"
 )
 
 // apiCompileResult is the in-memory compilation envelope. Output is keyed by
@@ -289,16 +289,15 @@ func (c command) prepareAPICompileInvocation(args []string) (apiCommandRequest, 
   checkers := fs.Int("checkers", 0, "type-checker pool size (0 = TypeScript-Go default)")
   tsgoArgsRaw := fs.String("tsgo-args", "", "JSON array of forwarded tsgo CLI flags")
   incrementalEmit := fs.Bool("incremental-emit", false, "emit only upstream incremental affected files when buildInfo is configured")
-  // See cmd/ttsc/build.go's filterHostArgs call for the rationale. The
-  // command's own private protocol flags, such as --incremental-emit, are
-  // declared here rather than in the public allow-list.
-  if err := fs.Parse(filterDeclaredHostArgs(args, fs)); err != nil {
+  // Private protocol options, such as --incremental-emit, are declared here only
+  // and not in the public list.
+  if err := fs.Parse(hostcommand.Filter(args, HostFlagAllowList, fs)); err != nil {
     return apiCommandRequest{}, 2
   }
 
-  cwd, err := cwdutil.Resolve(*cwdOverride, c.getwd)
+  cwd, err := hostcommand.WorkingDirectory(*cwdOverride, c.getwd)
   if err != nil {
-    fmt.Fprintf(c.stderr, "ttsc: %v\n", err)
+    fmt.Fprintf(c.stderr, "ttsc: could not get working directory: %v\n", err)
     return apiCommandRequest{}, 2
   }
 

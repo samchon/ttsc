@@ -13,7 +13,7 @@
 // skipped — the inheritance IS the reason the class exists, so it
 // can't be replaced by a plain object. A decorator on the class or a member
 // needs a class too, and so does a `private`, `protected`, `readonly`,
-// `declare` or `#name` member.
+// `declare` or `#name` member. A stray `;` in the body is no member.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-static-only-class.md
 package linthost
 
@@ -26,19 +26,14 @@ func (unicornNoStaticOnlyClass) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindClassDeclaration, shimast.KindClassExpression}
 }
 func (unicornNoStaticOnlyClass) Check(ctx *Context, node *shimast.Node) {
-  if classHasHeritage(node) || len(node.Decorators()) != 0 {
+  if len(heritageClauses(node)) != 0 || len(node.Decorators()) != 0 {
     return
   }
-  members := classMembers(node)
-  if len(members) == 0 {
-    // Empty classes are out of scope — separate rule territory.
-    return
-  }
-  for _, member := range members {
-    if member == nil {
-      return
-    }
+  members := 0
+  for _, member := range classMembers(node) {
     switch member.Kind {
+    case shimast.KindSemicolonClassElement:
+      continue
     case shimast.KindMethodDeclaration,
       shimast.KindPropertyDeclaration,
       shimast.KindGetAccessor,
@@ -49,6 +44,11 @@ func (unicornNoStaticOnlyClass) Check(ctx *Context, node *shimast.Node) {
     default:
       return
     }
+    members++
+  }
+  if members == 0 {
+    // Empty classes are out of scope — separate rule territory.
+    return
   }
   ctx.Report(node, "A class with only static members can be replaced by a plain object or module namespace.")
 }

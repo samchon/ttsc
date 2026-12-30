@@ -4,9 +4,16 @@ import (
   "testing"
 )
 
-// TestUnicornPreventAbbreviationsChecksShorthandDestructuringOnlyWhenEnabled verifies that the engine/fixer checks clean default destructuring and the authored enabled rewrite.
+// TestUnicornPreventAbbreviationsChecksShorthandDestructuringOnlyWhenEnabled
+// verifies that a shorthand destructuring is checked only with
+// `checkShorthandProperties`.
 //
-// The public shorthand-property opt-in independently allows expansion while preserving the original property key.
+// The name comes from the object there, so the default leaves it. With the
+// option on the key has to survive the rename.
+//
+//  1. Lint `const { err } = source` under the defaults and require silence.
+//  2. Fix it with the option on.
+//  3. Require `{ err: error }` in the authored output.
 //
 // @evidence contracts/testing.md#behavioral-verification The engine/fixer checks clean default destructuring and the authored enabled rewrite.
 // @evidence contracts/testing.md#independent-expectations The public shorthand-property opt-in independently allows expansion while preserving the original property key.

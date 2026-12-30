@@ -15,6 +15,7 @@
 // byte input is copied, and readFile returns a copy so callers cannot mutate
 // stored filesystem state by keeping a reference.
 import { MemFSError } from "./MemFSError";
+import { normalizeVirtualPath as normalize } from "./normalizeVirtualPath";
 import type { IFileStats } from "./structures/IFileStats";
 import type { IMemFSHost } from "./structures/IMemFSHost";
 import type { IWasmExecFS } from "./structures/IWasmExecFS";
@@ -37,27 +38,6 @@ interface INode {
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
-
-/**
- * Resolve a path to an absolute, normalized POSIX path.
- *
- * Collapses `.` and `..` segments and converts backslashes. Returns `"/"` for
- * empty input.
- */
-function normalize(p: string): string {
-  if (!p) return "/";
-  const parts = p.replace(/\\/g, "/").split("/").filter(Boolean);
-  const stack: string[] = [];
-  for (const part of parts) {
-    if (part === ".") continue;
-    if (part === "..") {
-      stack.pop();
-      continue;
-    }
-    stack.push(part);
-  }
-  return "/" + stack.join("/");
-}
 
 /**
  * Create an in-memory filesystem suitable for use as `globalThis.fs` inside a
@@ -187,11 +167,12 @@ export function createMemFS(): IMemFSHost {
    * replaced. `readable`, `writable`, and `append` are the access mode and
    * `O_APPEND` flag captured at `open`; without them no descriptor mutation can
    * distinguish an allowed operation from a forbidden one. `position` is the
-   * cursor a `position: null` read or write uses and advances.
+   * cursor a `position: null` read or write uses and advances. The two output
+   * streams have an empty node outside the tree, so they stat as empty files.
    */
   interface IDescriptor {
     path: string;
-    node?: INode;
+    node: INode;
     position: number;
     readable: boolean;
     writable: boolean;
@@ -200,10 +181,16 @@ export function createMemFS(): IMemFSHost {
     isStderr?: boolean;
   }
   const fdTable = new Map<number, IDescriptor>();
+  const streamNode = (): INode => ({
+    kind: "file",
+    data: new Uint8Array(),
+    mtimeMs: Date.now(),
+  });
   let nextFd = 100;
   // Reserve 1/2 for stdout/stderr writeSync routing.
   fdTable.set(1, {
     path: "/dev/stdout",
+    node: streamNode(),
     position: 0,
     readable: false,
     writable: true,
@@ -212,6 +199,7 @@ export function createMemFS(): IMemFSHost {
   });
   fdTable.set(2, {
     path: "/dev/stderr",
+    node: streamNode(),
     position: 0,
     readable: false,
     writable: true,
@@ -241,9 +229,9 @@ export function createMemFS(): IMemFSHost {
     else queue.head = entry;
     queue.tail = entry;
   }
-  function dequeue<T>(queue: IQueue<T>): T | undefined {
-    const entry = queue.head;
-    if (!entry) return undefined;
+  /** Take the first value of a queue that the caller found not empty. */
+  function dequeue<T>(queue: IQueue<T>): T {
+    const entry = queue.head!;
     queue.head = entry.next;
     if (!queue.head) queue.tail = undefined;
     return entry.value;
@@ -294,7 +282,7 @@ export function createMemFS(): IMemFSHost {
       state.pendingReaders.head &&
       (state.buffers.head || state.writeClosed)
     ) {
-      const reader = dequeue(state.pendingReaders)!;
+      const reader = dequeue(state.pendingReaders);
       const n = drainPipeInto(
         state,
         reader.buffer,
@@ -379,10 +367,11 @@ export function createMemFS(): IMemFSHost {
   /**
    * Allocate zero-filled storage for a file of `length` bytes.
    *
-   * The engine refuses a length it cannot allocate with a `RangeError`, which
-   * carries no POSIX code and would escape a callback that promises one. That
-   * refusal is the virtual filesystem's maximum file size, so it is reported as
-   * `EFBIG`; the caller has not yet changed any node when this throws.
+   * The engine refuses a length it cannot allocate with a `RangeError`, its
+   * only answer to a nonnegative integer besides the storage. It carries no
+   * POSIX code and would escape a callback that promises one. That refusal is
+   * the virtual filesystem's maximum file size, so it is reported as `EFBIG`;
+   * the caller has not yet changed any node when this throws.
    */
   function allocateFileData(
     length: number,
@@ -391,10 +380,8 @@ export function createMemFS(): IMemFSHost {
   ): Uint8Array {
     try {
       return new Uint8Array(length);
-    } catch (error) {
-      if (error instanceof RangeError)
-        throw new MemFSError("EFBIG", syscall, path);
-      throw error;
+    } catch {
+      throw new MemFSError("EFBIG", syscall, path);
     }
   }
 
@@ -466,6 +453,9 @@ export function createMemFS(): IMemFSHost {
    *
    * A zero-byte write changes nothing at all, so a cursor sitting past
    * end-of-file cannot extend the file by writing nothing into it.
+   *
+   * A writable descriptor always holds a file, because `open` refuses to write
+   * to a directory, and the output streams never arrive here.
    */
   function writeThroughDescriptor(
     entry: IDescriptor,
@@ -475,9 +465,6 @@ export function createMemFS(): IMemFSHost {
   ): number {
     if (!entry.writable) throw new MemFSError("EBADF", syscall, entry.path);
     const node = entry.node;
-    if (!node) throw new MemFSError("ENOENT", syscall, entry.path);
-    if (node.kind !== "file")
-      throw new MemFSError("EISDIR", syscall, entry.path);
     const start = entry.append
       ? node.data.byteLength
       : (position ?? entry.position);
@@ -517,8 +504,13 @@ export function createMemFS(): IMemFSHost {
     // pre-existing `dest` node is replaced by the reinsert.
     for (let i = moves.length - 1; i >= 0; --i) deleteNode(moves[i]![0]);
     if (nodes.has(dest)) deleteNode(dest);
-    for (const [, key, node] of moves) setNode(key, node);
+    const movedNodes = new Set<INode>();
+    for (const [, key, node] of moves) {
+      setNode(key, node);
+      movedNodes.add(node);
+    }
     for (const entry of fdTable.values()) {
+      if (!movedNodes.has(entry.node)) continue;
       if (entry.path === src) entry.path = dest;
       else if (entry.path.startsWith(srcPrefix))
         entry.path = dest + "/" + entry.path.slice(srcPrefix.length);
@@ -770,7 +762,7 @@ export function createMemFS(): IMemFSHost {
           pipeState.readClosed = true;
           pipeState.buffers = {};
           while (pipeState.pendingReaders.head) {
-            const reader = dequeue(pipeState.pendingReaders)!;
+            const reader = dequeue(pipeState.pendingReaders);
             reader.callback(new MemFSError("EBADF", "read"), 0);
           }
         }
@@ -828,8 +820,9 @@ export function createMemFS(): IMemFSHost {
         return;
       }
       const node = entry.node;
-      if (!node || node.kind !== "file") {
-        callback(new MemFSError("ENOENT", "read", entry.path), 0);
+      // `ENOENT` would tell Go that an existing directory is absent.
+      if (node.kind !== "file") {
+        callback(new MemFSError("EISDIR", "read", entry.path), 0);
         return;
       }
       const start = position ?? entry.position;
@@ -894,14 +887,7 @@ export function createMemFS(): IMemFSHost {
       // JavaScript caller that wraps the fd in a file-like abstraction can
       // populate its stat fields. A pipe end has no node in the tree.
       if (pipes.has(fd)) {
-        callback(
-          null,
-          makeStats({
-            kind: "file",
-            data: new Uint8Array(),
-            mtimeMs: Date.now(),
-          }),
-        );
+        callback(null, makeStats(streamNode()));
         return;
       }
       const entry = fdTable.get(fd);
@@ -912,15 +898,7 @@ export function createMemFS(): IMemFSHost {
         );
         return;
       }
-      try {
-        if (!entry.node) throw new MemFSError("ENOENT", "fstat", entry.path);
-        callback(null, makeStats(entry.node));
-      } catch (err) {
-        callback(
-          err as NodeJS.ErrnoException,
-          undefined as unknown as IFileStats,
-        );
-      }
+      callback(null, makeStats(entry.node));
     },
 
     fsync(_fd, callback) {
@@ -1094,10 +1072,6 @@ export function createMemFS(): IMemFSHost {
         return;
       }
       const node = entry.node;
-      if (!node || node.kind !== "file") {
-        callback(new MemFSError("EINVAL", "ftruncate", entry.path));
-        return;
-      }
       if (!Number.isInteger(length) || length < 0) {
         callback(new MemFSError("EINVAL", "ftruncate", entry.path));
         return;

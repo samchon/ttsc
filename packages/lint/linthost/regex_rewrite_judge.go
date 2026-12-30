@@ -80,10 +80,6 @@ func regexWriteMeaning(sb *strings.Builder, node regexNode) {
     fmt.Fprintf(sb, "(%s%t ", n.Kind, n.Negative)
     regexWriteMeaning(sb, n.Assertion)
     sb.WriteByte(')')
-  case *regexUnicodePropertyNode:
-    fmt.Fprintf(sb, "p%t%q%q", n.Negative, n.Name, n.Value)
-  case *regexClassSetNode:
-    fmt.Fprintf(sb, "v%q", n.Raw)
   }
 }
 
@@ -126,19 +122,16 @@ func (s *regexSteps) wrap(re *regexRegExpNode, visit func(regexNode, *regexSlot)
 
 // regexRunJudged runs one transform on the tree of literal, a text the judge
 // accepts, and leaves out only the steps whose text it does not accept.
-func regexRunJudged(literal string, run func(*regexRegExpNode)) (*regexRegExpNode, error) {
+func regexRunJudged(literal string, run func(*regexRegExpNode)) *regexRegExpNode {
   steps := &regexSteps{skipped: map[int]bool{}}
   for {
-    tree, err := regexParseLiteral(literal)
-    if err != nil {
-      return nil, err
-    }
+    tree, _ := regexParseLiteral(literal)
     steps.next, steps.text, steps.failed = 0, literal, -1
     tree.steps = steps
     run(tree)
     tree.steps = nil
     if steps.failed < 0 {
-      return tree, nil
+      return tree
     }
     steps.skipped[steps.failed] = true
     steps.judged = steps.failed + 1

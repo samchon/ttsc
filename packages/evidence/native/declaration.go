@@ -180,14 +180,6 @@ func openAnnotation(text string, heading int, title string) (annotationOpener, b
   return annotationOpener{}, false
 }
 
-// opensAcknowledgement reports whether a documentation line opens a citation
-// or an exclusion in either form, for a caller that reports a tag it cannot
-// read and so needs only to know that one is there.
-func opensAcknowledgement(text string, heading int, title string) bool {
-  opener, opened := openAnnotation(text, heading, title)
-  return opened && !opener.review
-}
-
 // pendingAnnotation accumulates one annotation until a boundary ends it.
 type pendingAnnotation struct {
   opener annotationOpener

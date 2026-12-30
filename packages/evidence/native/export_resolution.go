@@ -1,6 +1,7 @@
 package evidence
 
 import (
+  "slices"
   "sort"
   "strings"
 )
@@ -87,9 +88,6 @@ func (resolver *typeScriptExportResolver) load(entry string) {
   declarations := map[string]bool{}
   if inventory.Source != nil && inventory.Source.Statements != nil {
     for _, statement := range inventory.Source.Statements.Nodes {
-      if statement == nil {
-        continue
-      }
       for _, declaration := range topLevelDeclaredNames(statement) {
         declarations[declaration.Name] = true
       }
@@ -161,13 +159,17 @@ func (resolver *typeScriptExportResolver) lookup(entry string, segments []string
       continue
     }
     target := append([]string{binding.Local}, segments[len(binding.Address):]...)
+    legacyTarget := ""
+    if legacy {
+      legacyTarget = strings.Join(target, ".")
+    }
     for _, unit := range resolver.owned.of(binding.Path, binding.Local) {
       if binding.TypeOnly && unit.ValueSpace && !unit.TypeSpace {
         continue
       }
-      matches := encodeTypeScriptIdentity(unit.Identity) == encodeTypeScriptIdentity(target)
+      matches := slices.Equal(unit.Identity, target)
       if legacy {
-        matches = strings.Join(unit.Identity, ".") == strings.Join(target, ".")
+        matches = strings.Join(unit.Identity, ".") == legacyTarget
       }
       if matches && !seen[unit.ID] {
         seen[unit.ID] = true

@@ -51,7 +51,7 @@ func TestTheResolverFollowsExactlyItsBoundOfLinks(t *testing.T) {
     if settled && resolved != filepath.ToSlash(target) {
       t.Fatalf("modeled chain of %d links settled on %q, want authored target %q", expected.links, resolved, target)
     }
-    nativeResolved, nativeSettled := resolveLinkedDirectory(head)
+    nativeResolved, nativeSettled := resolveLinkedDirectory(head, evidenceInputReader{})
     if _, err := os.Stat(head); err != nil {
       if !nativeSettled || nativeResolved != head {
         t.Fatalf("native Stat refusal must retain the unresolved entry: resolved=%q settled=%v error=%v", nativeResolved, nativeSettled, err)

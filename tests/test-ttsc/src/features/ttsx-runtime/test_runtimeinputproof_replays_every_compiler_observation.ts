@@ -20,8 +20,7 @@ import type { ITtscCompilerTransformation } from "../../../../../packages/ttsc/s
  * 2. Replay them unchanged, then after each single change, restoring it after.
  * 3. Assert the replay holds, or names the path whose answer moved.
  * 4. Ask each kind of answer alone of a file, a directory and nothing, by the
- *    replay and by the proof of a build without one, and several moved ones at
- *    once.
+ *    replay and by the proof of a build without one.
  *
  * @evidence contracts/testing.md#behavioral-verification The production replay runs over real files with a real content session; each change is made on disk and the returned path is the observable verdict.
  * @evidence contracts/testing.md#independent-expectations The observations are authored from the tree itself with Node's SHA-256 and native realpath, and each expectation is the one path the test just changed.
@@ -75,17 +74,14 @@ export function test_runtimeinputproof_replays_every_compiler_observation(): voi
       // The producer's own private output is never an input.
       [produced]: { fileExists: false },
     };
-    const replay = (
-      asked: typeof observations = observations,
-      first?: readonly string[],
-    ): string | undefined => {
+    const replay = (asked = observations): string | undefined => {
       const contents = RuntimeInputContents.open(
         path.join(root, "tsconfig.json"),
         undefined,
         RuntimeInputProof.textCodec,
       );
       try {
-        return RuntimeInputProof.replay(asked, emit, contents, first);
+        return RuntimeInputProof.replay(asked, emit, contents);
       } finally {
         contents.close();
       }
@@ -270,22 +266,6 @@ export function test_runtimeinputproof_replays_every_compiler_observation(): voi
       assert.equal(holds(place, answer), holding, label);
     }
     assert.equal(replay({ [main]: { nativePredicates: [] } }), main);
-
-    // Of several moved answers, one that moved before is named first, then a
-    // source of the user, then one of an installed package.
-    const installed = path.join(root, "node_modules", "dep", "index.ts");
-    const stale = { readFile: { ok: true as const, hash: "" } };
-    fs.mkdirSync(path.dirname(installed), { recursive: true });
-    fs.writeFileSync(installed, "");
-    const several = {
-      [places.missing]: { fileExists: true },
-      [installed]: stale,
-      [main]: stale,
-    };
-    assert.equal(replay(several), main);
-    assert.equal(replay(several, [places.missing]), places.missing);
-    delete several[main];
-    assert.equal(replay(several), installed);
     if (failures.length)
       throw new AggregateError(failures, "compiler observation replay");
   } finally {

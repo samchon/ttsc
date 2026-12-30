@@ -5,6 +5,7 @@ import (
   "context"
   "encoding/json"
   "errors"
+  "io"
   "os"
   "strings"
   "testing"
@@ -20,10 +21,11 @@ import (
 // contract. Opaque paths and deliberately unreadable manifest transports ensure
 // these queries never prepare plugins, consume manifests or start an LSP host.
 //
-// 1. Query valid replacement, spelling, termination, default and metadata cases.
-// 2. Require exact effective project/binary values and explicit-config meaning.
-// 3. Query malformed/unknown/transport refusals and a failed cwd default.
-// 4. Require native status/diagnostic categories and untouched manifest state.
+//  1. Query valid replacement, spelling, termination, default and metadata cases.
+//  2. Require exact effective project/binary values and explicit-config meaning.
+//  3. Query malformed/unknown/transport refusals and a failed cwd default, beside
+//     a request for help after other flags, which is no refusal (#3639).
+//  4. Require native status/diagnostic categories and untouched manifest state.
 //
 // @evidence contracts/testing.md#behavioral-verification Actual run enters the private query and returns parsed launch JSON or native invocation refusal; the command's host and signals fail the test on accidental server startup, and inherited private manifest transports remain untouched.
 // @evidence contracts/testing.md#independent-expectations Literal final assignments, documented FlagSet stop/spelling/value rules, native tsconfig default, environment binary fallback and zero/two statuses prescribe the expected values without deriving them from another invocation of the parser.
@@ -104,6 +106,29 @@ func TestResolveLaunchUsesNativeFlagAuthority(t *testing.T) {
     })
   }
 
+  // Help is what was asked for, so it is no failure, and it needs no project.
+  for _, args := range [][]string{{"--stdio", "--cwd=/a", "--help"}, {"--cwd=/a", "-h", "--unknown"}} {
+    t.Run("help among flags", func(t *testing.T) {
+      code, out, errOut := query(args...)
+      var actual lspLaunchOptions
+      if code != 0 || json.Unmarshal(out.Bytes(), &actual) != nil || actual != (lspLaunchOptions{}) {
+        t.Errorf("a query for help exits %d with %q, want 0 and no server", code, out)
+      }
+      c, _, started := newCommand(func(context.Context, lspserver.LSPServerOptions) error {
+        t.Error("a request for help started an LSP host")
+        return nil
+      })
+      if code := c.run(args); code != 0 {
+        t.Errorf("a request for help exits %d, want 0", code)
+      }
+      for _, usage := range []string{errOut.String(), started.String()} {
+        if !strings.Contains(usage, "-tsconfig") {
+          t.Errorf("a request for help printed %q", usage)
+        }
+      }
+    })
+  }
+
   for _, test := range []struct {
     name       string
     args       []string
@@ -134,6 +159,14 @@ func TestResolveLaunchUsesNativeFlagAuthority(t *testing.T) {
   }
   if out.Len() != 0 || !strings.Contains(errOut.String(), "could not resolve working directory: unavailable-cwd") {
     t.Fatalf("unexpected cwd refusal: %q %q", out.String(), errOut.String())
+  }
+  // The launcher must not start a server from an answer it could not read.
+  reader, writer := io.Pipe()
+  _ = reader.Close()
+  c, _, report := newCommand(nil)
+  c.stdout = writer
+  if code := c.run([]string{"--ttsc-resolve-launch", "--help"}); code != 1 || !strings.Contains(report.String(), "write launch options: "+io.ErrClosedPipe.Error()) {
+    t.Errorf("an answer without a reader ended with %d: %q", code, report)
   }
   if os.Getenv("TTSC_LSP_PLUGINS_FILE") != "must-not-be-read" || os.Getenv("TTSC_LSP_PLUGINS_JSON") != "must-not-be-decoded" {
     t.Fatal("query consumed inherited manifest state")

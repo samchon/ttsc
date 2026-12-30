@@ -9,6 +9,9 @@ import (
   shimtsoptions "github.com/microsoft/typescript-go/shim/tsoptions"
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
   shimvfs "github.com/microsoft/typescript-go/shim/vfs"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/inputledger"
+  "github.com/samchon/ttsc/packages/ttsc/driver/pathidentity"
 )
 
 // ProgramResolutionInput is one reported lexical filesystem input from
@@ -141,10 +144,10 @@ func observeProgramResolutions(prog *Program, cwd string, sources map[*ast.Sourc
   // Replaying it records directory membership itself, so adding a new @types
   // package invalidates a resident program without an importer edit.
   if sources == nil {
-    automatic := newInputObservationFS(disk)
+    automatic := inputledger.New(disk)
     shimcompiler.ReplayAutomaticTypeDirectiveDiscovery(prog.TSProgram, automatic)
     output.Universal = appendResolutionPaths(output.Universal, cwd, automatic, nil, caseSensitivity, &output.Inputs)
-    prog.inputObserver.mergeFrom(automatic)
+    prog.inputObserver.Merge(automatic)
   }
 
   for first := 0; first < len(tasks); {
@@ -159,7 +162,7 @@ func observeProgramResolutions(prog *Program, cwd string, sources map[*ast.Sourc
     }
     // Upstream does not report which paths a resolution asked, so each owner
     // resolves again below an observer of its own.
-    replay := newInputObservationFS(disk)
+    replay := inputledger.New(disk)
     matches := shimcompiler.ReplayProgramResolutions(group, replay)
     selected := make([]string, 0, len(group))
     for _, task := range group {
@@ -180,10 +183,10 @@ func observeProgramResolutions(prog *Program, cwd string, sources map[*ast.Sourc
       source := TransformOutputKey(cwd, string(owner.SourceFile))
       output.Candidates[source] = appendResolutionPaths(output.Candidates[source], cwd, replay, selected, caseSensitivity, &output.Inputs)
       if !matches {
-        output.Failures[source] = string(inputProofResolutionChanged)
+        output.Failures[source] = string(inputledger.FailureResolutionChanged)
       }
     }
-    prog.inputObserver.mergeFrom(replay)
+    prog.inputObserver.Merge(replay)
     first = last
   }
   for source, candidates := range output.Candidates {
@@ -215,11 +218,12 @@ type replayedText struct {
   observation *TransformInputReadObservation
 }
 
-// read returns one shared observation per file. Observers never write to it.
-func (t *replayedTexts) read(file shimtspath.RootedFilePath) (string, *TransformInputReadObservation) {
+// ReadObserved returns one shared observation per file. A ledger asks for it in
+// place of ReadFile and never writes to it.
+func (t *replayedTexts) ReadObserved(file shimtspath.RootedFilePath) (string, *TransformInputReadObservation) {
   held, known := t.reads[file]
   if !known {
-    held.text, held.observation = readObserved(t.FS, file)
+    held.text, held.observation = inputledger.ObserveRead(t.FS, file)
     t.reads[file] = held
   }
   return held.text, held.observation
@@ -233,7 +237,7 @@ func sameResolutionTaskOwner(left, right shimcompiler.ProgramResolutionTask) boo
 // path references. These use the compiler's supported-extension list directly
 // rather than the module resolver cache covered by ProgramResolutionTasks.
 func observeProgramPathReferences(prog *Program, cwd string, caseSensitivity shimtspath.CaseSensitivity, output *ProgramResolutionObservation, sources map[*ast.SourceFile]struct{}) {
-  supported := shimtsoptions.GetSupportedExtensions(prog.TSProgram.Options(), nil)
+  supported := shimtsoptions.GetSupportedExtensions(prog.TSProgram.Options(), prog.TSProgram.CommandLine().ContentMapperExtensions())
   supported = shimtsoptions.GetSupportedExtensionsWithJsonIfResolveJsonModule(prog.TSProgram.Options(), supported)
   for _, source := range prog.TSProgram.SourceFiles() {
     if source == nil || len(source.ReferencedFiles) == 0 || source.FileName() == "" || strings.HasPrefix(string(source.FileName()), bundledScheme) {
@@ -244,7 +248,7 @@ func observeProgramPathReferences(prog *Program, cwd string, caseSensitivity shi
     }
     sourceKey := TransformOutputKey(cwd, string(source.FileName()))
     for _, reference := range source.ReferencedFiles {
-      replay := newInputObservationFS(prog.FS)
+      replay := inputledger.New(prog.FS)
       selected := []string(nil)
       for _, candidate := range pathReferenceCandidates(string(source.FileName()), reference.FileName, prog.TSProgram.Options().AllowNonTsExtensions.IsTrue(), supported, caseSensitivity) {
         candidateFile, rooted := shimtspath.TryRootedFilePathFromAbsolute(candidate)
@@ -272,7 +276,7 @@ func observeProgramPathReferences(prog *Program, cwd string, caseSensitivity shi
         break
       }
       output.Candidates[sourceKey] = appendResolutionPaths(output.Candidates[sourceKey], cwd, replay, selected, caseSensitivity, &output.Inputs)
-      prog.inputObserver.mergeFrom(replay)
+      prog.inputObserver.Merge(replay)
     }
   }
 }
@@ -340,14 +344,14 @@ func (observation ProgramResolutionObservation) ApplyUniversalResolutionFailure(
     return
   }
   for source := range sources {
-    observation.Failures[source] = string(inputProofResolutionChanged)
+    observation.Failures[source] = string(inputledger.FailureResolutionChanged)
   }
 }
 
 func appendResolutionPaths(
   target []string,
   cwd string,
-  observer *inputObservationFS,
+  observer *inputledger.Ledger,
   selected []string,
   caseSensitivity shimtspath.CaseSensitivity,
   flat *[]ProgramResolutionInput,
@@ -361,14 +365,14 @@ func appendResolutionPaths(
       }
     }
   }
-  for _, candidate := range observer.observedPaths() {
+  for held := range inputledger.Answers(observer, nil) {
+    candidate, realpath := held.Path, held.Observation.Realpath
     canonicalCandidate := canonicalResolutionPath(candidate, caseSensitivity)
     _, selectedPath := selectedSet[canonicalCandidate]
-    observation, failure, hasAccessibleEntries := observer.observationSnapshot(candidate)
-    hasRealpath := failure == "" && observation.Realpath != nil && observation.Realpath.OK
+    hasRealpath := held.Failure == "" && realpath != nil && realpath.OK
     canonicalRealpath := ""
     if hasRealpath {
-      canonicalRealpath = canonicalResolutionPath(observation.Realpath.Path, caseSensitivity)
+      canonicalRealpath = canonicalResolutionPath(realpath.Path, caseSensitivity)
     }
     identityOnly := selectedPath && hasRealpath && canonicalRealpath != "" && canonicalRealpath != canonicalCandidate
     if selectedPath && !identityOnly {
@@ -378,7 +382,7 @@ func appendResolutionPaths(
       _, identityOnly = selectedSet[canonicalRealpath]
     }
     *flat = append(*flat, ProgramResolutionInput{
-      DirectoryEntries: hasAccessibleEntries,
+      DirectoryEntries: held.Observation.AccessibleEntries != nil,
       IdentityOnly:     identityOnly,
       Path:             candidate,
     })
@@ -391,7 +395,7 @@ func canonicalResolutionPath(path string, caseSensitivity shimtspath.CaseSensiti
   if path == "" {
     return ""
   }
-  return shimtspath.Canonicalize(caseSensitivity, shimtspath.NormalizePath(path))
+  return pathidentity.CompilerKey(path, caseSensitivity)
 }
 
 func compactResolutionInputs(inputs []ProgramResolutionInput) []ProgramResolutionInput {

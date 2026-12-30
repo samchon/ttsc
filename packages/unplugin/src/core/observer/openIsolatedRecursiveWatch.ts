@@ -1,4 +1,5 @@
 import path from "node:path";
+import { CallbackScope } from "ttsc/internal/callback-scope";
 
 import { DEFAULT_FILESYSTEM_OPERATIONS } from "../transform/filesystem/DEFAULT_FILESYSTEM_OPERATIONS";
 import { openBrokeredWatch } from "../transform/tracker/broker/openBrokeredWatch";
@@ -16,8 +17,8 @@ import { openBrokeredWatch } from "../transform/tracker/broker/openBrokeredWatch
  * trackers have, through the same registration (`openBrokeredWatch`) with a
  * sink of their own that forwards events (samchon/ttsc#1485). Attributed events
  * reach `listener` with a joined caller-directory path; unattributed events use
- * null. A failed registration reaches `onError`, which hands the scope's
- * entries to the bounded poll.
+ * null. A failed registration, and a `listener` that throws, reach `onError`
+ * once, which hands the scope's entries to the bounded poll.
  *
  * Registration completes asynchronously, and FSEvents can later drop events
  * (samchon/ttsc#1425). Until the broker confirms the watch, and whenever it
@@ -48,13 +49,19 @@ export function openIsolatedRecursiveWatch(
   onError: () => void,
   _admit?: (directory: string) => boolean,
   probeRoot?: string,
+  open: typeof openBrokeredWatch = openBrokeredWatch,
 ): { close(): void } {
   let closed = false;
   let failed = false;
   const recheck = (): void => {
     if (!closed && !failed) listener("rename", null);
   };
-  const watch = openBrokeredWatch([{ directory: root, recursive: true }], {
+  const fail = (): void => {
+    if (failed || closed) return;
+    failed = true;
+    onError();
+  };
+  const watch = open([{ directory: root, recursive: true }], {
     allEvents: true,
     // The scope never drains: its events are forwarded as they come, and a
     // drain's verdict on other registrations' proofs is not its business.
@@ -70,17 +77,17 @@ export function openIsolatedRecursiveWatch(
           );
         }
       },
-      failed: () => {
-        if (failed || closed) return;
-        failed = true;
-        onError();
-      },
+      failed: fail,
       gap: recheck,
       unattributed: recheck,
       unproven: () => undefined,
     },
   });
-  void watch.ready.then(recheck);
+  // A recheck that fails has compared nothing, so the scope is lost as well.
+  new CallbackScope(fail).follow(
+    "the recheck of a scope whose watch went live",
+    watch.ready.then(recheck),
+  );
   return {
     close: () => {
       closed = true;

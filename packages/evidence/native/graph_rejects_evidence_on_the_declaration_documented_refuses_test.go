@@ -15,13 +15,13 @@ import "testing"
  *  2. Run the graph with the same claim.
  *  3. Assert the out-of-scope host diagnostic for the enum.
  *
- * @evidence contracts/testing.md#behavioral-verification runIndexRule runs the graph rule with a type claim over src/Sale.ts, which cites `docs/spec.md#contract` on `export class Sale` and on `export enum Status`; assertProblemContains requires a diagnostic containing `unsupported or non-exported declaration`.
- * @evidence contracts/testing.md#independent-expectations The expected message is authored from the host contract: an enum materializes no unit, so it is the declaration both the documented rule asks nothing of and the graph refuses a tag on; a change that made an enums a unit would break this case and the two rules should then be revisited together.
- * @evidence contracts/testing.md#distinguishing-cases A class (a valid host) and an enum (refused) citing the same section in one file; only containment of the refusal wording is asserted, so which declaration it names is not pinned.
+ * @evidence contracts/testing.md#behavioral-verification runIndexRule runs the graph rule with a type claim over src/Sale.ts, which cites `docs/spec.md#contract` on `export class Sale` and on `export enum Status`; assertReported requires exactly one diagnostic, which refuses the host at the line of the enum's tag.
+ * @evidence contracts/testing.md#independent-expectations The expected message is authored from the host contract: an enum materializes no unit, so it is the declaration both the documented rule asks nothing of and the graph refuses a tag on; a change that made an enum a unit would break this case and the two rules should then be revisited together.
+ * @evidence contracts/testing.md#distinguishing-cases A class (a valid host) and an enum (refused) cite the same section in one file. The line pins the enum, and the count of one shows that the citation of the class stands.
  * @evidence contracts/testing.md#execution-ownership TestGraphRejectsEvidenceOnTheDeclarationDocumentedRefuses is a Go unit entry in the native test process; runIndexRule holds the fixtures in memory and calls the graph rule directly, with no consumer install or product host.
  */
 func TestGraphRejectsEvidenceOnTheDeclarationDocumentedRefuses(t *testing.T) {
-  assertProblemContains(t, runIndexRule(t, map[string]string{
+  assertReported(t, runIndexRule(t, map[string]string{
     "docs/spec.md": "## Contract {#contract}\n",
     "src/Sale.ts": `
 /** @evidence docs/spec.md#contract The class founds the identity and hosts this. */
@@ -38,5 +38,5 @@ export enum Status {
     "files":["src/Sale.ts"],
     "symbol":"type",
     "reference":{"type":"markdown","files":["docs/spec.md"],"symbol":"h2"}
-  }]}`), "unsupported or non-exported declaration")
+  }]}`), "Out-of-scope @evidence host at src/Sale.ts:6 for Claim 1 reference 1 (markdown, symbols: h2), target 'docs/spec.md#contract': host kind 'unsupported or non-exported declaration'")
 }

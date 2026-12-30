@@ -4,11 +4,9 @@ import { ITtscGraphNode as NodeShape } from "../structures/ITtscGraphNode";
 import { ITtscGraphOverview } from "../structures/ITtscGraphOverview";
 import { isPublicApiNoisePath, isSupportPath } from "./pathPolicy";
 import { IRunnerOutput, resultNext } from "./resultNext";
+import { nonStructuralDegree } from "./serverMetrics";
 
 type ITtscGraphNode = TtscGraphReadonly<NodeShape>;
-
-/** Edges that express nesting/packaging, not code dependency. */
-const STRUCTURAL_KINDS = new Set<string>(["contains", "exports"]);
 
 /**
  * Project a compact, source-read-free architecture map: counts by kind, folder
@@ -21,7 +19,7 @@ const STRUCTURAL_KINDS = new Set<string>(["contains", "exports"]);
  * @evidence contracts/common.md#clear-and-simple-design The aspect selector assembles only requested facets, sharing coordinate and path policies across their helpers.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Ranking uses graph connectivity and documented conventional path heuristics rather than named benchmark projects or expected answers.
  * @evidence contracts/common.md#meaningful-documentation Native prose explains source-free facets and structural-edge exclusion; DTO comments describe population and ordering.
- * @evidence contracts/performance.md#efficient-algorithms Counts scan nodes once; selected facets scan their node/edge populations and sort candidate summaries, with dominant O(V log V + E) work for all facets.
+ * @evidence contracts/performance.md#efficient-algorithms One pass over graph.nodes computes counts, folder layers, top-10 hotspots and top-15 publicApi symbols, computing each node's non-structural degree at most once and maintaining bounded top-K lists in O(V * K + E) without sorting all V nodes.
  * @evidence contracts/performance.md#reuse-equivalent-work All facets borrow generation indexes; completed facet memoization is not implemented, so repeated requests recompute caller-owned mutable summaries.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Folder maps, candidate summaries and sets are local to one request; output facets are capped and no history or handles are retained.
  * @evidenceExclude contracts/portability.md#os-neutral-implementation counts and ranks in-memory nodes and edges; no file, path or process.
@@ -31,14 +29,65 @@ export function runOverview(
   props: ITtscGraphOverview.IRequest,
 ): IRunnerOutput<ITtscGraphOverview> {
   const aspect = props.aspect ?? "all";
-  const want = (a: ITtscGraphOverview.IRequest["aspect"]): boolean =>
-    aspect === "all" || aspect === a;
+  const wantLayers = aspect === "all" || aspect === "layers";
+  const wantHotspots = aspect === "all" || aspect === "hotspots";
+  const wantPublicApi = aspect === "all" || aspect === "publicApi";
 
   const byKind: Record<string, number> = {};
   let files = 0;
+  const byDir = wantLayers
+    ? new Map<string, { files: Set<string>; exported: number }>()
+    : undefined;
+  const hotspotList: ITtscGraphOverview.IHotspot[] = [];
+  const apiList: { node: ITtscGraphOverview.IPublicApi; degree: number }[] = [];
+
   for (const node of graph.nodes) {
     byKind[node.kind] = (byKind[node.kind] ?? 0) + 1;
-    if (node.kind === "file") files++;
+    if (node.kind === "file") {
+      files++;
+      continue;
+    }
+    if (node.external || node.ignored) continue;
+
+    const authored = !isSupportPath(node.file);
+    if (byDir !== undefined && authored) {
+      const dir = dirname(node.file);
+      let entry = byDir.get(dir);
+      if (entry === undefined) {
+        entry = { files: new Set(), exported: 0 };
+        byDir.set(dir, entry);
+      }
+      entry.files.add(node.file);
+      if (node.exported) entry.exported++;
+    }
+
+    const needHotspot = wantHotspots && authored;
+    const needPublicApi =
+      wantPublicApi &&
+      node.exported === true &&
+      API_KINDS.has(node.kind) &&
+      !isPublicApiNoisePath(node.file);
+    if (needHotspot || needPublicApi) {
+      const { fanIn, fanOut } = nonStructuralDegree(graph, node.id);
+      const total = fanIn + fanOut;
+      if (needHotspot && total > 0) {
+        insertTopK(
+          hotspotList,
+          { ...nodeOf(node), fanIn, fanOut },
+          10,
+          (left, right) =>
+            left.fanIn + left.fanOut > right.fanIn + right.fanOut,
+        );
+      }
+      if (needPublicApi) {
+        insertTopK(
+          apiList,
+          { node: nodeOf(node), degree: total },
+          15,
+          (left, right) => left.degree > right.degree,
+        );
+      }
+    }
   }
 
   const result: ITtscGraphOverview = {
@@ -51,9 +100,18 @@ export function runOverview(
       byKind,
     },
   };
-  if (want("layers")) result.layers = layers(graph);
-  if (want("hotspots")) result.hotspots = hotspots(graph);
-  if (want("publicApi")) result.publicApi = publicApi(graph);
+  if (byDir !== undefined) {
+    result.layers = [...byDir.entries()]
+      .map(([dir, entry]) => ({
+        dir,
+        files: entry.files.size,
+        exported: entry.exported,
+      }))
+      .sort((a, b) => b.files - a.files)
+      .slice(0, 10);
+  }
+  if (wantHotspots) result.hotspots = hotspotList;
+  if (wantPublicApi) result.publicApi = apiList.map((ranked) => ranked.node);
   return {
     result,
     next: resultNext(
@@ -61,66 +119,6 @@ export function runOverview(
       "Counts, layers, hotspots, and public API are what the graph holds about the project's shape.",
     ),
   };
-}
-
-/** Folder-level layering: how source and its export surface spread by directory. */
-function layers(graph: TtscGraphMemory): ITtscGraphOverview.ILayer[] {
-  const byDir = new Map<string, { files: Set<string>; exported: number }>();
-  for (const node of graph.nodes) {
-    if (
-      node.external ||
-      node.ignored ||
-      node.kind === "file" ||
-      isSupportPath(node.file)
-    )
-      continue;
-    const dir = dirname(node.file);
-    let entry = byDir.get(dir);
-    if (!entry) {
-      entry = { files: new Set(), exported: 0 };
-      byDir.set(dir, entry);
-    }
-    entry.files.add(node.file);
-    if (node.exported) entry.exported++;
-  }
-  return [...byDir.entries()]
-    .map(([dir, entry]) => ({
-      dir,
-      files: entry.files.size,
-      exported: entry.exported,
-    }))
-    .sort((a, b) => b.files - a.files)
-    .slice(0, 10);
-}
-
-/**
- * The symbols at the center of the dependency graph, ranked by real fan-in and
- * fan-out. Structural `contains`/`exports` edges are excluded so the ranking
- * reflects code dependency, not nesting.
- */
-function hotspots(graph: TtscGraphMemory): ITtscGraphOverview.IHotspot[] {
-  const real = (id: string, side: "in" | "out"): number => {
-    const edges = side === "in" ? graph.incoming(id) : graph.outgoing(id);
-    let n = 0;
-    for (const edge of edges) if (!STRUCTURAL_KINDS.has(edge.kind)) n++;
-    return n;
-  };
-  return graph.nodes
-    .filter(
-      (node) =>
-        !node.external &&
-        !node.ignored &&
-        node.kind !== "file" &&
-        !isSupportPath(node.file),
-    )
-    .map((node) => ({
-      ...nodeOf(node),
-      fanIn: real(node.id, "in"),
-      fanOut: real(node.id, "out"),
-    }))
-    .filter((h) => h.fanIn + h.fanOut > 0)
-    .sort((a, b) => b.fanIn + b.fanOut - (a.fanIn + a.fanOut))
-    .slice(0, 10);
 }
 
 /** Declaration kinds that make up a meaningful public API surface. */
@@ -133,38 +131,20 @@ const API_KINDS = new Set<string>([
 ]);
 
 /**
- * The exported API surface: the exported symbols a consumer of the project
- * would use, ranked by how depended-on each is (real fan-in/out, structural
- * edges excluded). Ranking by dependency rather than by which file declares the
- * most exports surfaces the load-bearing types (a DataSource, a
- * SelectQueryBuilder) instead of whichever file bundles the most type aliases;
- * test, typings, and generated files, and every declaration Git ignores, are
- * dropped so they cannot crowd the real surface out.
+ * Retain at most `limit` highest-ranked items, preserving arrival order on
+ * ties.
  */
-function publicApi(graph: TtscGraphMemory): ITtscGraphOverview.IPublicApi[] {
-  const degree = (id: string): number => {
-    let n = 0;
-    for (const edge of graph.outgoing(id))
-      if (!STRUCTURAL_KINDS.has(edge.kind)) n++;
-    for (const edge of graph.incoming(id))
-      if (!STRUCTURAL_KINDS.has(edge.kind)) n++;
-    return n;
-  };
-  return graph
-    .exported()
-    .filter(
-      (node) =>
-        !node.ignored &&
-        API_KINDS.has(node.kind) &&
-        !isPublicApiNoisePath(node.file),
-    )
-    .map((node) => ({
-      node: nodeOf(node),
-      degree: degree(node.id),
-    }))
-    .sort((a, b) => b.degree - a.degree)
-    .slice(0, 15)
-    .map((ranked) => ranked.node);
+function insertTopK<T>(
+  list: T[],
+  candidate: T,
+  limit: number,
+  isBetter: (left: T, right: T) => boolean,
+): void {
+  if (list.length === limit && !isBetter(candidate, list[limit - 1]!)) return;
+  let index = list.length;
+  while (index > 0 && isBetter(candidate, list[index - 1]!)) index--;
+  list.splice(index, 0, candidate);
+  if (list.length > limit) list.pop();
 }
 
 /** The parent directory of a project-relative path (`.` at the root). */

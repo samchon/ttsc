@@ -20,18 +20,18 @@ import (
 )
 
 type project struct {
-  config string
+  config  string
   session *driver.Session
-  lint *linthost.LoadedProgramCheckState
-  args []string
+  lint    *linthost.LoadedProgramCheckState
+  args    []string
 }
 
 type cycle struct {
   CompilerMs float64
-  LintMs float64
-  Findings int
-  Errors []int32
-  Files []int
+  LintMs     float64
+  Findings   int
+  Errors     []int32
+  Files      []int
 }
 
 func elapsed(start time.Time) float64 {

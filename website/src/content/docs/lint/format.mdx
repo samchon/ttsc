@@ -4,7 +4,7 @@ Use the `format` block in `@ttsc/lint` to configure spacing, quotes, semicolons,
 
 ## Scope
 
-`ttsc format` normalizes spaces around binary and assignment operators, arrows and conditional operators. It removes spaces before type colons and adds a space after them. It also spaces loop separators, control headers, call arguments and parameters.
+`ttsc format` normalizes spaces around binary and assignment operators, arrows and conditional operators. It removes spaces before type colons and adds a space after them. It also spaces loop separators, call arguments and parameters, each keyword, and the brace behind the head of a statement or declaration.
 
 For example, `let n:number=0;` becomes `let n: number = 0;` and `n+=1;` becomes `n += 1;`. The spacing rule keeps comments and line breaks in place. It preserves literal text, including the text between template substitutions.
 
@@ -18,9 +18,11 @@ JSDoc comments keep their types as you wrote them. In JavaScript files the compi
 
 `ttsc format` leaves a file with a syntax error unchanged, prints the error and exits with code 2. It still formats the other files. `ttsc fix` and the editor's fix and format commands leave such a file unchanged too.
 
+`ttsc format` also names each selected file it cannot read and exits with code 2.
+
 ## When a rule fails
 
-Built-in format rules change only layout, commas, semicolons, parentheses and quotes. The import and export rules also reorder and merge declarations, and the JSDoc rule renames tags. If formatting changes anything else, `ttsc format` leaves the file unchanged, prints the rules and the first difference, and exits with code 2. It skips this check when a plugin adds a format rule.
+Built-in format rules change only layout, commas, semicolons, parentheses and quotes. The import and export rules also reorder and merge declarations, and the JSDoc rule renames tags. If formatting changes anything else, `ttsc format` leaves the file unchanged, prints the rules and the first difference, and exits with code 2. The rule of a plugin may change more than that, but no rule may break the syntax of a file.
 
 `ttsc fix` first applies the lint fixes of a file and then its configured formatting, with the same check. It reports a refused file in the same way.
 
@@ -74,11 +76,13 @@ Presence of the block (even empty `format: {}`) configures the format rules at P
 | `printWidth`, `tabWidth`, `useTabs`, `endOfLine` | Prettier-style line reflow. |
 | `sortImports` (opt-in) | Sort named specifiers and erased type-only imports. Runtime declaration sorting requires `unsafeSortRuntimeImports`. |
 | `sortExports` (opt-in) | Sort named exports and re-exports, and place movable exported declarations first. |
-| `jsDoc` (on by default) | Normalize JSDoc blocks toward [prettier-plugin-jsdoc](https://github.com/hosseinmd/prettier-plugin-jsdoc). |
+| `jsDoc` (on by default) | Rename JSDoc tag synonyms to the names of [prettier-plugin-jsdoc](https://github.com/hosseinmd/prettier-plugin-jsdoc). |
 
 Set `sortImports` and `sortExports` to enable either sorter. Set `jsDoc: false` to disable JSDoc normalization. The format block also applies statement splitting, indentation, whitespace, clause joining, continuation-keyword placement, declaration headers, ternary and nullish parens, orphan semicolons, and parameter properties.
 
-Clause joining covers every clause body Prettier keeps on its header line: the `if` consequent and alternate, the `for`, `for-in`, `for-of`, and `while` bodies, the `do` body, the `with` body, and a labeled statement's body. A braced body, a body already sharing the header line, a comment sitting between header and body, and a join that would overflow `printWidth` are all left alone. Two clauses join regardless of width or body shape because Prettier gives them no group of their own: an `else` whose alternate is another `if`, and a label, which prints `label: statement` on one line whatever the statement is. An empty-statement body (`while (x);`) keeps its source shape, since Prettier glues the `;` with no space and this pass only rewrites the gap.
+Clause joining covers every clause body Prettier keeps on its header line: the `if` consequent and alternate, the `for`, `for-in`, `for-of`, and `while` bodies, the `do` body, the `with` body, and a labeled statement's body. A braced body, a body already sharing the header line, a comment sitting between header and body, and a join that would overflow `printWidth` are all left alone. Three clauses join regardless of width or body shape because Prettier gives them no group of their own: an `else` whose alternate is another `if`, a label, which prints `label: statement` on one line whatever the statement is, and a `case` or `default` whose only statement is a block. An empty-statement body (`while (x);`) keeps its source shape, since Prettier glues the `;` with no space and this pass only rewrites the gap.
+
+A block that shares its `case` or `default` with another statement gets a line of its own below the label, and the braces of a `switch` without a clause stand on two lines, both as Prettier prints them. Below a header without braces, such as `if (a) switch (b) {}`, the formatter leaves the lines of a `switch` as they are.
 
 Continuation-keyword placement decides where `else`, `catch`, `finally`, and a do-loop's `while` sit relative to the clause before them, which is one decision read in two directions. The clause is a block, so the keyword shares its closing brace's line (`} else {`, `} catch (e) {`, `} finally {`, `} while (ready);`); the clause is not a block, so the keyword starts its own line at the statement's column (`if (a) x();` then `else y();`). A comment sitting between the clause and the keyword makes the pass abstain.
 
@@ -98,7 +102,7 @@ format: { severity: "off" }
 
 Formatting is configured **only** through the `format` block. The `rules` map is for lint rules; format settings placed there are ignored. Turn a behavior off through its `format` key (for example `trailingComma: "none"`), not a `rules` entry.
 
-When no `format` block is present, VS Code format-on-save reads `editor.tabSize`, `editor.insertSpaces`, and `files.eol` from the nearest `.vscode/settings.json`. Top-level values apply first, matching combined language sections apply in source order, and an exact single-language section such as `[typescript]` takes precedence over combined sections such as `[javascript][typescript]`. A value the formatter cannot use, such as a tab size of zero, is ignored. A configured `format` block remains authoritative.
+When no `format` block is present, VS Code format-on-save reads `editor.tabSize`, `editor.insertSpaces`, and `files.eol` from the nearest `.vscode/settings.json`. Top-level values apply first, matching combined language sections apply in source order, and an exact single-language section such as `[typescript]` takes precedence over combined sections such as `[javascript][typescript]`. A value the formatter cannot use, such as a tab size of zero, is ignored. A settings file that exists but cannot be read ends the command with an error. A configured `format` block remains authoritative.
 
 ## Individual format keys
 
@@ -108,7 +112,7 @@ Enforce trailing semicolons on statements that need them, and own the separator 
 
 ### `singleQuote`
 
-One quote style throughout. Pick `"double"` (default) or `"single"`. Backticks always allowed for template literals. Driven by `format.singleQuote`.
+The quotes of string literals: `false` (default) prefers double quotes, `true` prefers single quotes. A string keeps or takes the other quote when that needs fewer escapes, as in `'"'`. Strings of JSX attributes and template literals are left alone. Driven by `format.singleQuote`.
 
 ### `arrowParens`
 
@@ -120,13 +124,13 @@ Inner spaces in single-line braces. `true` (default) keeps the space inside obje
 
 ### `quoteProps`
 
-Quoting of object keys, class method names, and interface or type-literal members. `"as-needed"` (default) unquotes keys that are valid identifiers. `"consistent"` quotes every identifier key in an object when a sibling needs quotes. `"preserve"` leaves quoting untouched. Unlike Prettier, ttsc keeps the quotes of non-ASCII identifier keys. A quoted type member also keeps them where the bare name would read as a construct signature or a modifier. Driven by `format.quoteProps`.
+Quoting of object keys, class method names, and interface or type-literal members. `"as-needed"` (default) unquotes keys that are valid identifiers. `"consistent"` quotes every identifier key in an object when a sibling needs quotes, and removes quotes as `"as-needed"` does when none does. `"preserve"` leaves quoting untouched. Unlike Prettier, ttsc keeps the quotes of non-ASCII identifier keys. A quoted type member also keeps them where the bare name would read as a construct signature or a modifier. Driven by `format.quoteProps`.
 
 ### `trailingComma`
 
-Normalize trailing commas in literals, object literals, array literals, function parameter lists, function call arguments, import/export specifier lists, tuple types, type-parameter declarations, and enum members. The formatter adds a comma only to multiline lists. It removes an existing governed comma under `"none"`, and under `"es5"` from call, `new`, and parameter lists. Driven by `format.trailingComma`.
+Normalize trailing commas in object and array literals, destructuring patterns, function parameter lists, function call arguments, import/export specifier lists, import attributes, tuple types, type-parameter declarations, and enum members. The formatter adds a comma only to multiline lists. It removes an existing governed comma under `"none"`, and under `"es5"` from call, `new`, and parameter lists. Driven by `format.trailingComma`.
 
-A trailing comma is never inserted after a rest element (`...rest`), where the grammar forbids one: rest parameters, and destructuring **assignment targets** that end in a rest such as `({ a, ...rest } = obj)` or `[a, ...rest] = arr`. A real value literal with a trailing spread (`{ a, ...o }`, `[a, ...rest]`) and a non-rest assignment target (`{ a, b } = obj`) still receive one. The `printWidth` reflow honors the same rule.
+A trailing comma is never inserted after a rest element (`...rest`), where the grammar forbids one: rest parameters, and destructuring patterns and assignment targets that end in a rest, such as `const { a, ...rest } = obj` or `[a, ...rest] = arr`. A real value literal with a trailing spread (`{ a, ...o }`, `[a, ...rest]`) and a non-rest assignment target (`{ a, b } = obj`) still receive one. The `printWidth` reflow honors the same rule.
 
 ### `sortImports`
 
@@ -138,6 +142,8 @@ The `order` array drives grouping. Each entry is a regular expression matched ag
 - `<THIRD_PARTY_MODULES>`: bare-specifier externals not matched elsewhere.
 - `<TYPES>`: `import type` declarations (optionally scoped, e.g. `<TYPES>^[.]`).
 - `""`: emit one blank line at this position.
+
+An entry that is not a valid Go regular expression (RE2) is left out, and the others keep their order. `sortExports.order` follows the same rule.
 
 The default `order` is `["<BUILTIN_MODULES>", "<THIRD_PARTY_MODULES>", "^[.]"]`, with **no** blank lines between groups (add `""` entries to insert them). Named specifiers always sort. A block made entirely of erased `import type` declarations is grouped, sorted, and merged according to these options.
 
@@ -159,15 +165,14 @@ Both sorters move comments directly above statements and on the same line after 
 
 ### `jsDoc`
 
-**On by default.** Normalize JSDoc tag names toward their canonical form.
+**On by default.** Rename tag synonyms to their canonical names, such as `@return` to `@returns` and `@desc` to `@description`. Markdown code, `@example` bodies and longer names such as `@return-type` keep their text. Set `format.jsDoc: false` to disable the rule, or pass an object:
 
-Handles:
+| Option | Effect |
+| --- | --- |
+| `tagSynonyms` | Adds renames. An entry wins over a built-in one that would undo it. |
+| `sortTags` (default `false`) | Reserved. It is accepted and has no effect. |
 
-- Tag synonyms (`@return` → `@returns`, `@desc` → `@description`, ...). Markdown code, `@example` bodies and longer names such as `@return-type` keep their text.
-
-Tag sorting, `@param` column alignment, continuation-space normalization, and description wrapping are on the roadmap, not yet implemented.
-
-Autofixable. On by default; set `format.jsDoc: false` to disable, or pass an options object to customize.
+The rule changes neither the order of tags, types, columns nor the wrapping of descriptions.
 
 ### `printWidth`
 
@@ -184,7 +189,7 @@ For each list-shaped expression in the file (object literals, array literals, fu
 
 It measures the flat form. If flat fits within `printWidth` (counting the column where the node starts), the flat layout is kept. If it doesn't fit, the broken layout is emitted.
 
-Initializers in comma-separated variable declarations keep their line breaks when an adjacent binding on the same line also holds a call, literal, conditional or other list that format reflows. Format can reflow the initializers independently when a line break separates the bindings, or when the neighbor holds nothing to reflow.
+The declarators of a statement get a line each when one of them has a value (`const a = 1,` and `b = 2;` below it), as in Prettier. Several values in the head of a `for` stay on one line and keep their layout.
 
 ```ts
 // Before (printWidth: 20)
@@ -216,10 +221,11 @@ Trailing `//` line comments do not count against the budget. A line comment runs
 | Named exports | `export { alpha, bravo, charlie };` | multi-line specifier list |
 | `import type { … }` | preserves the `type` modifier | same |
 | Non-empty callback or function body | `run(() => { first(); second(); });` | body statements on indented lines |
+| Cast | `run({ aaa: 1, bbb: 2 } as Options);` | the expression breaks; the type is copied |
 | Object member body | `const value = { method() { return 1; } };` | object and method body expanded, with the object trailing comma |
 | Control-flow statement in a reflowed body | one-line `if`, `for`, `while`, `try`, or `switch` | headers preserved; every controlled block expanded |
 
-A call or `new` whose **last argument** is a function, arrow function, object literal, or (non-numeric) array literal keeps that argument _hugging_ the parentheses, Prettier's last-argument hugging, instead of exploding the whole argument list. The callback body is re-indented to its new column:
+A call or `new` whose **last argument** is a function, arrow function, object literal, or (non-numeric) array literal keeps that argument _hugging_ the parentheses, Prettier's last-argument hugging, instead of exploding the whole argument list. The same holds inside a cast (`{ … } as Options`) and for an arrow that returns a block-bodied arrow. The callback body is re-indented to its new column:
 
 ```ts
 register("compile", async (ctx) => {
@@ -227,40 +233,75 @@ register("compile", async (ctx) => {
 });
 ```
 
-The mirror **first-argument hugging** keeps a leading block-bodied callback on the open-paren line when the trailing argument is short and simple (`reduce((acc, x) => { … }, init)`, `useEffect(() => { … }, [deps])`). A few related call shapes reflow specially, matching Prettier:
+The mirror **first-argument hugging** keeps a leading block-bodied callback on the open-paren line when the trailing argument is short and simple (`reduce((acc, x) => { … }, init)`, `useEffect(() => { … }, [deps])`). A React hook keeps its callback there behind a name too (`useImperativeHandle(ref, () => { … }, [deps])`). A few related call shapes reflow specially, matching Prettier:
 
 - A call with **two or more callback arguments** explodes one per line even when it fits (`promise.then(() => a, () => b)`), Prettier's function-composition rule; decorators are exempt.
 - A **test call** (`it` / `test` / `describe` and their focus/skip variants) keeps its callback hugged even when the description string runs past `printWidth`.
 - A **concisely-printed numeric array** packs as many elements per line as fit (Prettier's fill), and an array whose elements are all same-kind multi-element arrays or objects breaks one element per line even when it fits.
+- A call that **names a module** (`import("…")`, `require("…")`, `require.resolve("…")`) stays on one line, and so do the parentheses of `define([…], () => { … })` as a statement.
 - A trailing arrow whose expression body is a call, conditional, or JSX expression can stay hugged while breaking immediately after `=>`.
 
 A ternary (conditional expression) is reflowed too: Prettier's indented staircase, with a nested ternary in the consequent position parenthesized when the chain stays on one line.
 
 Width is measured in **display columns** (Prettier's `getStringWidth`), not UTF-8 bytes: a wide East Asian or emoji code point counts as two columns, so a Hangul or CJK identifier is charged its true width.
 
-Long signatures break at parameter boundaries. Long binary chains can break after operators. An overlong loop header can split across clauses. The formatter can move an unbraced body to the next line even when its header fits.
+Long signatures give each parameter a line. A single parameter that is a destructuring pattern or has an object type keeps its braces beside the parentheses instead:
 
-These breaks preserve existing tokens. Nested calls inside binary expressions and unbraced statements keep their internal layout to prevent competing width decisions. A long literal or a fragment with no available break can still exceed `printWidth`.
+```ts
+function Card({
+  title,
+  description,
+  children,
+}: CardProps): ReactNode {}
+```
+
+An object pattern of a variable breaks past the width, and also when one of its properties holds another object pattern with content (`const { user: { name } } = props`), as in Prettier. The attributes of an import or export give each entry a line. A lone `type` attribute stays on the line.
+
+A value that does not fit beside its `=` or `:` moves to the next line when it is a chain of operators, a string or a path of names. A call, an object or an array breaks inside its brackets instead. A long chain breaks after its operators, and those of one precedence break together. With a `printWidth` of 40:
+
+```ts
+const total =
+  firstAmount + secondAmount + third;
+
+const allowed =
+  isActive &&
+  (isOwner || isAdministrator) &&
+  !isLocked;
+
+function check() {
+  return (
+    firstCondition && secondCondition
+  );
+}
+```
+
+A returned or thrown chain takes parentheses when it breaks, and the body of an arrow function moves behind `=>`. A chain that is laid out loses parentheses that Prettier does not write. The heads of `if`, `while`, `do` and `switch` break inside their parentheses.
+
+A long header of a `for` loop with semicolons can split across its clauses, and one with `of` or `in` breaks only inside its pattern or its expression. The formatter can move an unbraced body to the next line even when its header fits.
+
+Calls in the operands of a chain that is not laid out and in unbraced statements keep their internal layout, so that no two width decisions compete. A long literal or a fragment with no available break can still exceed `printWidth`.
 
 #### Limits
 
 This list is the reflow's own, scoped to node shapes. The boundary that applies to the whole format set is [Scope](#scope).
 
 - JSX elements and fragments.
-- Binding destructuring patterns.
 - Decorators (their call arguments still hug per the rules above).
 - Multi-line string and template literals.
-- Lists with comments interleaved between members (the rule detects this and abstains).
+- Union types and the values of type aliases.
+- Literals and argument lists with comments between their members (the rule detects this and abstains).
 - `import * as ns from "x"` namespace declarations.
-- Import-attribute clauses (`with {}` / `assert {}` payloads).
 
 For every uncovered shape the rule produces zero findings and zero edits.
 
 #### Limitations
 
-- Comments between members of a covered list make the rule abstain. Inline-comment handling is on the roadmap.
+- A list, chain or value that stands on several lines keeps them, also where Prettier would join it.
 - No Prettier magic-trailing-comma hint. Object-wrap preservation, same-kind arrays of arrays or objects, function composition, and non-empty blocks can force a break even when the flat form fits.
-- Long chained call sites like `someLong.chained.call(a, b)` only reflow the argument list; the callee chain is not split. Chain-aware printing is on the roadmap.
+- Long chained call sites like `someLong.chained.call(a, b)` only reflow the argument list. The callee chain is not split, unlike in Prettier.
+- A chain with a comment or a JSX operand only breaks after an operator. It neither moves behind the `=` nor takes parentheses. The same holds for a chain in a run of three or more assignments.
+- A line does not break behind `>`, `>>` or `>>>` when a `<` stands in front, as in `a << b >> c`. TypeScript would read the text between them as type arguments. Prettier avoids this by adding parentheses, and the formatter adds none to an operator.
+- Chains and assigned values in a statement of a callback keep their line while the call around the callback is laid out.
 - A callback body that contains an uncovered multi-line statement makes the enclosing call abstain. The call is left byte-identical rather than half-reflowed.
 - The rule never inserts or removes blank lines between top-level statements.
 

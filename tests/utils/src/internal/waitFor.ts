@@ -1,3 +1,8 @@
+import Module from "node:module";
+import path from "node:path";
+
+import { OpenWork } from "../OpenWork";
+
 /**
  * Observe a condition while its actual owner remains available.
  *
@@ -16,6 +21,8 @@
  * `turns`. Each inspection follows a turn of this process, so a stalled runner
  * uses none of them up, as it would a time limit. 300 turns wait half a
  * minute.
+ *
+ * An observation is open work until it settles, so the log of a hang names it.
  *
  * `delay` replaces the timer of the later inspections and returns how to cancel
  * one, so the unit of this operation decides when time passes.
@@ -39,7 +46,8 @@ export function waitFor(
     turns?: number;
   } = {},
 ): Promise<void> {
-  const delay = owner.delay ?? timeout;
+  const delay = owner.delay ?? scheduleWaitDelay;
+  const ended = OpenWork.begin(`a wait that fails as "${what}"`);
   return new Promise<void>((resolve, reject) => {
     let settled = false;
     let cancel: (() => void) | undefined;
@@ -48,6 +56,7 @@ export function waitFor(
     const settle = (failed: boolean, cause?: unknown): void => {
       if (settled) return;
       settled = true;
+      ended();
       cancel?.();
       owner.signal?.removeEventListener("abort", abort);
       if (failed) reject(new Error(what, { cause }));
@@ -84,18 +93,60 @@ export function waitFor(
 }
 
 /**
- * Pass the milliseconds in turns of one, because a longer timer never ends in a
- * unit case (`guardUnitTime`). They only space the inspections.
+ * Space one inspection by `milliseconds`, returning a cancellation disposer.
+ *
+ * Outside a unit worker where `guardUnitTime` holds timers longer than 1 ms,
+ * schedules one native timer directly. Inside a guarded unit worker, steps in 1
+ * ms turns so observations still progress.
+ *
+ * @evidence contracts/common.md#principled-implementation Chooses a single timer or 1 ms turns strictly from whether `guardUnitTime` is active and whether `milliseconds` exceeds 1 ms.
+ * @evidence contracts/common.md#clear-and-simple-design Explicit optional timer and clock arguments allow pure unit tests without replacing globals.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts No global timer is replaced; cancelling always clears the current pending timer.
+ * @evidence contracts/common.md#meaningful-documentation States both guarded and unguarded modes and the cancellation return value.
+ * @evidenceExclude contracts/portability.md#os-neutral-implementation Uses portable timer and monotonic clock callbacks.
+ * @evidence contracts/performance.md#efficient-algorithms One timer allocation unguarded; one active timer at a time when stepped.
+ * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each delay schedules a fresh timer.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Retains only the current timer handle until it fires or is cancelled.
  */
-function timeout(inspect: () => void, milliseconds: number): () => void {
-  const end = performance.now() + milliseconds;
+export function scheduleWaitDelay(
+  inspect: () => void,
+  milliseconds: number,
+  options?: {
+    guarded?: boolean;
+    start?: typeof setTimeout;
+    stop?: typeof clearTimeout;
+    now?: () => number;
+  },
+): () => void {
+  const guarded = options?.guarded ?? isUnitTimeGuarded();
+  const start = options?.start ?? setTimeout;
+  const stop = options?.stop ?? clearTimeout;
+  if (!guarded || milliseconds <= 1) {
+    const timer = start(inspect, milliseconds);
+    return () => stop(timer);
+  }
+  const now = options?.now ?? (() => performance.now());
+  const end = now() + milliseconds;
   const turn = (): NodeJS.Timeout =>
-    setTimeout(() => {
-      if (performance.now() >= end) inspect();
+    start(() => {
+      if (now() >= end) inspect();
       else timer = turn();
     }, 1);
   let timer = turn();
-  return () => clearTimeout(timer);
+  return () => stop(timer);
+}
+
+const UNIT_GUARD = path.resolve(
+  import.meta.dirname,
+  "installUnitProcessGuard.cjs",
+);
+
+function isUnitTimeGuarded(): boolean {
+  return (
+    (Module as unknown as { _cache?: Record<string, unknown> })._cache?.[
+      UNIT_GUARD
+    ] !== undefined
+  );
 }
 
 /** Inspections that follow each other by a turn of the event loop alone. */

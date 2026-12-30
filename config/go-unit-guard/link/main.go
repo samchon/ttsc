@@ -24,6 +24,9 @@ func main() {
 // run starts the tool that follows the guarded packages in the arguments and
 // returns its exit code.
 func run(arguments []string) (int, error) {
+  if len(arguments) == 0 {
+    return 0, errors.New("link requires guarded importcfg and tool arguments")
+  }
   if file, found := strings.CutPrefix(arguments[0], "@"); found {
     var err error
     if arguments, err = unpack(file); err != nil {
@@ -31,11 +34,17 @@ func run(arguments []string) (int, error) {
     }
     defer os.Remove(file + rest)
   }
+  if len(arguments) < 2 {
+    return 0, errors.New("link requires guarded importcfg and tool arguments")
+  }
   // The guarded packages, as the lines of an import configuration.
   guarded, tool, arguments := arguments[0], arguments[1], arguments[2:]
   if strings.TrimSuffix(filepath.Base(tool), ".exe") == "link" {
     for index, argument := range arguments {
       if argument == "-importcfg" {
+        if index+1 >= len(arguments) {
+          return 0, errors.New("-importcfg requires a path argument")
+        }
         file, err := substitute(guarded, arguments[index+1])
         if err != nil {
           return 0, err
@@ -70,9 +79,11 @@ func unpack(file string) ([]string, error) {
   // Go quotes an argument with a special character and escapes some in it.
   plain := strings.NewReplacer(`\\`, `\`, `\"`, `"`, `\$`, `$`, "\\`", "`")
   for index, line := range lines[:2] {
-    if strings.HasPrefix(line, `"`) {
-      lines[index] = plain.Replace(line[1 : len(line)-1])
+    line = strings.TrimSuffix(line, "\r")
+    if len(line) >= 2 && strings.HasPrefix(line, `"`) && strings.HasSuffix(line, `"`) {
+      line = plain.Replace(line[1 : len(line)-1])
     }
+    lines[index] = line
   }
   return []string{lines[0], lines[1], "@" + file + rest}, os.WriteFile(file+rest, []byte(lines[2]), 0o600)
 }
@@ -93,6 +104,9 @@ func substitute(guarded, configuration string) (string, error) {
   }
   output := strings.Builder{}
   output.Write(replacements)
+  if len(replacements) > 0 && replacements[len(replacements)-1] != '\n' {
+    output.WriteByte('\n')
+  }
   replaced := map[string]bool{}
   for line := range strings.Lines(string(replacements)) {
     name, _, _ := strings.Cut(line, "=")

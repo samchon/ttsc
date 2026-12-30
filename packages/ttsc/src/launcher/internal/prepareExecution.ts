@@ -14,7 +14,6 @@ import { readEffectiveCompilerOptions } from "../../compiler/internal/readEffect
 import { resolveTsgo } from "../../compiler/internal/resolveTsgo";
 import { SidecarEnvironment } from "../../compiler/internal/sharedHost/SidecarEnvironment";
 import { OwnedSynchronousProcess } from "../../internal/OwnedSynchronousProcess";
-import { RuntimeTrash } from "../../internal/RuntimeTrash";
 import { createFilesystemPathIdentityContext } from "../../internal/pathIdentity/createFilesystemPathIdentityContext";
 import { systemTempOutsideProject } from "../../internal/systemTempOutsideProject";
 import { PluginContentIdentities } from "../../plugin/internal/source/PluginContentIdentities";
@@ -25,15 +24,14 @@ import { assertTtsxNoWatch } from "./assertTtsxNoWatch";
 import { buildSingleRootProject } from "./buildSingleRootProject";
 import { resolveCacheDir } from "./resolveCacheDir";
 import { type OwningModuleOptions } from "./runtime/OwningModuleOptions";
-import { ProcessOwnedDirectory } from "./runtime/ProcessOwnedDirectory";
 import { RuntimeEmitProvenance } from "./runtime/RuntimeEmitProvenance";
 import { RuntimeFilesystem } from "./runtime/RuntimeFilesystem";
 import { claimRuntimeProjectDirectory } from "./runtime/claimRuntimeProjectDirectory";
 import { collectSystemRuntimeCaches } from "./runtime/collectSystemRuntimeCaches";
+import { removeRuntimeRunDirectory } from "./runtime/removeRuntimeRunDirectory";
 import { runtimeRunKey } from "./runtime/runtimeRunKey";
 import { pinSystemRuntimeCachePath } from "./runtime/systemRuntimeCachePath";
 import { systemRuntimeRunCanChange } from "./runtime/systemRuntimeRunCanChange";
-import { systemRuntimeRunTree } from "./runtime/systemRuntimeRunTree";
 import { withRuntimeDirectoryLock } from "./runtime/withRuntimeDirectoryLock";
 import { runtimeCompilerArgs } from "./runtimeCompilerArgs";
 import { runtimeEmitProfile } from "./runtimeEmitProfile";
@@ -302,12 +300,10 @@ export namespace prepareExecution {
   ): void {
     RuntimeEmitBundle.release(run.emitDir);
     for (const publication of run.publications) publication.abandon();
-    removeRuntimeOutput(
-      run.cleanupDir,
-      run.runtimeCacheDir,
-      run.canChangeRuntimeRun,
-      run.systemProjectRoots,
-    );
+    removeRuntimeRunDirectory(run.cleanupDir, run.runtimeCacheDir, {
+      canChange: run.canChangeRuntimeRun,
+      systemProjectRoots: run.systemProjectRoots,
+    });
   }
 }
 
@@ -749,12 +745,12 @@ function openRunRecords(
  * `resolveEntrySpelling`, and skipping it leaves the comparison mixed rather
  * than merely imprecise. `project.root` arrives through plain
  * `fs.realpathSync`, which resolves reparse points but leaves a Windows 8.3
- * component alone, while the entry arrives through `fs.realpathSync.native`,
- * which expands it — and `path.relative` folds case but not 8.3. A declared
- * `rootDir` is worse still: it is joined verbatim, so a `rootDir` that is
- * itself a symlinked directory never resolves at all. Either way the gate reads
- * an in-project entry as outside its own root, pays a second whole build for
- * it, and publishes a wider root than the project has.
+ * component alone, while the entry arrives through `nativeRealpath`, which
+ * expands it — and `path.relative` folds case but not 8.3. A declared `rootDir`
+ * is worse still: it is joined verbatim, so a `rootDir` that is itself a
+ * symlinked directory never resolves at all. Either way the gate reads an
+ * in-project entry as outside its own root, pays a second whole build for it,
+ * and publishes a wider root than the project has.
  *
  * The pass costs nothing in agreement with the root tsgo was pinned to, which
  * stays unresolved on purpose so it matches the spelling tsgo gives the input
@@ -1073,55 +1069,6 @@ function pinRuntimeCacheDirectory(directory: string): string {
         : `${physical === "/" ? "" : physical}/${missing.reverse().join("/")}`;
     fs.mkdirSync(target, { recursive: true });
     return observe(target);
-  }
-}
-
-/**
- * Relinquish a pinned generation under its runtime-directory lock, and remove
- * it when no other process owns it. Cleanup is best effort during failure
- * handling; a cleanup error must not hide the original compiler or preparation
- * error.
- *
- * A dependency prebuild worker the caller started beside the build owns the run
- * too, so a failed preparation leaves the directory to whoever finds it
- * abandoned: the caller once it stopped its workers, or the next run's sweep.
- * Whoever removes it first parks the builds its processes asked to keep.
- */
-function removeRuntimeOutput(
-  directory: string,
-  runtimeCacheDir: string,
-  canChange?: (directory: string) => boolean,
-  systemProjectRoots?: readonly string[],
-): void {
-  try {
-    if (canChange?.(directory) === false) return;
-    const remove = (sustain: () => void) => {
-      if (canChange?.(directory) === false) return;
-      ProcessOwnedDirectory.relinquish(directory);
-      const ownership = ProcessOwnedDirectory.ownership(directory);
-      if (ownership !== "abandoned" && ownership !== "unowned") return;
-      if (canChange?.(directory) === false) return;
-      const tree = systemRuntimeRunTree(directory, canChange);
-      if (tree === "protected") return;
-      RuntimeBuildCache.parkRequested(
-        directory,
-        path.join(
-          runtimeCacheDir,
-          SourceBuildCacheLayout.RUNTIME_BUILD_CACHE_DIRNAME,
-        ),
-        canChange,
-      );
-      if (
-        tree === "emitted-marker" ||
-        !RuntimeTrash.retire(directory, runtimeCacheDir, canChange)
-      ) {
-        sustain();
-        fs.rmSync(directory, { recursive: true, force: true });
-      }
-    };
-    withRuntimeDirectoryLock(runtimeCacheDir, remove, systemProjectRoots);
-  } catch {
-    // Best effort: cleanup must not hide the original preparation failure.
   }
 }
 

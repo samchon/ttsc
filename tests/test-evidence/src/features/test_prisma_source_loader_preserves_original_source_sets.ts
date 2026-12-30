@@ -4,6 +4,7 @@ import fs from "node:fs";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
+import { TestFailureLedger } from "../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../utils/src/TestProject";
 
 /**
@@ -48,14 +49,8 @@ export async function test_prisma_source_loader_preserves_original_source_sets()
     }>;
   };
   const root = TestProject.tmpdir("prisma-original-source-sets-");
-  const failures: Error[] = [];
-  const check = (label: string, operation: () => void): void => {
-    try {
-      operation();
-    } catch (cause) {
-      failures.push(new Error(label, { cause }));
-    }
-  };
+  const failures = new TestFailureLedger();
+  const check = failures.row.bind(failures);
   const schema = `datasource db {
   provider = "postgresql"
 }
@@ -143,17 +138,16 @@ model Seller {
           );
         }
       } catch (cause) {
-        failures.push(new Error(label + ":source load", { cause }));
+        failures.add(new Error(label + ":source load", { cause }));
       }
     }
   } catch (cause) {
-    failures.push(new Error("source set preparation", { cause }));
+    failures.add(new Error("source set preparation", { cause }));
   } finally {
     check("cleanup:remove", () =>
       fs.rmSync(root, { recursive: true, force: true }),
     );
     check("cleanup:absence", () => assert.equal(fs.existsSync(root), false));
   }
-  if (failures.length)
-    throw new AggregateError(failures, "Original Prisma source sets failed.");
+  failures.throwIfFailed("Original Prisma source sets failed.");
 }

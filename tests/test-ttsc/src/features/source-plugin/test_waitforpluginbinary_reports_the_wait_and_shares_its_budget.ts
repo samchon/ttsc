@@ -2,12 +2,11 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
-import { PluginBuildLockProtocol } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginBuildLockProtocol";
-import { acquirePluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/acquirePluginBuildLock";
-import { inspectPluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/inspectPluginBuildLock";
-import { releasePluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/releasePluginBuildLock";
+import { pluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/pluginBuildLock";
 import { waitForPluginBinary } from "../../../../../packages/ttsc/src/plugin/internal/source/waitForPluginBinary";
+import type { DirectoryLock } from "../../../../../packages/ttsc/src/system/lock/DirectoryLock";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { AuthoredLock } from "../../internal/AuthoredLock";
 
 /**
  * Verifies a long wait for another build tells the user every half minute, and
@@ -20,7 +19,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 1. Wait 100 seconds for a live holder: a line at 30, 60 and 90 seconds, then the
  *    timeout. A quiet wait writes none, and the holder keeps its lock.
  * 2. Write output of the holder's build at 50 and 90 seconds: the wait ends 100
- *    seconds after the last of it.
+ *    seconds after the last of it. What is no output of this holder does not
+ *    count: a folder, a file behind a link, or a file beside the record of
+ *    another holder.
  * 3. Begin a wait whose budget has run for 40 seconds, with earlier output, and
  *    change the holder at 50: it still ends at 100. A wait with 20 milliseconds
  *    left sleeps no longer.
@@ -31,18 +32,13 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * @evidence contracts/testing.md#behavioral-verification The shipped wait runs against real leases; the case records each status line with the instant it was written and the instant of the timeout.
  * @evidence contracts/testing.md#independent-expectations The documented half minute and the supplied budget give every instant by hand.
- * @evidence contracts/testing.md#distinguishing-cases A quiet twin, instants before the first line and between two, a budget that began before the call, output from before and during the wait, and a second generation separate the rules.
+ * @evidence contracts/testing.md#distinguishing-cases A quiet twin, instants before the first line and between two, a budget that began before the call, output from before and during the wait, and a second generation separate the rules. Each refused output changes at the instant at which the accepted one starts the budget anew.
  * @evidence contracts/testing.md#execution-ownership The clock, the sleep and the receiver of the lines are parameters, so no time passes. The case releases its leases and starts nothing.
  */
 export function test_waitforpluginbinary_reports_the_wait_and_shares_its_budget(): void {
   const root = TestProject.tmpdir("ttsc-lock-status-");
-  const lockDir = path.join(root, "entry.lock");
-  const acquire = () => {
-    const lease = acquirePluginBuildLock(lockDir);
-    assert.ok(lease);
-    return lease;
-  };
-  let lease = acquire();
+  const lock = pluginBuildLock(path.join(root, "entry"));
+  let lease = AuthoredLock.acquire(lock);
   let clock = 0;
   const written: [number, string][] = [];
   const asked: number[] = [];
@@ -52,12 +48,11 @@ export function test_waitforpluginbinary_reports_the_wait_and_shares_its_budget(
       quiet: boolean;
     },
     slept: () => void = () => undefined,
-    inspect?: typeof inspectPluginBuildLock,
   ) =>
     waitForPluginBinary(
       {
         binaryPath: binary,
-        lockDir,
+        lock: options.lock ?? lock,
         lockInfo: {
           label: "source plugin",
           pluginName: "wait-test",
@@ -77,7 +72,6 @@ export function test_waitforpluginbinary_reports_the_wait_and_shares_its_budget(
         },
       },
       (line) => written.push([clock, line]),
-      inspect,
     );
 
   try {
@@ -103,17 +97,14 @@ export function test_waitforpluginbinary_reports_the_wait_and_shares_its_budget(
     written.length = 0;
     assert.throws(() => wait({ quiet: true }), /timed out/);
     assert.deepEqual(written, []);
-    const held = inspectPluginBuildLock(lockDir);
-    assert.ok(held.state === "active", "a timeout retires no live holder");
-    assert.equal(held.fence.generation, lease.generation);
+    assert.equal(
+      AuthoredLock.holder(lock),
+      lease.generation,
+      "a timeout retires no live holder",
+    );
 
     // Go's output is written below the generation that runs it.
-    const output = path.join(
-      PluginBuildLockProtocol.pluginBuildLockProtocolDir(lockDir),
-      PluginBuildLockProtocol.PLUGIN_BUILD_LOCK_CURRENT_DIR,
-      PluginBuildLockProtocol.PLUGIN_BUILD_LOCK_CAPTURE_DIR,
-      "stderr",
-    );
+    const output = path.join(lease.directory, "go-build-output", "stderr");
     fs.mkdirSync(path.dirname(output));
     fs.writeFileSync(output, "example.com/first\n");
     clock = 0;
@@ -126,6 +117,7 @@ export function test_waitforpluginbinary_reports_the_wait_and_shares_its_budget(
       /timed out after 1m 40s/,
     );
     assert.equal(clock, 190_000, "new output starts the budget anew");
+    ignoresForeignOutput(root, wait, () => (clock = 0));
 
     clock = 40_000;
     const idle: { lastProgressAt: number; generation?: string } = {
@@ -136,8 +128,8 @@ export function test_waitforpluginbinary_reports_the_wait_and_shares_its_budget(
       () =>
         wait({ idle, quiet: true }, () => {
           if (clock !== 50_000) return;
-          releasePluginBuildLock(lockDir, lease);
-          lease = acquire();
+          assert.equal(lock.release(lease), true);
+          lease = AuthoredLock.acquire(lock);
         }),
       /timed out after 1m 40s/,
     );
@@ -150,10 +142,16 @@ export function test_waitforpluginbinary_reports_the_wait_and_shares_its_budget(
     assert.deepEqual(asked, [20], "the wait does not sleep past its budget");
 
     assert.deepEqual(
-      wait({ quiet: true }, undefined, (...looked) => {
-        fs.writeFileSync(binary, "");
-        releasePluginBuildLock(lockDir, lease);
-        return inspectPluginBuildLock(...looked);
+      wait({
+        quiet: true,
+        lock: {
+          directory: lock.directory,
+          inspect: () => {
+            fs.writeFileSync(binary, "");
+            assert.equal(lock.release(lease), true);
+            return lock.inspect();
+          },
+        },
       }),
       { outcome: "published" },
     );
@@ -165,6 +163,60 @@ export function test_waitforpluginbinary_reports_the_wait_and_shares_its_budget(
     assert.deepEqual(wait({ quiet: true }), { outcome: "released" });
     assert.deepEqual(asked, [], "a free key is not waited for");
   } finally {
-    releasePluginBuildLock(lockDir, lease);
+    lock.release(lease);
+  }
+}
+
+/** Wait beside a build whose capture folder holds no output of its own. */
+function ignoresForeignOutput(
+  root: string,
+  wait: (
+    options: { lock: DirectoryLock; quiet: boolean },
+    slept: () => void,
+  ) => unknown,
+  start: () => void,
+): void {
+  const grow = (file: string): void => fs.appendFileSync(file, "a line\n");
+  for (const [name, prepare] of Object.entries<
+    (lock: DirectoryLock, capture: string) => () => void
+  >({
+    folder: (_lock, capture) => {
+      fs.mkdirSync(capture);
+      return () => fs.mkdirSync(path.join(capture, "stderr"));
+    },
+    link: (_lock, capture) => {
+      const elsewhere = path.join(root, "elsewhere");
+      fs.mkdirSync(elsewhere);
+      fs.symlinkSync(elsewhere, capture, "junction");
+      return () => grow(path.join(elsewhere, "stderr"));
+    },
+    record: (lock, capture) => {
+      fs.mkdirSync(capture);
+      AuthoredLock.rewriteOwner(lock, { generation: "0".repeat(32) });
+      return () => grow(path.join(capture, "stderr"));
+    },
+  })) {
+    const lock = pluginBuildLock(path.join(root, name));
+    const lease = AuthoredLock.acquire(lock);
+    try {
+      const change = prepare(
+        lock,
+        path.join(lease.directory, "go-build-output"),
+      );
+      let sleeps = 0;
+      start();
+      // The fake clock moves five seconds for each sleep.
+      assert.throws(
+        () =>
+          wait({ lock, quiet: true }, () => {
+            if (++sleeps === 10) change();
+          }),
+        /timed out after 1m 40s/,
+        name,
+      );
+      assert.equal(sleeps, 20, `${name}: no output of this build`);
+    } finally {
+      lock.release(lease);
+    }
   }
 }

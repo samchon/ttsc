@@ -1,6 +1,6 @@
 # Driver API
 
-`github.com/samchon/ttsc/packages/ttsc/driver` is the Go façade plugin authors should call instead of building a tsgo `Program` themselves. Most shipped consumers in this repo use this path: `packages/ttsc/cmd/*`, `packages/wasm/host/api.go`, and the `tests/projects/go-source-plugin*` fixtures are driver-backed. `@ttsc/lint` owns a dedicated engine and exports driver-compatible LSP sidecar verbs through `linthost/lsp.go`; `ttscserver` embeds the driver LSP host instead of building a Program directly.
+`github.com/samchon/ttsc/packages/ttsc/driver` is the Go façade plugin authors should call instead of building a tsgo `Program` themselves. Most shipped consumers in this repo use this path: `packages/ttsc/cmd/*`, `packages/wasm/host/api.go`, and the `packages/ttsc/test/go-source-runtime-plugin` fixture are driver-backed. `@ttsc/lint` owns a dedicated engine and exports driver-compatible LSP sidecar verbs through `linthost/lsp.go`; `ttscserver` embeds the driver LSP host instead of building a Program directly.
 
 This page is the curated, plugin-relevant surface. For the raw shim path (custom checker pool, in-memory-only Program, no `tsconfig.json`), see [AST & Checker → If you cannot use the driver](/docs/development/concepts/tsgo#if-you-cannot-use-the-driver).
 
@@ -37,7 +37,7 @@ checker := prog.Checker                  // type-aware queries
 
 `Program.CompilerArgumentsAreCurrent()` replays the argument phase's captured response reads and base-directory identity against a fresh native filesystem. Resident native consumers reload when it returns false. It retains the parser's original observations rather than attaching later response bytes to an older Program; virtual-only argument files cannot establish native freshness through this method.
 
-`Program.SourceFiles()` returns the Program's resident non-declaration implementation files. Imported raw TypeScript or JavaScript dependencies can be present, so a consumer that needs project-owned files must apply its own root predicate. `Program.Diagnostics()` runs `GetDiagnosticsOfAnyProgram` + `SortAndDeduplicateDiagnostics` and drops the unused-overload-signature noise that tsgo emits internally. The report describes the sources as they were loaded, even after a linked plugin or an emit transform edited the trees. Ask for it before the edits when you need both, or the driver parses the project sources once more. **Always `defer prog.Close()`**, without it the checker pool fills up and subsequent loads stall.
+`Program.SourceFiles()` returns the Program's resident non-declaration implementation files. Imported raw TypeScript or JavaScript dependencies can be present, so a consumer that needs project-owned files must apply its own root predicate. `Program.Diagnostics()` runs `GetDiagnosticsOfAnyProgram` + `SortAndDeduplicateDiagnostics` and drops the unused-overload-signature noise that tsgo emits internally. The report describes the sources as they were loaded, even after a linked plugin or an emit transform edited the trees. Ask for it before the edits when you need both, or the driver parses the project sources once more. **Always `defer prog.Close()`**. Until then the Program keeps its leased checker and the processes of its content mappers.
 
 Each call to `Program.SourceFiles()` returns a separate list of borrowed trees. Reordering the list leaves later calls unchanged. Editing a tree changes what later hooks see. Source access inside a linked analysis hook reads the current Program without starting a second plugin pass.
 
@@ -99,7 +99,7 @@ graph := driver.NewTransformGraph(prog, cwd)
 printer := shimprinter.NewPrinter(shimprinter.PrinterOptions{}, shimprinter.PrintHandlers{}, nil)
 out := transformResult{TypeScript: map[string]string{}, Graph: graph}
 for _, file := range prog.SourceFiles() {
-    out.TypeScript[driver.TransformOutputKey(cwd, file.FileName())] =
+    out.TypeScript[driver.TransformOutputKey(cwd, string(file.FileName()))] =
         shimprinter.EmitSourceFile(printer, file)
 }
 ```
@@ -288,7 +288,7 @@ The `exit` notification ends the session: once the upstream has ended after it, 
 
 `CompletionHintSource.CompletionHints()` returns `[]driver.LSPCompletionHint`. Each group names a JSDoc-scoped literal in `After` and an ordered list of `LSPCompletionItem` values. The proxy matches the corpus against the live document, appends the matching items to TypeScript-Go's completion response, and keeps TypeScript-Go's own items. The items are fully resolved plain-text insertions with optional labels and short details; they do not use `completionItem/resolve`.
 
-Implement `driver.CompletionHintRefresher` when the corpus can change during a session. The proxy calls `RefreshCompletionHints()` after `textDocument/didSave`, after `workspace/didChangeConfiguration`, and after a `workspace/didChangeWatchedFiles` that reports at least one change or params the proxy cannot read. It never calls it on `textDocument/didChange`, never for a watched-file notification whose `changes` array is empty, and never for one that only reports the last save of an open document again. The settings a client sends right after `initialized`, before any change, ask for nothing either: the session has just discovered the corpus. The call must return immediately and rediscover in the background; `CompletionHints()` keeps answering the previous corpus until the new one is stored, so completion is never blocked and never sees a partially rebuilt corpus. `NativePluginSource` implements this by re-running `lsp-hints`, coalescing concurrent requests into one queued rerun, stamping each run with an increasing generation so a slow run cannot overwrite a newer one, and keeping each plugin's last successful corpus when that plugin's refresh fails.
+Implement `driver.CompletionHintRefresher` when the corpus can change during a session. The proxy calls `RefreshCompletionHints()` after `textDocument/didSave`, after a `textDocument/didClose` that gives up unsaved text, after `workspace/didChangeConfiguration`, and after a `workspace/didChangeWatchedFiles` that reports at least one change or params the proxy cannot read. It never calls it on `textDocument/didChange`, never for a watched-file notification whose `changes` array is empty, and never for one that only reports the last save of an open document again. The settings a client sends right after `initialized`, before any change, ask for nothing either: the session has just discovered the corpus. The call must return immediately and rediscover in the background; `CompletionHints()` keeps answering the previous corpus until the new one is stored, so completion is never blocked and never sees a partially rebuilt corpus. `NativePluginSource` implements this by re-running `lsp-hints`, coalescing concurrent requests into one queued rerun, stamping each run with an increasing generation so a slow run cannot overwrite a newer one, and keeping each plugin's last successful corpus when that plugin's refresh fails.
 
 Trigger characters are the one part of the corpus a refresh cannot deliver. They are merged into the `initialize` response, so a character discovered later never reaches a client that already received it. `client/registerCapability` is not used for this: `vscode-languageclient` implements a dynamic completion registration as a second provider beside the static one, which would offer every TypeScript-Go item twice. The proxy instead sends one `window/logMessage` naming the character, and the hint stays reachable through explicit completion. Implement `driver.CompletionHintObserverSource` if your source wants the proxy to perform that check after its own refreshes.
 
@@ -350,8 +350,8 @@ Use when `LoadProgram`'s defaults don't fit.
 | --- | --- |
 | `DefaultFS()` | The OS-backed VFS wrapped with the bundled library files. |
 | `DefaultHost(cwd, fs)` | A tsgo compiler host pre-wired with the FS and the bundled `lib.*.d.ts` paths. |
-| `ParseTSConfig(path, host)` | Parses a `tsconfig.json` without building a Program. |
-| `CreateProgramFromConfig(...)` | Builds a Program from a parsed config without going through `LoadProgram`'s convenience overrides. |
+| `ParseTSConfig(fs, cwd, path, host, options)` | Parses a `tsconfig.json` without building a Program. |
+| `CreateProgramFromConfig(parsed, host)` | Builds a Program from a parsed config without `LoadProgram`'s overrides. |
 
 ## Stability
 

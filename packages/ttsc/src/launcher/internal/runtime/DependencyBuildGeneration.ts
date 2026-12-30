@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { RuntimeEmitBundle } from "../../../compiler/internal/build/RuntimeEmitBundle";
+import { nativeRealpath } from "../../../internal/pathIdentity/nativeRealpath";
 import type { OwningModuleOptions } from "./OwningModuleOptions";
 import { RuntimeFilesystem } from "./RuntimeFilesystem";
 import type { RuntimeProjectMarker } from "./RuntimeProjectMarker";
@@ -153,8 +154,8 @@ export namespace DependencyBuildGeneration {
    * A fresh random 128-bit build-generation identifier, encoded as lowercase
    * hex.
    *
-   * @evidence contracts/common.md#principled-implementation Sixteen cryptographically random bytes supply a probabilistically distinct generation identity compatible with the lock and emit basename validators.
-   * @evidence contracts/common.md#clear-and-simple-design One generator supplies the same fixed representation to build publication and lock fencing.
+   * @evidence contracts/common.md#principled-implementation Sixteen cryptographically random bytes supply a probabilistically distinct generation identity compatible with the emit basename validator.
+   * @evidence contracts/common.md#clear-and-simple-design One generator supplies the same fixed representation to every build publication.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Random generation identity avoids recycled pid or fixture-derived identity substitutions.
    * @evidence contracts/common.md#meaningful-documentation Native prose states randomness, bit width and lowercase hex encoding without claiming guaranteed uniqueness.
    *
@@ -174,7 +175,7 @@ export namespace DependencyBuildGeneration {
    * validates representation, not ownership or publication completion.
    *
    * @evidence contracts/common.md#principled-implementation A string guard and anchored 32-hex pattern enforce the generation representation before an untrusted marker becomes a directory component.
-   * @evidence contracts/common.md#clear-and-simple-design One type predicate shares exact syntax between marker reads and retirement without conflating syntax with ownership.
+   * @evidence contracts/common.md#clear-and-simple-design One type predicate checks the exact syntax without conflating it with ownership.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts The validator recognizes the protocol grammar rather than known generation values or fixture identifiers.
    * @evidence contracts/common.md#meaningful-documentation Native prose states lowercase width and the limits of representation validation.
    *
@@ -333,8 +334,8 @@ export namespace DependencyBuildGeneration {
       if (output.startsWith(prefix) && accepts(output.slice(prefix.length)))
         continue;
       // Only an alternate spelling needs a native identity check.
-      physical ??= fs.realpathSync.native(directory) + path.sep;
-      const file = fs.realpathSync.native(path.resolve(output));
+      physical ??= nativeRealpath(directory) + path.sep;
+      const file = nativeRealpath(path.resolve(output));
       if (!file.startsWith(physical) || !accepts(file.slice(physical.length)))
         return false;
     }

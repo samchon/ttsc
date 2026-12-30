@@ -2,12 +2,11 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
+import { GenerationAuthority } from "../../../../../packages/unplugin/src/core/transform/cache/GenerationAuthority";
 import { DEFAULT_FILESYSTEM_OPERATIONS } from "../../../../../packages/unplugin/src/core/transform/filesystem/DEFAULT_FILESYSTEM_OPERATIONS";
 import type { TtscTransformHooks } from "../../../../../packages/unplugin/src/core/transform/watch/TtscTransformHooks";
 import { notifyWatchInputs } from "../../../../../packages/unplugin/src/core/transform/watch/notifyWatchInputs";
 import { readProjectMembershipPolicy } from "../../../../../packages/unplugin/src/core/tsconfig/readProjectMembershipPolicy";
-import type { ViteServeInputWatch } from "../../../../../packages/unplugin/src/core/vite/ViteServeInputWatch";
-import { createViteServeWatchHooks } from "../../../../../packages/unplugin/src/core/vite/createViteServeWatchHooks";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -17,11 +16,10 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 1. Deliver two modules with independent dependencies to the same host.
  * 2. Reuse one change set and check each module after replacing its contents.
  * 3. Refuse a group and deliver through a linked root for flat registration.
- * 4. Deliver both to Vite and check its shared project and matcher.
  *
- * @evidence contracts/testing.md#behavioral-verification notifyWatchInputs calls the host and the Vite binding with real routing observations.
+ * @evidence contracts/testing.md#behavioral-verification notifyWatchInputs calls the host with real routing observations.
  * @evidence contracts/testing.md#independent-expectations The released signature fixes the positions. Each source declares exactly one distinct input.
- * @evidence contracts/testing.md#distinguishing-cases Both modules see the same set change twice. Refusal and a linked root retain flat registration. Vite receives a single predicate for both importers.
+ * @evidence contracts/testing.md#distinguishing-cases Both modules see the same set change twice. Refusal and a linked root retain flat registration.
  * @evidence contracts/testing.md#execution-ownership One discovered unit exercises source callbacks on a temporary project without a compiler or server.
  */
 export function test_watch_inputs_bind_the_released_generation_callback_to_its_module(): void {
@@ -37,6 +35,7 @@ export function test_watch_inputs_bind_the_released_generation_callback_to_its_m
   const project = (projectRoot: string) => {
     const tsconfig = path.join(projectRoot, "tsconfig.json");
     return {
+      authority: GenerationAuthority.INCOMPLETE,
       inputHashes: {},
       membershipPolicy: readProjectMembershipPolicy(tsconfig),
       projectRoot,
@@ -102,32 +101,4 @@ export function test_watch_inputs_bind_the_released_generation_callback_to_its_m
     [a, direct.tsconfig],
     [path.join(link, "a.txt"), path.join(link, "tsconfig.json")],
   ]);
-
-  type Registration = NonNullable<ViteServeInputWatch["replaceGeneration"]>;
-  const registrations: Parameters<Registration>[] = [];
-  const observer: Pick<ViteServeInputWatch, "replace" | "replaceGeneration"> = {
-    replace: () => assert.fail("Vite accepted the generation"),
-    replaceGeneration(...args) {
-      registrations.push(args);
-      return true;
-    },
-  };
-  for (const name of ["a.ts", "b.ts"]) {
-    const file = path.join(root, name);
-    const serve = createViteServeWatchHooks("serve", true, observer, file, 12);
-    deliver(serve!, name);
-  }
-  assert.equal(registrations.length, 2);
-  const paths = new Set([b]);
-  for (const [index, registration] of registrations.entries()) {
-    const [file, token, owner, config, inputs, local, affected] = registration;
-    assert.equal(file, path.join(root, index === 0 ? "a.ts" : "b.ts"));
-    assert.equal(token, 12);
-    assert.equal(owner, direct.scratchDirectory);
-    assert.equal(config, direct.tsconfig);
-    assert.equal(inputs, registrations[0]![4]);
-    assert.ok(local.some((entry) => entry.file === direct.tsconfig));
-    assert.equal(affected, registrations[0]![6]);
-    assert.equal(affected(file, paths), index === 1);
-  }
 }

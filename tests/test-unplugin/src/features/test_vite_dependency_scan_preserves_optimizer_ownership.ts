@@ -10,6 +10,7 @@ import path from "node:path";
 
 import { isTransformTarget } from "../../../../packages/unplugin/src/core/isTransformTarget";
 import { installViteDependencyScanPlugins } from "../../../../packages/unplugin/src/core/vite/installViteDependencyScanPlugins";
+import { TestFailureLedger } from "../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../utils/src/TestProject";
 
 /**
@@ -93,6 +94,7 @@ export async function test_vite_dependency_scan_preserves_optimizer_ownership():
     },
   );
   assert.deepEqual(delivered, [["source", "/workspace/main.ts"]]);
+  const ledger = new TestFailureLedger();
   for (const file of [
     "/workspace/types.d.ts",
     "/workspace/types.d.mts",
@@ -102,8 +104,11 @@ export async function test_vite_dependency_scan_preserves_optimizer_ownership():
     "/workspace/main.js",
     "\0virtual.ts",
   ]) {
-    assert.equal(await plugins[1].transform("excluded", file), undefined);
+    await ledger.rowAsync(`rolldown skip ${file}`, async () => {
+      assert.equal(await plugins[1].transform("excluded", file), undefined);
+    });
   }
+  ledger.throwIfFailed("rolldown dependency scan excluded-id rows failed");
   assert.equal(delivered.length, 1);
   assert.equal(
     await plugins[1].transform("unchanged", "/workspace/main.ts"),
@@ -141,20 +146,24 @@ export async function test_vite_dependency_scan_preserves_optimizer_ownership():
   assert.deepEqual(esbuildOptions.define, { KEPT: "true" });
   assert.deepEqual(esbuildOptions.loader, { ".ts": "ts" });
 
+  const disabledLedger = new TestFailureLedger();
   for (const setting of [
     { noDiscovery: true },
     { disabled: true as const },
     { disabled: "dev" as const },
   ]) {
-    const untouched = { ...setting, esbuildOptions: { plugins: [original] } };
-    installViteDependencyScanPlugins(
-      { command: "serve", optimizeDeps: untouched },
-      isTransformTarget,
-      async () => undefined,
-      "esbuild",
-    );
-    assert.deepEqual(untouched.esbuildOptions.plugins, [original]);
+    disabledLedger.row(`disabled ${JSON.stringify(setting)}`, () => {
+      const untouched = { ...setting, esbuildOptions: { plugins: [original] } };
+      installViteDependencyScanPlugins(
+        { command: "serve", optimizeDeps: untouched },
+        isTransformTarget,
+        async () => undefined,
+        "esbuild",
+      );
+      assert.deepEqual(untouched.esbuildOptions.plugins, [original]);
+    });
   }
+  disabledLedger.throwIfFailed("disabled discovery rows failed");
   const build = { esbuildOptions: { plugins: [original] } };
   installViteDependencyScanPlugins(
     { command: "build", optimizeDeps: build },
@@ -259,26 +268,32 @@ async function assertEsbuildScanner(): Promise<void> {
   // An owned source keeps what the host resolved and moves to the scan's nodes.
   assert.equal(every.filter.test("anything"), true);
   assert.equal(every.namespace, undefined);
+  const scanLedger = new TestFailureLedger();
   for (const namespace of ["", "file", "ttsc-dependency-scan"]) {
-    asked.length = 0;
-    assert.deepEqual(
-      await toTransformed(request({ namespace })),
-      { ...found(), namespace: "ttsc-dependency-scan", pluginData: answer },
+    await scanLedger.rowAsync(
       `importer namespace ${JSON.stringify(namespace)}`,
+      async () => {
+        asked.length = 0;
+        assert.deepEqual(
+          await toTransformed(request({ namespace })),
+          { ...found(), namespace: "ttsc-dependency-scan", pluginData: answer },
+          `importer namespace ${JSON.stringify(namespace)}`,
+        );
+        assert.deepEqual(asked, [
+          [
+            "./main",
+            {
+              importer: path.join(root, "index.html"),
+              resolveDir: root,
+              namespace: "file",
+              kind: "import-statement",
+              pluginData: "importer data",
+              with: {},
+            },
+          ],
+        ]);
+      },
     );
-    assert.deepEqual(asked, [
-      [
-        "./main",
-        {
-          importer: path.join(root, "index.html"),
-          resolveDir: root,
-          namespace: "file",
-          kind: "import-statement",
-          pluginData: "importer data",
-          with: {},
-        },
-      ],
-    ]);
   }
   asked.length = 0;
   assert.equal(
@@ -298,20 +313,25 @@ async function assertEsbuildScanner(): Promise<void> {
     ["a host wrapper", { suffix: "?raw" }],
     ["a text loader", { path: path.join(root, "main.mts") }],
   ] as [string, Partial<ResolveResult>][]) {
-    answer = found(over);
-    assert.equal(await toTransformed(request()), answer, label);
+    await scanLedger.rowAsync(`pass through ${label}`, async () => {
+      answer = found(over);
+      assert.equal(await toTransformed(request()), answer, label);
+    });
   }
   for (const [label, over] of [
     ["an ordinary query", { suffix: "?t=1" }],
     ["a script loader", { path: path.join(root, "main.cts") }],
   ] as [string, Partial<ResolveResult>][]) {
-    answer = found(over);
-    assert.equal(
-      (await toTransformed(request()))?.namespace,
-      "ttsc-dependency-scan",
-      label,
-    );
+    await scanLedger.rowAsync(`transform ${label}`, async () => {
+      answer = found(over);
+      assert.equal(
+        (await toTransformed(request()))?.namespace,
+        "ttsc-dependency-scan",
+        label,
+      );
+    });
   }
+  scanLedger.throwIfFailed("esbuild scanner resolution rows failed");
 
   // The same request inside its own resolution goes to the next resolver, from
   // the original and from the transformed importer alike; another one does not.

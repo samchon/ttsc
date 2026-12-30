@@ -1,5 +1,4 @@
 import { TestValidator } from "@nestia/e2e";
-import { bootTtsc } from "@ttsc/wasm";
 
 import { FAKE_API, withBootStubs } from "../../internal/bootHarness";
 import { openFd, readFdText } from "../../internal/callbackFs";
@@ -41,11 +40,11 @@ export const test_boot_ttsc_retry_returns_runtime_host =
           return new Promise<void>(() => {});
         },
       },
-      async () => {
+      async ({ boot }) => {
         await TestValidator.error("first attempt rejects on 503", () =>
-          bootTtsc({ apiName, wasmUrl }),
+          boot({ apiName, wasmUrl }),
         );
-        return bootTtsc({ apiName, wasmUrl });
+        return boot({ apiName, wasmUrl });
       },
     );
 

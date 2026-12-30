@@ -14,7 +14,7 @@ func decodeGraphSeverity(raw json.RawMessage, path string) (*rule.Severity, []st
   var severity rule.Severity
   var value any
   if err := json.Unmarshal(raw, &value); err != nil {
-    return nil, []string{"Invalid evidence/graph configuration at " + path + ": expected a lint severity value."}
+    return nil, []string{configurationProblem(graphRuleName, path, "expected a lint severity value.")}
   }
   switch value {
   case "off", float64(0):
@@ -24,7 +24,7 @@ func decodeGraphSeverity(raw json.RawMessage, path string) (*rule.Severity, []st
   case "error", float64(2):
     severity = rule.SeverityError
   default:
-    return nil, []string{"Invalid evidence/graph configuration at " + path + ": expected 'off', 'warning', 'warn', 'error', 0, 1, or 2; omit severity or use undefined to inherit the enclosing level."}
+    return nil, []string{configurationProblem(graphRuleName, path, "expected 'off', 'warning', 'warn', 'error', 0, 1, or 2; omit severity or use undefined to inherit the enclosing level.")}
   }
   return &severity, nil
 }
@@ -62,7 +62,13 @@ func (problems graphDiagnostics) add(severity rule.Severity, messages ...string)
   return problems
 }
 
-func (problems graphDiagnostics) report(ctx *rule.ProjectContext) {
+// canonical deduplicates diagnostics by message (keeping the highest severity)
+// and orders them deterministically so both reporting and cache digests observe
+// one canonical sequence regardless of map iteration order.
+func (problems graphDiagnostics) canonical() graphDiagnostics {
+  if len(problems) == 0 {
+    return nil
+  }
   levels := map[string]rule.Severity{}
   for _, problem := range problems {
     levels[problem.Message] = max(levels[problem.Message], problem.Severity)
@@ -72,8 +78,16 @@ func (problems graphDiagnostics) report(ctx *rule.ProjectContext) {
     messages = append(messages, message)
   }
   sort.Strings(messages)
-  for _, message := range messages {
-    ctx.ReportSeverity(levels[message], message)
+  ordered := make(graphDiagnostics, len(messages))
+  for index, message := range messages {
+    ordered[index] = graphDiagnostic{Message: message, Severity: levels[message]}
+  }
+  return ordered
+}
+
+func (problems graphDiagnostics) report(ctx *rule.ProjectContext) {
+  for _, problem := range problems.canonical() {
+    ctx.ReportSeverity(problem.Severity, problem.Message)
   }
 }
 
@@ -99,17 +113,11 @@ func populationSeverity(config graphConfig, kind artifactKind, base populationBa
   return severity
 }
 
-func artifactSeverity(config graphConfig, kind artifactKind) rule.Severity {
+// normalizerSeverity is the level of a failure that no single source owns.
+func normalizerSeverity(config graphConfig) rule.Severity {
   var severity rule.Severity
-  for _, claim := range config.Claims {
-    if claim.Type == kind {
-      severity = max(severity, claim.Level)
-    }
-    for _, reference := range claim.References {
-      if reference.Type == kind {
-        severity = max(severity, reference.Level)
-      }
-    }
+  for _, source := range configuredSwaggerSources(config) {
+    severity = max(severity, swaggerSeverity(config, source))
   }
   return severity
 }

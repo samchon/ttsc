@@ -31,6 +31,7 @@ func TestCoreProblemRulesJudgeTheConstruct(t *testing.T) {
     {"no-ex-assign", "try {} catch (e) { [e = 1] = x; ({ a: e } = y); }", []string{"e", "e"}},
     {"no-ex-assign", "try {} catch (e) { for (e of x) {} for (e in x) {} }", []string{"e", "e"}},
     {"no-ex-assign", "try {} catch ({ a: b, c: [d] }) { a = 1; b = 1; c = 1; d = 1; }", []string{"b", "d"}},
+    {"no-ex-assign", "try {} catch ([, a]) { a = 1; }", []string{"a"}},
     {"no-ex-assign", "try {} catch (e) { const f = () => { e = 1; }; }", []string{"e"}},
     {"no-ex-assign", "try {} catch (e) { { var e = 1; e = 2; } }", []string{"e"}},
     {"no-ex-assign", "try {} catch (e) { e.message = 1; x[e] = 1; } e = 1;", nil},
@@ -48,11 +49,13 @@ func TestCoreProblemRulesJudgeTheConstruct(t *testing.T) {
     {"no-dupe-else-if", "if (/[//]a/.test(s)) {} else if (/[//]b/.test(s)) {}", nil},
     {"no-dupe-else-if", "if (/a/.test(s)) {} else if (/a/.test(s)) {}", []string{"/a/.test(s)"}},
     {"no-dupe-else-if", "if (`${a}//b` === s) {} else if (`${a}//c` === s) {}", nil},
+    {"no-dupe-else-if", "if () {} else if () {}", nil},
     {"no-dupe-else-if", "if (a === b) {} else if (a /* same */ === b) {}", []string{"a /* same */ === b"}},
 
     {"no-misleading-character-class", "f(/[👍]/);", []string{"/[👍]/"}},
     {"no-misleading-character-class", "f(/[\\👍]/);", []string{"/[\\👍]/"}},
     {"no-misleading-character-class", "f(/[\\]👍]/);", []string{"/[\\]👍]/"}},
+    {"no-misleading-character-class", "f(/[A\\p{L}\u0301]/u);", nil},
     {"no-misleading-character-class", "f(/[👍]/u, /[👍]/v, /👍/, /\\[👍/, /[a]👍/);", nil},
     // Two halves of a pair, a combining accent, a skin tone, a flag, a joiner.
     {"no-misleading-character-class", "f(/[\\ud83d\\udc4d]/, /[\\u{d83d}\\u{dc4d}]/u, /[\\u0041\\u0301]/);", []string{"/[\\ud83d\\udc4d]/", "/[\\u{d83d}\\u{dc4d}]/u", "/[\\u0041\\u0301]/"}},
@@ -86,6 +89,9 @@ func TestCoreProblemRulesJudgeTheConstruct(t *testing.T) {
     {"no-async-promise-executor", "new Promise((async () => {}));", []string{"async () => {}"}},
     {"no-async-promise-executor", "new Promise(async function () {});", []string{"async function () {}"}},
     {"no-async-promise-executor", "new Promise(() => async () => {}); new Other(async () => {}); new Promise();", nil},
+
+    {"no-extra-boolean-cast", "if (Boolean?.(a)) {} if (Boolean(...a)) {} if (Boolean(a, b)) {}", []string{"Boolean(...a)", "Boolean(a, b)"}},
+    {"no-unsafe-negation", "f(-a in b, (!a) in b, !a in b);", []string{"!a in b"}},
 
     {"no-multi-str", "f('a\\\nb');", []string{"'a\\\nb'"}},
     {"no-multi-str", "f('a\\\r\nb');", []string{"'a\\\r\nb'"}},

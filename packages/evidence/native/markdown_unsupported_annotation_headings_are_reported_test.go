@@ -54,7 +54,7 @@ func TestMarkdownUnsupportedAnnotationHeadingsAreReported(t *testing.T) {
   // runProseTagRule prefixes four lines: the plan heading, a blank line, the
   // real citation and a blank line.
   for _, line := range []int{5, 7, 9, 11, 13, 21} {
-    assertReportedAmong(t, messages, "Unreadable @evidence at docs/claim/plan.md:"+decimal(line)+": a Markdown declaration is read from an HTML comment or from an H2, H3 or H4 heading of the document itself")
+    assertProblemContains(t, messages, "Unreadable @evidence at docs/claim/plan.md:"+decimal(line)+": a Markdown declaration is read from an HTML comment or from an H2, H3 or H4 heading of the document itself")
   }
   reports := 0
   for _, message := range messages {

@@ -20,16 +20,17 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    after the recent window instead of a day later. An entry whose removal is
  *    refused does not save the next one. Date entries without a use record by
  *    their binary, or by their directory when there is none.
- * 3. Leave coordination directories to their own rules, however old they are. Name
- *    an entry in use that lies outside the cache or is a link: the pass removes
- *    nothing and records no pass.
+ * 3. Leave coordination directories to their own rules, though the cache may hold
+ *    nothing. Name an entry in use that lies outside the cache or is a link:
+ *    the pass removes nothing and records no pass.
  * 4. Publish binaries within a day of a pass: the entries are read again only once
  *    the sum passes the limit or its record is damaged, and the binary just
  *    published stays, though it is the oldest (samchon/ttsc#2794). Cut, empty
- *    or link the record, move the marker as another ttsc version does, or name
- *    an entry that is gone: the size is unknown and the entries are read.
- *    Nothing is written through the link. Let another build publish and pass
- *    while a pass runs: the next sum holds its binary, and no binary twice.
+ *    or link the record, or move the marker as another ttsc version does: the
+ *    size is unknown and the entries are read. Nothing is written through the
+ *    link. Name an entry that is gone: the pass begins and ends before any
+ *    lock. Let another build publish and pass while a pass runs: the next sum
+ *    holds its binary, and no binary twice.
  *
  * @evidence contracts/testing.md#behavioral-verification The shipped collector runs over real directories; the surviving names and the recorded pass time are compared.
  * @evidence contracts/testing.md#independent-expectations Entry sizes and ages are authored in bytes and milliseconds, and the survivors follow from the documented limit, target and recent window by hand.
@@ -148,12 +149,22 @@ export function test_pruneplugincacheroot_evicts_by_size_and_last_use(): void {
   ]);
 
   // 3. Coordination directories are no binaries.
-  const coordination = ["gone.lock", "gone.lock.v2", "gone.lock.other"].map(
-    (name) => directory("locks", name),
-  );
-  for (const location of coordination) date(location, 31 * day);
+  const coordination = (
+    [
+      ["gone.lock", 29 * day],
+      ["gone.lock.v2", 29 * day],
+      ["gone.lock.other", 31 * day],
+    ] as const
+  ).map(([name, age]) => {
+    const location = directory("locks", name);
+    date(location, age);
+    return location;
+  });
   prune("locks", { maxBytes: 0, targetBytes: 0 });
-  assert.deepEqual(coordination.map(fs.existsSync), [true, true, true]);
+  assert.deepEqual(
+    coordination.map((location) => fs.existsSync(location)),
+    [true, true, true],
+  );
 
   // An entry in use that this cache does not hold.
   const outside = directory("elsewhere", "entry");
@@ -192,7 +203,7 @@ export function test_pruneplugincacheroot_evicts_by_size_and_last_use(): void {
   const publish = (name: string, size: number, age: number): string[] =>
     count("grown", seed("grown", name, size, age));
   const counted = ["resolve"];
-  const collected = ["resolve", "snapshot"];
+  const collected = ["resolve", "snapshot", "locks"];
   assert.deepEqual(publish("first", 30, 9 * minute), collected, "no pass yet");
   assert.deepEqual(publish("second", 30, 8 * minute), counted);
   assert.deepEqual(publish("third", 40, 7 * minute), counted, "the limit");
@@ -230,22 +241,21 @@ export function test_pruneplugincacheroot_evicts_by_size_and_last_use(): void {
     assert.deepEqual(count(cache, seed(cache, "four", 20, 0)), counted, cache);
     if (held !== false) assert.equal(fs.readFileSync(outer, "utf8"), held);
   }
+  // The entry the caller protects has no real path, so the pass ends there. It
+  // deletes nothing and comes to no lock.
   assert.deepEqual(
     count("cut", path.join(root, "cut", "gone")),
-    collected,
+    ["resolve", "snapshot"],
     "an entry that cannot be read",
   );
 
   // Another build publishes and passes after this pass read the entries.
   const first = seed("busy", "first", 40, 9 * minute);
-  fs.mkdirSync(path.join(root, "busy", "gone.lock.v3", "retired"), {
-    recursive: true,
-  });
   let meanwhile: string[] = [];
   count("busy", first, {
-    acquireRoot: () => {
-      meanwhile = count("busy", seed("busy", "second", 30, 8 * minute));
-      return null;
+    onWork: (kind) => {
+      if (kind === "locks")
+        meanwhile = count("busy", seed("busy", "second", 30, 8 * minute));
     },
   });
   assert.deepEqual(meanwhile, collected);

@@ -21,7 +21,7 @@ import (
 //
 // @evidence contracts/testing.md#behavioral-verification Engine compares every original exact target/message across indexed, numeric, string, BigInt, overflow, prefix and Program-length selectors.
 // @evidence contracts/testing.md#independent-expectations Hand-authored constants follow canonical indexed paths, UTF-16 length and JavaScript Number/BigInt coercion contracts; expected ranges and messages are independent of selector evaluation.
-// @evidence contracts/testing.md#distinguishing-cases Canonical index versus 01, exact/inexact large values, separator-invalid coercion strings, Infinity, prefix versus postfix and full body length preserve every original positive/empty selector outcome.
+// @evidence contracts/testing.md#distinguishing-cases Canonical index versus 01, exact/inexact large values, a valid hexadecimal string beside the invalid ones over the same literal, Infinity, prefix versus postfix and full body length preserve every original positive/empty selector outcome.
 // @evidence contracts/testing.md#execution-ownership TestNoRestrictedSyntaxMatchesIndexedPathsLiteralTypesAndPrefix is selected in the shared Go unit population. It calls runNoRestrictedSyntax through the owning Engine, retaining every original source/selector/options/target/message and the entry ownership of its in-source variants. No installed consumer, native artifact build or real product host runs.
 func TestNoRestrictedSyntaxMatchesIndexedPathsLiteralTypesAndPrefix(t *testing.T) {
   source := `declare function choose(first: string, second: number): void;
@@ -126,6 +126,14 @@ choose("x", count);
     source,
     json.RawMessage(`"`+tinyStringSelector+`"`),
     noRestrictedSyntaxExpectation{target: "0.000001", message: noRestrictedDefaultMessage(tinyStringSelector)},
+  )
+  // The invalid strings after it differ from this one in their spelling alone.
+  hexadecimalStringSelector := `NumericLiteral[raw='0.000001'][value<'0x10']`
+  runNoRestrictedSyntax(
+    t,
+    source,
+    json.RawMessage(`"`+hexadecimalStringSelector+`"`),
+    noRestrictedSyntaxExpectation{target: "0.000001", message: noRestrictedDefaultMessage(hexadecimalStringSelector)},
   )
   runNoRestrictedSyntax(
     t,

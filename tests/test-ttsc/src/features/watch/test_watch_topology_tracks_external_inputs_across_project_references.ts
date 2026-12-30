@@ -2,17 +2,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
-import { type WatchInputChange } from "../../../../../packages/ttsc/src/launcher/internal/watch/WatchInputChange";
-import { WatchTopology } from "../../../../../packages/ttsc/src/launcher/internal/watch/WatchTopology";
-import { watchDirectoryThroughFsWatch } from "../../../../../packages/ttsc/src/launcher/internal/watch/watchDirectoryThroughFsWatch";
-import {
-  type IRecordedWatcher,
-  deliverWatchEvent,
-  recordWatchers,
-} from "../../../../utils/src/RecordedWatchers";
 import { TestProject } from "../../../../utils/src/TestProject";
-
-const subscriptions = new WeakMap<WatchTopology, readonly IRecordedWatcher[]>();
+import { AuthoredTopology } from "../../internal/AuthoredTopology";
 
 /**
  * Verifies per-reference products and manually declared external project
@@ -63,127 +54,21 @@ export const test_watch_topology_tracks_external_inputs_across_project_reference
     );
     fs.mkdirSync(path.join(referenced, "api"), { recursive: true });
 
-    const { openDirectoryWatch, openFileWatch, watchers } = recordWatchers(
-      watchDirectoryThroughFsWatch,
-    );
-    const changes: WatchInputChange[] = [];
-    const topology = new WatchTopology(
-      {
-        cwd: root,
-        files: [],
-        projectRoot: root,
-        tsconfig: path.join(root, "tsconfig.json"),
-      },
-      {
-        onError: (location, error) => {
-          throw new Error(`watch error on ${location}`, { cause: error });
-        },
-        onInputChange: (change) => changes.push(change),
-        onTopologyChange: () => {},
-      },
-      openDirectoryWatch,
-      openFileWatch,
-      fs.readdirSync,
-      (project) => {
-        if (project.root === root) return [];
-        assert.equal(project.root, referenced);
-        return [path.join(referenced, "src", "index.ts")];
-      },
-    );
-    subscriptions.set(topology, watchers);
+    const watch = new AuthoredTopology(root, (project) => {
+      if (project.root === root) return [];
+      assert.equal(project.root, referenced);
+      return [path.join(referenced, "src", "index.ts")];
+    });
+    const api = path.join(referenced, "api");
+    const spec = path.join(external, "docs", "spec.md");
     try {
-      topology.refresh(false);
-      topology.setProjectInputs({
-        root,
-        files: [path.join(external, "docs", "spec.md")],
-        globs: [path.join(referenced, "api", "**", "*.json")],
-      });
-
-      fs.writeFileSync(path.join(referenced, "api", "state.json"), "{}\n");
-      notify(topology, path.join(referenced, "api", "state.json"), false);
-      await quiet(topology, changes);
-
-      fs.mkdirSync(path.join(external, "docs"), { recursive: true });
-      let previous = projectChanges(changes);
-      fs.writeFileSync(
-        path.join(external, "docs", "spec.md"),
-        "# External\n",
-        "utf8",
-      );
-      notify(topology, path.join(external, "docs", "spec.md"));
-      await nextProjectChange(topology, changes, previous);
-
-      previous = projectChanges(changes);
-      fs.writeFileSync(
-        path.join(referenced, "api", "openapi.json"),
-        "{}\n",
-        "utf8",
-      );
-      notify(topology, path.join(referenced, "api", "openapi.json"));
-      await nextProjectChange(topology, changes, previous);
+      watch.topology.refresh(false);
+      watch.declare([spec], [path.join(api, "**", "*.json")]);
+      await watch.edit(path.join(api, "state.json"), "{}\n", true);
+      assert.deepEqual(watch.changes, []);
+      await watch.editInput(spec, "# External\n");
+      await watch.editInput(path.join(api, "openapi.json"), "{}\n");
     } finally {
-      topology.close();
-      assert.ok(watchers.every((watcher) => watcher.active === false));
+      watch.close();
     }
   };
-
-function projectChanges(changes: readonly WatchInputChange[]): number {
-  return changes.filter((change) => change.kind === "project").length;
-}
-
-async function nextProjectChange(
-  topology: WatchTopology,
-  changes: readonly WatchInputChange[],
-  previous: number,
-): Promise<void> {
-  await topology.whenIdle();
-  assert.ok(
-    projectChanges(changes) > previous,
-    `expected a project change after ${previous}`,
-  );
-}
-
-async function quiet(
-  topology: WatchTopology,
-  changes: readonly WatchInputChange[],
-): Promise<void> {
-  const count = changes.length;
-  await topology.whenIdle();
-  assert.equal(changes.length, count, JSON.stringify(changes.slice(count)));
-  assert.deepEqual(changes, []);
-}
-
-function notify(
-  topology: WatchTopology,
-  changed: string,
-  requireSubscription = true,
-): void {
-  const watchers = subscriptions.get(topology);
-  assert.ok(watchers);
-  let entry = TestProject.physicalPath(changed);
-  while (
-    !watchers.some((watcher) => {
-      if (!watcher.active) return false;
-      const relative = path.relative(watcher.location, entry);
-      return (
-        relative === "" ||
-        relative === path.basename(entry) ||
-        (watcher.recursive &&
-          !relative.startsWith("..") &&
-          !path.isAbsolute(relative))
-      );
-    })
-  ) {
-    const parent = path.dirname(entry);
-    if (parent === entry) {
-      assert.equal(
-        requireSubscription,
-        false,
-        `no subscription covers ${changed}`,
-      );
-      return;
-    }
-    entry = parent;
-  }
-  deliverWatchEvent(watchers, entry, "rename");
-}

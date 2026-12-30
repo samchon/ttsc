@@ -1,44 +1,49 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
-import http from "node:http";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
+import { TestFailureLedger } from "../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../utils/src/TestProject";
 
 /**
- * Verifies Swagger URL scheme case and local source identity through the real
- * loader.
+ * Verifies Swagger URL scheme case and local source identity through the
+ * loader's transport and filesystem boundaries.
  *
  * Native configuration preserves the author's URL spelling. The Node bridge
  * must fetch that spelling without mistaking a case variant for a file, while
  * local paths retain their bytes, root and content-cache digest.
  *
- * 1. Share one real loopback server and local document across source spellings.
- * 2. Check remote identities, local byte digests and independently authored
- *    operations.
- * 3. Exercise malformed, unsupported, HTTP, TLS and missing-file failures and
- *    recovery.
+ * 1. Supply an in-memory transport and local document across source spellings.
+ * 2. Check remote identities, fetch deduplication, local byte digests and
+ *    independently authored operations.
+ * 3. Exercise malformed, unsupported, HTTP 503, transport failure and missing-file
+ *    failures and recovery.
  *
- * @evidence contracts/testing.md#behavioral-verification Calls the authored source loadSwaggerOperations API with lower, upper and mixed HTTP schemes; checks literal POST:/Members, exact source spelling, empty remote digest, independent local SHA256, HTTP503 then recovery and real TLS/connection failure. Local relative, ancestor and native absolute paths remain readable while file/FTP URLs and malformed URLs remain problems.
- * @evidence contracts/testing.md#independent-expectations Literal operation/path and server request paths derive from the authored OpenAPI document; local SHA256 covers the authored raw bytes independently of loader output. Scheme equivalence follows URL protocol semantics, while unchanged source identity and error ownership are checked directly. This case exercises source API transport, not native address-cache residency or installed packaging.
- * @evidence contracts/testing.md#distinguishing-cases Three scheme spellings preserve case-sensitive path/query bytes; an HTTPS request to the HTTP-only server must fail without downgrade. Local aliases contrast with unsupported protocols, malformed URLs, directories, missing files and invalid JSON; repaired bytes and a recovered HTTP response succeed after actual failures.
- * @evidence contracts/testing.md#execution-ownership The matching features export is discovered by test-evidence src/index.ts and selected by tests/test-evidence/evidence.config.json. It imports the owning source API and exercises Node HTTP/fetch/filesystem connections without installing a consumer, building Go or starting a compiler host.
+ * @evidence contracts/testing.md#behavioral-verification Calls the authored loadSwaggerOperations API with an injected in-memory transport across lower, upper and mixed HTTP/HTTPS schemes; checks literal POST:/Members, exact source spelling, single deduplicated fetch per canonical URL, empty remote digest, independent local SHA256, HTTP 503 then recovery and transport rejection. Local relative, ancestor and native absolute paths remain readable while file/FTP URLs, malformed URLs, directories, missing files and invalid YAML remain problems.
+ * @evidence contracts/testing.md#independent-expectations Literal operation/path and requested URLs derive from the authored OpenAPI document; local SHA256 covers the authored raw bytes independently of loader output. Scheme equivalence follows URL protocol semantics, while unchanged source identity and error ownership are checked directly. This case exercises source API boundaries without opening sockets or installing consumers.
+ * @evidence contracts/testing.md#distinguishing-cases Three HTTP scheme spellings share one canonical URL and trigger one fetch with case-sensitive path/query bytes; HTTPS spellings reach the transport with their https scheme and propagate rejection without downgrade or caching. Local aliases contrast with unsupported protocols, malformed URLs, directories, missing files and invalid YAML; repaired bytes and a recovered HTTP response succeed after failures.
+ * @evidence contracts/testing.md#execution-ownership The matching features export is discovered by test-evidence src/index.ts and selected by tests/test-evidence/evidence.config.json. It imports the owning source API and passes an in-memory transport over one temporary directory removed in finally, with no server, socket, consumer install, Go build or compiler host.
  */
 export async function test_evidence_swagger_loader_preserves_url_scheme_and_local_source_boundaries(): Promise<void> {
-  // Load the authored API at runtime without adding package sources to this
-  // test project's compiler root. The package owns their separate type check.
+  interface ITransport {
+    fetch(source: string, init: { signal: AbortSignal }): Promise<Response>;
+    deadline(milliseconds: number): AbortSignal;
+  }
   const { loadSwaggerOperations } = (await import(
     new URL(
       "../../../../packages/evidence/src/internal/loadSwaggerOperations.ts",
       import.meta.url,
     ).href
   )) as {
-    loadSwaggerOperations(request: {
-      root: string;
-      sources: string[];
-    }): Promise<{
+    loadSwaggerOperations(
+      request: {
+        root: string;
+        sources: string[];
+      },
+      transport: ITransport,
+    ): Promise<{
       documents: Array<{
         source: string;
         digest: string;
@@ -47,14 +52,8 @@ export async function test_evidence_swagger_loader_preserves_url_scheme_and_loca
       problems: Array<{ source: string; digest: string; message: string }>;
     }>;
   };
-  const failures: unknown[] = [];
-  const check = (run: () => void): void => {
-    try {
-      run();
-    } catch (error) {
-      failures.push(error);
-    }
-  };
+  const failures = new TestFailureLedger();
+  const check = failures.capture.bind(failures);
   const root = TestProject.tmpdir("evidence-swagger-source-");
   const project = path.join(root, "project");
   const bytes =
@@ -67,24 +66,31 @@ export async function test_evidence_swagger_loader_preserves_url_scheme_and_loca
     }) + "\n";
   const local = path.join(project, "Contract.JSON");
   const outside = path.join(root, "Contract.JSON");
-  const requests: string[] = [];
+  const requested: string[] = [];
   let status = 200;
-  const server = http.createServer((request, response) => {
-    requests.push(request.url ?? "");
-    response.writeHead(status, {
-      "content-type": "application/json",
-      connection: "close",
-    });
-    response.end(status === 200 ? bytes : "unavailable");
-  });
-  // Invalid TLS bytes are an actual transport failure, not an HTTP request.
-  server.on("clientError", (_error, socket) => socket.destroy());
-  let port: number | undefined;
+  let failure: Error | undefined;
+  const transport: ITransport = {
+    deadline: () => new AbortController().signal,
+    fetch: async (source) => {
+      requested.push(source);
+      if (failure !== undefined) throw failure;
+      if (new URL(source).protocol === "https:")
+        throw new TypeError("fetch failed");
+      return new Response(status === 200 ? bytes : "unavailable", {
+        status,
+        statusText: status === 200 ? "OK" : "Service Unavailable",
+        headers: { "content-type": "application/json" },
+      });
+    },
+  };
   const inspect = async (
     sources: string[],
     expected: "remote" | "local" | "problem",
   ) => {
-    const result = await loadSwaggerOperations({ root: project, sources });
+    const result = await loadSwaggerOperations(
+      { root: project, sources },
+      transport,
+    );
     for (const source of sources) {
       const document = result.documents.find(
         (value) => value.source === source,
@@ -135,39 +141,40 @@ export async function test_evidence_swagger_loader_preserves_url_scheme_and_loca
     fs.mkdirSync(project);
     fs.writeFileSync(local, bytes);
     fs.writeFileSync(outside, bytes);
-    await new Promise<void>((resolve, reject) => {
-      server.once("error", reject);
-      server.listen(0, "127.0.0.1", resolve);
-    });
-    const address = server.address();
-    assert.ok(address && typeof address !== "string");
-    port = address.port;
-    const suffix = "://127.0.0.1:" + port + "/OpenAPI.JSON?Revision=1";
+    const suffix = "://example.invalid/OpenAPI.JSON?Revision=1";
     await inspect(
       ["http", "HTTP", "hTtP"].map((scheme) => scheme + suffix),
       "remote",
     );
     check(() =>
       assert.deepEqual(
-        requests,
-        ["/OpenAPI.JSON?Revision=1"],
+        requested,
+        ["http" + suffix],
         "All scheme spellings name one document, which is fetched once with its path and query unchanged.",
       ),
     );
     await inspect(["Contract.JSON", "../Contract.JSON", local], "local");
+    const fetchesBeforeRefused = requested.length;
     const refused = await inspect(
       [
         pathToFileURL(local).href,
-        "ftp://127.0.0.1/document.json",
+        "ftp://example.invalid/document.json",
         "HTTP://[",
         "missing.json",
         ".",
       ],
       "problem",
     );
+    check(() =>
+      assert.equal(
+        requested.length,
+        fetchesBeforeRefused,
+        "Unsupported protocols, malformed URLs and local failures must not reach transport.",
+      ),
+    );
     for (const source of [
       pathToFileURL(local).href,
-      "ftp://127.0.0.1/document.json",
+      "ftp://example.invalid/document.json",
     ]) {
       check(() =>
         assert.ok(
@@ -196,57 +203,46 @@ export async function test_evidence_swagger_loader_preserves_url_scheme_and_loca
     check(() => assert.equal(unavailable.problems[0]?.digest, ""));
     status = 200;
     await inspect(["hTtP" + suffix], "remote");
+    const fetchesBeforeTls = requested.length;
     const tls = await inspect(
       ["https", "HTTPS", "hTtPs"].map((scheme) => scheme + suffix),
       "problem",
+    );
+    check(() =>
+      assert.deepEqual(
+        requested.slice(fetchesBeforeTls),
+        ["https" + suffix],
+        "HTTPS scheme variants deduplicate to one https transport request without downgrading to http.",
+      ),
     );
     for (const problem of tls.problems) {
       check(() =>
         assert.equal(
           problem.message,
           "fetch failed",
-          "HTTPS must reach TLS and fail against the HTTP-only server, without protocol rejection or downgrade.",
+          "HTTPS transport rejection must remain attributed to each original spelling.",
         ),
       );
       check(() => assert.equal(problem.digest, ""));
     }
+    failure = new TypeError("socket ended");
+    const ended = await inspect(["HTTP" + suffix], "problem");
+    check(() =>
+      assert.equal(
+        ended.problems[0]?.message,
+        "socket ended",
+        "A transport failure must remain attributed to its original URL.",
+      ),
+    );
   } catch (error) {
-    failures.push(error);
+    failures.add(error);
   } finally {
-    try {
-      if (server.listening)
-        await new Promise<void>((resolve, reject) =>
-          server.close((error) => (error ? reject(error) : resolve())),
-        );
-      check(() => assert.equal(server.listening, false));
-    } catch (error) {
-      failures.push(error);
-    }
     try {
       fs.rmSync(root, { recursive: true, force: true });
       check(() => assert.equal(fs.existsSync(root), false));
-      console.log("Swagger source boundary cleanup removed: " + root);
     } catch (error) {
-      failures.push(error);
+      failures.add(error);
     }
   }
-  if (port !== undefined) {
-    const stopped = await inspect(
-      ["HTTP://127.0.0.1:" + port + "/OpenAPI.JSON"],
-      "problem",
-    );
-    check(() =>
-      assert.equal(
-        stopped.problems[0]?.message,
-        "fetch failed",
-        "A closed listener must remain a network failure attributed to its original URL.",
-      ),
-    );
-  }
-  if (failures.length === 1) throw failures[0];
-  if (failures.length > 1)
-    throw new AggregateError(
-      failures,
-      "Swagger source boundaries and cleanup failed.",
-    );
+  failures.throwIfFailed("Swagger source boundaries and cleanup failed.");
 }

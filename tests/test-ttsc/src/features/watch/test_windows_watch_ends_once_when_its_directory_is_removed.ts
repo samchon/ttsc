@@ -25,7 +25,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    directory fail: its own error is told.
  * 3. Watch two neighbours. Their parent is watched once, without what lies deeper.
  *    A change of an entry, another name, another case of the name and lost
- *    names end nothing.
+ *    names end nothing. The other case is told to its directory's watch alone.
  * 4. Move one away, and replace the other by a move. Each watch ends once, and the
  *    parent's closes with the last. Watch a file and move its directory away:
  *    its watch ends too.
@@ -137,6 +137,7 @@ export function test_windows_watch_ends_once_when_its_directory_is_removed(): vo
   for (const name of ["other", "LIB", null]) holder.deliver("rename", name);
   assert.equal(active().length, 3);
   assert.deepEqual(errors, []);
+  assert.deepEqual(heard.splice(0), ["LIB"]);
 
   // 4.
   const former = [at(lib), at(src)];

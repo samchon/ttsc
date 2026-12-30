@@ -2,16 +2,16 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { RuntimeTrash } from "../../../internal/RuntimeTrash";
+import { removeLockLeftovers } from "../../../internal/removeLockLeftovers";
 import { systemTempOutsideProject } from "../../../internal/systemTempOutsideProject";
 import { CachePrunePolicy } from "../../../plugin/internal/source/CachePrunePolicy";
 import { SourceBuildCacheLayout } from "../../../plugin/internal/source/SourceBuildCacheLayout";
 import { isCacheCollectionDue } from "../../../plugin/internal/source/isCacheCollectionDue";
 import { removeStagingLeftovers } from "../../../plugin/internal/source/removeStagingLeftovers";
-import { DependencyBuildLockProtocol } from "./DependencyBuildLockProtocol";
 import { ProcessOwnedDirectory } from "./ProcessOwnedDirectory";
-import { collectIdleDependencyBuildLock } from "./collectIdleDependencyBuildLock";
 import { systemRuntimeRunCanChange } from "./systemRuntimeRunCanChange";
 import { systemRuntimeRunTree } from "./systemRuntimeRunTree";
+import { ttsxLock } from "./ttsxLock";
 import { withRuntimeDirectoryLock } from "./withRuntimeDirectoryLock";
 
 /**
@@ -39,7 +39,7 @@ import { withRuntimeDirectoryLock } from "./withRuntimeDirectoryLock";
  * @param now The time of the pass, in milliseconds.
  * @evidence contracts/common.md#principled-implementation The lock every run takes proves the last use, and ownership, native identity and project markers are read again under that lock before the rename.
  * @evidence contracts/common.md#clear-and-simple-design One pass visits the caches of one directory; retirement, ownership and lock recovery keep their owners.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts A live, unknown or foreign run keeps its whole cache, and a lock is removed only by a non-recursive removal that refuses held state.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts A live, unknown or foreign run keeps its whole cache, and a lock is removed only by its owner, which keeps what is held or can still be acted on.
  * @evidence contracts/common.md#meaningful-documentation The prose states why other caches remain, what proves them idle and what an interrupted pass leaves.
  * @evidence contracts/portability.md#os-neutral-implementation Native entries tell directories from links, and a refused rename leaves the cache in place on every platform.
  * @evidence contracts/performance.md#efficient-algorithms A recent marker costs one read. A due pass costs one listing and one metadata read per cache; only an idle one is examined, and its files are deleted by the trash's drain.
@@ -69,12 +69,15 @@ export function collectSystemRuntimeCaches(
       try {
         const cache = path.join(parent, key);
         if (lock === undefined) retireCache(cache, cacheDir, projectRoots, now);
-        else if (!fs.existsSync(cache)) removeLock(`${cache}.lock`, now);
+        else if (isIdle(fs.lstatSync(`${cache}.lock`), now))
+          ttsxLock(`${cache}.lock`).remove(() => !fs.existsSync(cache));
       } catch {
         // Held, refused or removed already.
       }
     }
-    // A pass killed while it wrote the marker below left its staging file.
+    // A killed pass left a lock it moved aside, or the staging file of the
+    // marker below.
+    removeLockLeftovers(parent);
     removeStagingLeftovers(parent);
     SourceBuildCacheLayout.replaceCacheMetadataFile(
       path.join(parent, CachePrunePolicy.GC_MARKER_FILE),
@@ -97,13 +100,9 @@ function retireCache(
   if (!isIdle(locked ?? fs.lstatSync(cache), now)) return;
   if (locked !== undefined) {
     // A holder that cannot be proven dead would be waited for.
-    collectIdleDependencyBuildLock(lock, now);
-    if (
-      fs.existsSync(
-        path.join(lock, DependencyBuildLockProtocol.DEP_BUILD_LOCK_CURRENT_DIR),
-      )
-    )
-      return;
+    const idle = ttsxLock(lock);
+    idle.collect();
+    if (idle.inspect().state !== "released") return;
   }
   const canChange = (directory: string): boolean =>
     systemRuntimeRunCanChange(directory, cache, projectRoots);
@@ -128,18 +127,6 @@ function retireCache(
       systemRuntimeRunCanChange(directory, cacheDir, projectRoots),
     );
   });
-}
-
-/** Remove a lock directory whose cache is gone, once it holds nothing. */
-function removeLock(lock: string, now: number): void {
-  if (!isIdle(fs.lstatSync(lock), now)) return;
-  collectIdleDependencyBuildLock(lock, now);
-  const retired = path.join(
-    lock,
-    DependencyBuildLockProtocol.DEP_BUILD_LOCK_RETIRED_DIR,
-  );
-  if (fs.existsSync(retired)) fs.rmdirSync(retired);
-  fs.rmdirSync(lock);
 }
 
 function isIdle(stats: fs.Stats, now: number): boolean {

@@ -98,10 +98,36 @@ export namespace BoundedMap {
       return;
     }
     map.set(key, value);
-    while (map.size > cap) {
-      const oldest = map.keys().next();
-      if (oldest.done) break;
-      map.delete(oldest.value);
+    for (const oldest of map.keys()) {
+      if (map.size <= cap) break;
+      map.delete(oldest);
+    }
+  }
+
+  /**
+   * Insert `key` into `set` as most-recently-used and evict oldest entries
+   * above `limit`.
+   *
+   * @evidence contracts/common.md#principled-implementation Re-inserts `key` at the newest Set position before evicting oldest entries so active entries survive within `limit`.
+   * @evidence contracts/common.md#clear-and-simple-design Mirrors `BoundedMap.set` for Set-backed memos without duplicating eviction loops across callers.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Enforces the exact supplied cap instead of periodically clearing the whole Set.
+   * @evidence contracts/common.md#meaningful-documentation States recency placement and oldest-first eviction on caller-owned Sets.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation Pure in-memory Set mutation with no native boundary.
+   * @evidence contracts/performance.md#efficient-algorithms Amortized constant work per insertion; evicts only entries exceeding `limit`.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Manages retention order on caller-owned Sets without deciding cache validity.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Strictly bounds `set` to at most `limit > 0 ? Math.floor(limit) : 0` entries.
+   */
+  export function add<K>(set: Set<K>, key: K, limit: number): void {
+    const cap = limit > 0 ? Math.floor(limit) : 0;
+    set.delete(key);
+    if (cap === 0) {
+      set.clear();
+      return;
+    }
+    set.add(key);
+    for (const oldest of set) {
+      if (set.size <= cap) break;
+      set.delete(oldest);
     }
   }
 }

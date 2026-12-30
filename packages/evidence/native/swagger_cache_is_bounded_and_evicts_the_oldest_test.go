@@ -9,10 +9,9 @@ import (
  *
  * A resident host lives for days, and a configuration that rewrites a document
  * under a new digest every cycle would otherwise grow this map without end.
- * Dropping the oldest rather than clearing keeps a project sitting exactly on
- * the limit still hitting.
+ * Only what the last two rounds did not use is dropped, the oldest first.
  *
- *  1. Store one more document than the limit allows.
+ *  1. Store one more document than the limit allows, each in its own round.
  *  2. Assert the first is gone and the last is present.
  *  3. Assert the map never exceeds the limit.
  *  4. Replace one entry more often than the limit, and require its latest
@@ -25,7 +24,9 @@ import (
  */
 func TestSwaggerCacheIsBoundedAndEvictsTheOldest(t *testing.T) {
   cache := newSwaggerCache()
+  cache.rounds = &checkRounds{}
   for index := 0; index <= swaggerCacheLimit; index++ {
+    cache.rounds.begin("project")
     cache.store(
       "digest-"+decimal(index),
       swaggerDocumentOutcome{

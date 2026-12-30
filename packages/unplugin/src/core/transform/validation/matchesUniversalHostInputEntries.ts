@@ -2,14 +2,13 @@ import type { TtscCachedProjectTransform } from "../cache/TtscCachedProjectTrans
 import { resultFilesystem } from "../cache/resultFilesystem";
 import { envelopeDerivation } from "../envelope/envelopeDerivation";
 import { hostInputRealpath } from "../inputs/hostInputRealpath";
-import { inputMetadataEvidence } from "../inputs/inputMetadataEvidence";
-import { inputMetadataSignature } from "../inputs/inputMetadataSignature";
 import { MISSING_INPUT_STATE } from "./MISSING_INPUT_STATE";
 import type { TtscGenerationProof } from "./TtscGenerationProof";
 import type { TtscHostInputValidation } from "./TtscHostInputValidation";
 import { TtscInputLocations } from "./TtscInputLocations";
 import { inputSignatureSlot } from "./inputSignatureSlot";
 import { matchesRecordedInput } from "./matchesRecordedInput";
+import { proveWithMetadataSignature } from "./proveWithMetadataSignature";
 import { trackerProvesInputUnchanged } from "./trackerProvesInputUnchanged";
 
 /**
@@ -55,44 +54,43 @@ export function matchesUniversalHostInputEntries(
     // ended (samchon/ttsc#1967).
     const read = proof?.frontier?.entries;
     if (read?.has(entry.path) === true) continue;
-    const evidence = inputMetadataEvidence(entry.path, filesystem);
-    if (
-      entry.signature !== undefined &&
-      evidence?.signature === entry.signature &&
-      (entry.strict === true || evidence.separable) &&
-      // A link above the entry can be retargeted to the same inode.
-      (entry.realpath === null ||
-        !locations.linked(entry.path, entry.realpath) ||
-        locations.holds(entry.path, entry.realpath))
-    ) {
-      read?.add(entry.path);
-      continue;
-    }
-    if (entry.strict === true) return false;
-    if (hostInputRealpath(entry.path, filesystem) !== entry.realpath)
-      return false;
-    if (!matchesRecordedInput(cached, entry.path)) {
-      return false;
-    }
-    if (entry.readable === false) {
-      const slot = inputSignatureSlot(
-        cached,
-        envelopeDerivation(cached),
-        entry.path,
-      );
-      entry.readable =
-        slot !== undefined && slot.recorded !== MISSING_INPUT_STATE;
-    }
-    if (evidence === undefined) return false;
     // Re-earn the proof under the rules the capture applies: an entry whose
     // recorded state came from reading nothing keeps its content comparison, a
     // write racing the read that just proved it records nothing, and a stamp
     // the filesystem's clock has not provably left records nothing either.
-    const after = inputMetadataSignature(entry.path, filesystem);
-    entry.signature =
-      entry.readable && evidence.separable && after === evidence.signature
-        ? evidence.signature
-        : undefined;
+    const entryProof = proveWithMetadataSignature({
+      allowNonSeparable: entry.strict === true,
+      canEarnSignature: () => entry.readable,
+      file: entry.path,
+      filesystem,
+      // A link above the entry can be retargeted to the same inode.
+      locationHolds: () =>
+        entry.realpath === null ||
+        !locations.linked(entry.path, entry.realpath) ||
+        locations.holds(entry.path, entry.realpath),
+      recordedSignature: entry.signature,
+      replay: () => {
+        if (entry.strict === true) return false;
+        if (hostInputRealpath(entry.path, filesystem) !== entry.realpath)
+          return false;
+        if (!matchesRecordedInput(cached, entry.path)) return false;
+        if (entry.readable === false) {
+          const slot = inputSignatureSlot(
+            cached,
+            envelopeDerivation(cached),
+            entry.path,
+          );
+          entry.readable =
+            slot !== undefined && slot.recorded !== MISSING_INPUT_STATE;
+        }
+        return true;
+      },
+    });
+    if (!entryProof.matched) return false;
+    if (!entryProof.reused) {
+      if (entryProof.before === undefined) return false;
+      entry.signature = entryProof.signature;
+    }
     read?.add(entry.path);
   }
   return true;

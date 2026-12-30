@@ -1,6 +1,7 @@
 package evidence
 
 import (
+  "encoding/json"
   "testing"
 )
 
@@ -17,16 +18,17 @@ import (
  *
  * @evidence contracts/testing.md#behavioral-verification The actual decodeGraphConfig and decoded native model are evaluated; this case asserts the packages misspelling remains an unknown-property failure instead of silently becoming a local reference.
  *
- * @evidence contracts/testing.md#independent-expectations The public property is package, never packages. The authored misspelling must yield an unknown-property diagnostic; this assertion checks refusal rather than the full offered-property list.
+ * @evidence contracts/testing.md#independent-expectations The public property is package, never packages. The authored misspelling must yield an unknown-property diagnostic at its own path; this assertion does not check the offered-property list.
  *
  * @evidence contracts/testing.md#distinguishing-cases The packages misspelling remains an unknown-property failure instead of silently becoming a local reference.
  *
- * @evidence contracts/testing.md#execution-ownership TestEvidenceSemanticConfigurationStillRejectsUnknownReferenceKeys is a Go unit entry in the native test process; it decodes one in-memory JSON reference through the decodeReferenceProblems helper and decodeGraphConfig with no filesystem, package installation, artifact build or product host, and has a single case with no table.
+ * @evidence contracts/testing.md#execution-ownership TestEvidenceSemanticConfigurationStillRejectsUnknownReferenceKeys is a Go unit entry in the native test process; it decodes one in-memory JSON configuration with decodeGraphConfig, with no filesystem, package installation, artifact build or product host, and has a single case with no table.
  */
 func TestEvidenceSemanticConfigurationStillRejectsUnknownReferenceKeys(t *testing.T) {
-  assertProblemContains(
-    t,
-    decodeReferenceProblems(t, `{"type":"typescript","packages":"@org/api"}`),
-    "unknown property",
-  )
+  _, problems := decodeGraphConfig(json.RawMessage(`{"claims":[{
+    "type":"typescript",
+    "files":["src/**"],
+    "reference":{"type":"typescript","packages":"@org/api"}
+  }]}`))
+  assertProblemContains(t, problems, "at claims[0].reference.packages: unknown property")
 }

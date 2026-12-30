@@ -18,9 +18,9 @@ import "testing"
 //     authored character.
 //  3. Move the offsets and ends of a diagnostic around a preamble the same way.
 //
-// @evidence contracts/testing.md#behavioral-verification Over four literal fixtures, authored text is restored, the sampled inside position is rejected, and the sampled after position maps to its literal authored coordinate; the hashbang fixture also checks one unchanged before position. Other coordinates, Unicode cases, and emitted source-map integration are not certified.
+// @evidence contracts/testing.md#behavioral-verification Over five literal fixtures, authored text is restored, the sampled inside position is rejected, and the sampled after position maps to its literal authored coordinate; the hashbang and both BOM fixtures also check one unchanged before position. Other coordinates, Unicode cases, and emitted source-map integration are not certified.
 // @evidence contracts/testing.md#independent-expectations The authored text and the expected line and column of each probe are literals written next to each input, not recomputed by the mapping.
-// @evidence contracts/testing.md#distinguishing-cases A plain file, a CRLF hashbang file, a BOM file and a preamble that does not end a line each place the preamble differently, so a fixed line shift fails all but the plainest case.
+// @evidence contracts/testing.md#distinguishing-cases A plain file, a CRLF hashbang file, a BOM file and a preamble that does not end a line, with and without a BOM, each place the preamble differently, so a fixed line shift fails all but the plainest case.
 // @evidence contracts/testing.md#execution-ownership This Go unit calls ApplySourcePreamble and the private region adapter in-process over literal text and an opaque filename. It creates no native file or compiler Program and starts no consumer or product process; emitted source-map rewriting is not exercised.
 func TestAuthoredRegionMapsPositionsAroundThePreamble(t *testing.T) {
   type position struct{ line, column int }

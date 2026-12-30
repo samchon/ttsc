@@ -12,6 +12,7 @@ import { materializeLSPPluginManifest } from "../../../../../packages/ttsc/src/l
 import { hashHostInputPaths } from "../../../../../packages/ttsc/src/plugin/internal/load/hashHostInputPaths";
 import { realpathHostInputPaths } from "../../../../../packages/ttsc/src/plugin/internal/load/realpathHostInputPaths";
 import { PluginBuildEnvironmentWitness } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginBuildEnvironmentWitness";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -58,15 +59,8 @@ export const test_ttscserver_selection_snapshot_retains_reload_fingerprints =
     fs.writeFileSync(child, "alpha", "utf8");
 
     try {
-      const failures: unknown[] = [];
-      const verify = (name: string, run: () => void): void => {
-        try {
-          run();
-        } catch (cause) {
-          failures.push(new Error(name, { cause }));
-        }
-      };
-      verify(
+      const ledger = new TestFailureLedger();
+      ledger.row(
         "workspace metadata stays separate from descriptor content",
         () => {
           const selector = path.join(root, "workspace-goenv");
@@ -104,7 +98,7 @@ export const test_ttscserver_selection_snapshot_retains_reload_fingerprints =
           assert.equal(captureLSPPluginSelectionInputs(input), undefined);
         },
       );
-      verify("ordinary reload content and topology", () => {
+      ledger.row("ordinary reload content and topology", () => {
         const first = fingerprintInitialLSPProjectInputSnapshot({
           files: [reloadFile],
           globs: [],
@@ -161,7 +155,7 @@ export const test_ttscserver_selection_snapshot_retains_reload_fingerprints =
           createHash("sha256").update("missing\0").digest("hex"),
         ],
       ] as const) {
-        verify(
+        ledger.row(
           `empty or missing directory frame: ${path.basename(directory)}`,
           () => {
             if (directory === existingDirectory) {
@@ -213,7 +207,7 @@ export const test_ttscserver_selection_snapshot_retains_reload_fingerprints =
         );
       }
 
-      verify("native exact-file link retarget", () => {
+      ledger.row("native exact-file link retarget", () => {
         const firstTarget = path.join(root, "first-target.cjs");
         const secondTarget = path.join(root, "second-target.cjs");
         const reloadLink = path.join(root, "reload-link.cjs");
@@ -290,7 +284,7 @@ export const test_ttscserver_selection_snapshot_retains_reload_fingerprints =
         );
       });
 
-      verify("native same-topology directory retarget", () => {
+      ledger.row("native same-topology directory retarget", () => {
         const firstDirectoryTarget = path.join(root, "first-directory-target");
         const secondDirectoryTarget = path.join(
           root,
@@ -328,10 +322,10 @@ export const test_ttscserver_selection_snapshot_retains_reload_fingerprints =
       });
 
       if (process.platform !== "win32") {
-        verifyRawDirectoryIdentity(root, verify);
+        verifyRawDirectoryIdentity(root, ledger);
       }
 
-      verify("native target-byte file framing", () => {
+      ledger.row("native target-byte file framing", () => {
         const unicodeDirectory = path.join(root, "\uD3EC\uD568-target");
         const invalidTarget =
           process.platform === "win32"
@@ -368,7 +362,7 @@ export const test_ttscserver_selection_snapshot_retains_reload_fingerprints =
         assert.equal(rawLinked.reloadFileDigests[invalidLink], expected);
       });
 
-      verify("large manifest transport and disposal", () => {
+      ledger.row("large manifest transport and disposal", () => {
         const largeFiles = Array.from({ length: 8_192 }, (_, index) =>
           path.join(
             root,
@@ -414,90 +408,93 @@ export const test_ttscserver_selection_snapshot_retains_reload_fingerprints =
         assert.equal(fs.existsSync(manifestDirectory), false);
       });
       if (process.platform !== "win32")
-        verify("manifest excludes the physical config directory", () => {
+        ledger.row("manifest excludes the physical config directory", () => {
           verifyManifestConfigBoundary();
         });
-      verify("plugin selection watches every link in the source path", () => {
-        const link = path.join(root, "source-link");
-        const middleName =
-          process.platform === "win32" ? "source-middle" : "source\\middle";
-        const middle = path.join(root, middleName);
-        const physical = path.join(root, "physical-source");
-        const replacement = path.join(root, "replacement-source");
-        const source = path.join(link, "nested", "src");
-        const kind = process.platform === "win32" ? "junction" : "dir";
-        fs.mkdirSync(path.join(physical, "nested", "src"), {
-          recursive: true,
-        });
-        fs.mkdirSync(path.join(replacement, "nested", "src"), {
-          recursive: true,
-        });
-        fs.symlinkSync(physical, middle, kind);
-        fs.symlinkSync(middle, link, kind);
-        try {
-          const descriptorName = "config.cjs";
-          const descriptor = path.join(source, descriptorName);
-          const actualDirectory = path.join(physical, "nested", "src");
-          const actualFile = path.join(actualDirectory, descriptorName);
-          const bytes = "module.exports = {};\n";
-          fs.writeFileSync(actualFile, bytes);
-          const hostInputRealpaths = {
-            [source]: fs.realpathSync.native(source),
-            [descriptor]: fs.realpathSync.native(descriptor),
-          };
-          const input = {
-            deferredHostInputs: [],
-            hostInputHashes: {},
-            hostInputRealpaths,
-            hostInputs: [source, descriptor],
-            pluginSources: {},
-          };
-          const snapshot = captureLSPPluginSelectionInputs(input);
-          assert.ok(snapshot);
-          assert.equal(
-            snapshot.descriptorFiles[actualDirectory]?.[descriptorName],
-            createHash("sha256").update("file\0").update(bytes).digest("hex"),
-          );
-          for (const entry of [link, middle]) {
-            const digest = createHash("sha256")
-              .update("symlink\0")
-              .update(fs.readlinkSync(entry, { encoding: "buffer" }))
-              .update("\0missing\0")
-              .digest("hex");
+      ledger.row(
+        "plugin selection watches every link in the source path",
+        () => {
+          const link = path.join(root, "source-link");
+          const middleName =
+            process.platform === "win32" ? "source-middle" : "source\\middle";
+          const middle = path.join(root, middleName);
+          const physical = path.join(root, "physical-source");
+          const replacement = path.join(root, "replacement-source");
+          const source = path.join(link, "nested", "src");
+          const kind = process.platform === "win32" ? "junction" : "dir";
+          fs.mkdirSync(path.join(physical, "nested", "src"), {
+            recursive: true,
+          });
+          fs.mkdirSync(path.join(replacement, "nested", "src"), {
+            recursive: true,
+          });
+          fs.symlinkSync(physical, middle, kind);
+          fs.symlinkSync(middle, link, kind);
+          try {
+            const descriptorName = "config.cjs";
+            const descriptor = path.join(source, descriptorName);
+            const actualDirectory = path.join(physical, "nested", "src");
+            const actualFile = path.join(actualDirectory, descriptorName);
+            const bytes = "module.exports = {};\n";
+            fs.writeFileSync(actualFile, bytes);
+            const hostInputRealpaths = {
+              [source]: fs.realpathSync.native(source),
+              [descriptor]: fs.realpathSync.native(descriptor),
+            };
+            const input = {
+              deferredHostInputs: [],
+              hostInputHashes: {},
+              hostInputRealpaths,
+              hostInputs: [source, descriptor],
+              pluginSources: {},
+            };
+            const snapshot = captureLSPPluginSelectionInputs(input);
+            assert.ok(snapshot);
             assert.equal(
-              snapshot.descriptorFiles[root]?.[path.basename(entry)],
-              digest,
+              snapshot.descriptorFiles[actualDirectory]?.[descriptorName],
+              createHash("sha256").update("file\0").update(bytes).digest("hex"),
             );
+            for (const entry of [link, middle]) {
+              const digest = createHash("sha256")
+                .update("symlink\0")
+                .update(fs.readlinkSync(entry, { encoding: "buffer" }))
+                .update("\0missing\0")
+                .digest("hex");
+              assert.equal(
+                snapshot.descriptorFiles[root]?.[path.basename(entry)],
+                digest,
+              );
+            }
+            const missing = path.join(source, "later.cjs");
+            const missingInput = {
+              ...input,
+              hostInputs: [missing],
+              hostInputHashes: { [missing]: null },
+              hostInputRealpaths: { [missing]: null },
+            };
+            assert.ok(
+              captureLSPPluginSelectionInputs(missingInput)?.descriptorFiles[
+                root
+              ]?.[middleName],
+            );
+            fs.writeFileSync(
+              path.join(replacement, "nested", "src", "later.cjs"),
+              "module.exports = {};\n",
+            );
+            fs.unlinkSync(middle);
+            fs.symlinkSync(replacement, middle, kind);
+            assert.equal(captureLSPPluginSelectionInputs(input), undefined);
+            assert.equal(
+              captureLSPPluginSelectionInputs(missingInput),
+              undefined,
+            );
+          } finally {
+            fs.unlinkSync(link);
+            fs.unlinkSync(middle);
           }
-          const missing = path.join(source, "later.cjs");
-          const missingInput = {
-            ...input,
-            hostInputs: [missing],
-            hostInputHashes: { [missing]: null },
-            hostInputRealpaths: { [missing]: null },
-          };
-          assert.ok(
-            captureLSPPluginSelectionInputs(missingInput)?.descriptorFiles[
-              root
-            ]?.[middleName],
-          );
-          fs.writeFileSync(
-            path.join(replacement, "nested", "src", "later.cjs"),
-            "module.exports = {};\n",
-          );
-          fs.unlinkSync(middle);
-          fs.symlinkSync(replacement, middle, kind);
-          assert.equal(captureLSPPluginSelectionInputs(input), undefined);
-          assert.equal(
-            captureLSPPluginSelectionInputs(missingInput),
-            undefined,
-          );
-        } finally {
-          fs.unlinkSync(link);
-          fs.unlinkSync(middle);
-        }
-      });
-      verify(
+        },
+      );
+      ledger.row(
         "plugin selection omits the empty basename of a volume-root endpoint",
         () => {
           const alias = path.join(root, "volume-root-alias");
@@ -522,7 +519,7 @@ export const test_ttscserver_selection_snapshot_retains_reload_fingerprints =
           }
         },
       );
-      verify(
+      ledger.row(
         "plugin selection watches a dangling final link's external endpoint",
         () => {
           const directory = path.join(root, "unavailable-descriptor-parent");
@@ -552,11 +549,7 @@ export const test_ttscserver_selection_snapshot_retains_reload_fingerprints =
           }
         },
       );
-      if (failures.length !== 0)
-        throw new AggregateError(
-          failures,
-          "Selection snapshot boundary failures",
-        );
+      ledger.throwIfFailed("Selection snapshot boundary failures");
     } finally {
       fs.rmSync(root, { force: true, recursive: true });
     }
@@ -611,10 +604,10 @@ function verifyManifestConfigBoundary(): void {
 
 function verifyRawDirectoryIdentity(
   root: string,
-  verify: (name: string, run: () => void) => void,
+  ledger: TestFailureLedger,
 ): void {
   const topology = createHash("sha256").update(Buffer.alloc(0)).digest("hex");
-  verify("POSIX backslash directory identity", () => {
+  ledger.row("POSIX backslash directory identity", () => {
     const backslashDirectory = path.join(root, String.raw`back\slash`);
     fs.mkdirSync(backslashDirectory);
     const backslashSnapshot = fingerprintInitialLSPProjectInputSnapshot({
@@ -640,7 +633,7 @@ function verifyRawDirectoryIdentity(
     );
   });
 
-  verify("POSIX raw directory identity", () => {
+  ledger.row("POSIX raw directory identity", () => {
     const rawTarget = Buffer.concat([
       Buffer.from(root),
       Buffer.from(path.sep),

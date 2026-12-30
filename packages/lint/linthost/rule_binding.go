@@ -195,6 +195,7 @@ func (b *ruleBinding) context(bound *boundRule) *Context {
     cycleMemo:        lint.cycle,
     astCache:         b.file.entry.astCache,
     external:         &b.pass.external,
+    modules:          lint.modules,
     patterns:         lint.engine.patterns,
   }
   if er.needsChecker {

@@ -20,7 +20,7 @@ export type TtscLintUnicornFilenameCaseName =
  * enforced style or a map of allowed styles. With neither configured, or with
  * every `cases` entry disabled, the rule enforces kebab-case.
  *
- * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/filename-case.md
+ * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/v64.0.0/docs/rules/filename-case.md
  * @evidence contracts/common.md#principled-implementation The exclusive union prevents simultaneous case and cases settings, which the native decoder rejects; shared members describe path selection and extension handling.
  * @evidence contracts/common.md#clear-and-simple-design Shared scanning options are declared once and intersected with the two style-selection alternatives.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Ignore patterns are caller-declared path policies; kebab-case is the rule default rather than a consumer-specific exception.
@@ -70,7 +70,7 @@ export type ITtscLintUnicornFilenameCaseRuleOptions = {
 /**
  * Options for `unicorn/better-regex`.
  *
- * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/better-regex.md
+ * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/v64.0.0/docs/rules/better-regex.md
  * @evidence contracts/common.md#principled-implementation The optional boolean controls range reordering independently of length-reducing regex shorthand transformations.
  * @evidence contracts/common.md#clear-and-simple-design One switch exposes the only configurable transformation policy.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts The switch selects a general regex policy without naming particular expressions or fixtures.
@@ -93,7 +93,7 @@ export interface ITtscLintUnicornBetterRegexRuleOptions {
  * either a positive integer number of spaces or the exact non-empty whitespace
  * string added after the opening template's source-line margin.
  *
- * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/template-indent.md
+ * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/v64.0.0/docs/rules/template-indent.md
  * @evidence contracts/common.md#principled-implementation Selection lists identify template contexts and indentation represents a positive space count or exact whitespace unit; runtime validation rejects invalid units.
  * @evidence contracts/common.md#clear-and-simple-design The four selection lists and indentation unit stay in the owning template rule's option object.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Caller selectors replace documented defaults instead of matching specific consumer templates in production code.
@@ -138,7 +138,7 @@ export type TtscLintUnicornImportStyleModuleStyles =
 /**
  * Options for `unicorn/import-style`.
  *
- * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/import-style.md
+ * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/v64.0.0/docs/rules/import-style.md
  * @evidence contracts/common.md#principled-implementation Independent syntax-kind flags select module references and a per-module style map determines their permitted import forms.
  * @evidence contracts/common.md#clear-and-simple-design Syntax selection, table merging and module entries are separate members of the owning import policy.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Module entries are caller configuration and node-prefixed inheritance follows module policy rather than patches to consumers.
@@ -215,7 +215,7 @@ export type TtscLintUnicornIsolatedFunctionsGlobalPolicy =
  * precedes it; `overrideGlobals` retunes which global names may be read or
  * written inside isolated scopes.
  *
- * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/isolated-functions.md
+ * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/v64.0.0/docs/rules/isolated-functions.md
  * @evidence contracts/common.md#principled-implementation Calls, AST selectors and preceding markers select isolated scopes; per-name policies configure permitted globals within them.
  * @evidence contracts/common.md#clear-and-simple-design Scope selection and global permissions remain separate members in one isolation configuration.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Exceptions are declared global policies rather than mutations of JavaScript globals or hardcoded callers.
@@ -422,7 +422,7 @@ export interface ITtscLintUnicornStringContentPatternOptions {
  * is replaced literally. Recognized foreign-language template tags are exempt
  * even when selected explicitly.
  *
- * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/string-content.md
+ * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/v64.0.0/docs/rules/string-content.md
  * @evidence contracts/common.md#principled-implementation Ordered regex keys and replacement entries determine content substitutions; selector overrides choose the inspected AST nodes.
  * @evidence contracts/common.md#clear-and-simple-design Node selection and the pattern table are separate members and detailed replacement entries have their own type.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts No default patterns invent source-specific replacements; configured entries supply every replacement policy.
@@ -468,7 +468,7 @@ export type TtscLintUnicornNoUnnecessaryPolyfillsTargets =
  * discovery. Unresolvable targets suppress findings rather than establish
  * runtime support.
  *
- * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-unnecessary-polyfills.md
+ * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/v64.0.0/docs/rules/no-unnecessary-polyfills.md
  * @evidence contracts/common.md#principled-implementation An explicit options object requires targets while omission of the entire options value leaves discovery to the runtime resolver.
  * @evidence contracts/common.md#clear-and-simple-design The object owns one baseline and delegates accepted representations to the target union.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Explicit targets or normal config discovery establish runtime support without a consumer-specific browser assumption.
@@ -575,4 +575,24 @@ export interface ITtscLintUnicornTextEncodingIdentifierCaseRuleOptions {
    * @default false
    */
   withDash?: boolean;
+}
+
+/**
+ * Options for `unicorn/no-instanceof-builtins`.
+ *
+ * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/v64.0.0/docs/rules/no-instanceof-builtins.md
+ * @evidence contracts/common.md#principled-implementation The two literals are the lists of built-in constructors that the native decoder recognizes.
+ * @evidence contracts/common.md#clear-and-simple-design One member chooses the one list that the rule leaves open.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts A strategy covers a kind of constructor, without an exception for a name of a consumer.
+ * @evidence contracts/common.md#meaningful-documentation The member says which constructors each value selects, and its default.
+ */
+export interface ITtscLintUnicornNoInstanceofBuiltinsRuleOptions {
+  /**
+   * `"loose"` reports `Array`, `Function` and the wrappers of the primitives.
+   * `"strict"` adds the other built-in constructors, as `Error`, `Map`, `Date`
+   * and the typed arrays.
+   *
+   * @default "loose"
+   */
+  strategy?: "loose" | "strict";
 }

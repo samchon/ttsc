@@ -28,7 +28,7 @@ import (
  */
 func TestAGraphDigestMovesWithEveryFieldAnEvaluationReads(t *testing.T) {
   exempt := map[string]bool{
-    "inventory.Source": true, "inventory.Imports": true, "inventory.Exports": true,
+    "inventory.Source": true, "inventory.Exports": true,
     "inventory.UnitNodes": true, "inventory.UnitContent": true,
     "inventory.SemanticHash": true, "inventory.HasSemanticHash": true,
   }
@@ -68,10 +68,10 @@ func TestAGraphDigestMovesWithEveryFieldAnEvaluationReads(t *testing.T) {
     severity rule.Severity
     options  string
     before   graphDiagnostics
-    kinds    [4]maps
+    kinds    graphInventories
   }
   digest := func(k key) [32]byte {
-    return graphEvaluationDigest(k.root, k.severity, json.RawMessage(k.options), k.before, k.kinds[0], k.kinds[1], k.kinds[2], k.kinds[3])
+    return graphEvaluationDigest(k.root, k.severity, json.RawMessage(k.options), k.before, k.kinds)
   }
   start := func() key {
     return key{root: "/root", severity: rule.SeverityError, options: "{}", before: graphDiagnostics{{Message: "m", Severity: rule.SeverityWarn}}}
@@ -84,14 +84,14 @@ func TestAGraphDigestMovesWithEveryFieldAnEvaluationReads(t *testing.T) {
     "diagnostic message": func(k *key) { k.before[0].Message = "n" },
     "diagnostic level":   func(k *key) { k.before[0].Severity = rule.SeverityError },
     "no diagnostic":      func(k *key) { k.before = nil },
-    "typescript":         func(k *key) { k.kinds[0] = maps{"a": fresh()} },
-    "markdown":           func(k *key) { k.kinds[1] = maps{"a": fresh()} },
-    "prisma":             func(k *key) { k.kinds[2] = maps{"a": fresh()} },
-    "swagger":            func(k *key) { k.kinds[3] = maps{"a": fresh()} },
-    "another path":       func(k *key) { k.kinds[1] = maps{"b": fresh()} },
-    "an empty entry":     func(k *key) { k.kinds[1] = maps{"a": nil} },
+    "typescript":         func(k *key) { k.kinds.TypeScript = maps{"a": fresh()} },
+    "markdown":           func(k *key) { k.kinds.Markdown = maps{"a": fresh()} },
+    "prisma":             func(k *key) { k.kinds.Prisma = maps{"a": fresh()} },
+    "swagger":            func(k *key) { k.kinds.Swagger = maps{"a": fresh()} },
+    "another path":       func(k *key) { k.kinds.Markdown = maps{"b": fresh()} },
+    "an empty entry":     func(k *key) { k.kinds.Markdown = maps{"a": nil} },
     "a published digest": func(k *key) {
-      k.kinds[1] = maps{"a": {HasSemanticHash: true, SemanticHash: [32]byte{1}}}
+      k.kinds.Markdown = maps{"a": {HasSemanticHash: true, SemanticHash: [32]byte{1}}}
     },
   } {
     k := start()

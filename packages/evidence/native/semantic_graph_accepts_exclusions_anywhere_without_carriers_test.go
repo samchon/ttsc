@@ -25,24 +25,15 @@ func TestEvidenceSemanticGraphAcceptsExclusionsAnywhereWithoutCarriers(t *testin
     "src/service.ts": "/** @evidence docs/spec.md#implemented Implements the section. */\nexport function implement(): void {}\n\n/** @evidenceExclude docs/spec.md#deferred No carrier is declared, so any host may hold this. */\nexport function deferOperation(): void {}\n",
   }
   messages := runIndexRule(t, files, "{\"claims\":[{\"name\":\"operations\",\"type\":\"typescript\",\"files\":[\"src/**/*.ts\"],\"symbol\":\"function\",\"reference\":{\"type\":\"markdown\",\"files\":[\"docs/spec.md\"],\"symbol\":\"h2\"}}]}")
-  output := strings.Join(messages, "\n")
-  if len(messages) != 0 {
-    t.Fatalf("unexpected findings: %s", output)
-  }
-  if strings.Contains(output, "Misplaced @evidenceExclude") {
-    t.Fatalf("unexpected %q in %s", "Misplaced @evidenceExclude", output)
-  }
-  if strings.Contains(output, "Missing acknowledgement") {
-    t.Fatalf("unexpected %q in %s", "Missing acknowledgement", output)
-  }
+  assertNoProblems(t, messages)
   withoutExclusion := make(map[string]string, len(files))
   for name, content := range files {
     withoutExclusion[name] = content
   }
   withoutExclusion["src/service.ts"] = strings.Replace(files["src/service.ts"], "/** @evidenceExclude docs/spec.md#deferred No carrier is declared, so any host may hold this. */\n", "", 1)
-  rejected := strings.Join(runIndexRule(t, withoutExclusion, "{\"claims\":[{\"name\":\"operations\",\"type\":\"typescript\",\"files\":[\"src/**/*.ts\"],\"symbol\":\"function\",\"reference\":{\"type\":\"markdown\",\"files\":[\"docs/spec.md\"],\"symbol\":\"h2\"}}]}"), "\n")
-  if !strings.Contains(rejected, "Missing acknowledgement for 'docs/spec.md#deferred'") {
-    t.Fatalf("removing only the accepted exclusion must expose its obligation: %s", rejected)
+  rejected := runIndexRule(t, withoutExclusion, "{\"claims\":[{\"name\":\"operations\",\"type\":\"typescript\",\"files\":[\"src/**/*.ts\"],\"symbol\":\"function\",\"reference\":{\"type\":\"markdown\",\"files\":[\"docs/spec.md\"],\"symbol\":\"h2\"}}]}")
+  if len(rejected) != 1 || !strings.Contains(rejected[0], "Missing acknowledgement for 'docs/spec.md#deferred'") {
+    t.Fatalf("removing only the accepted exclusion must expose exactly its obligation, got %d: %v", len(rejected), rejected)
   }
 
 }

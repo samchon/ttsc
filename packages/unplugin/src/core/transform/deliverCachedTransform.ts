@@ -1,3 +1,4 @@
+import { GenerationAuthority } from "./cache/GenerationAuthority";
 import type { TtscCachedProjectTransform } from "./cache/TtscCachedProjectTransform";
 import type { TtscTransformCache } from "./cache/TtscTransformCache";
 import { evictGeneration } from "./cache/evictGeneration";
@@ -70,7 +71,7 @@ export function deliverCachedTransform(props: {
       epoch,
       hooks,
     );
-    if (cached.snapshotDeliveryOnly === true) hooks?.markVolatile?.();
+    if (GenerationAuthority.isSnapshotOnly(cached)) hooks?.markVolatile?.();
     reportSuccessDiagnostics(cached, epoch, hooks?.notice);
     let output;
     try {
@@ -99,10 +100,7 @@ export function deliverCachedTransform(props: {
     notifyVolatileDelivery(hooks, cached, file);
     return createTransformResult(file, source, output);
   } catch (error) {
-    if (
-      cached.freshDeliveryOnly === true ||
-      cached.snapshotDeliveryOnly === true
-    )
+    if (GenerationAuthority.isTransientDelivery(cached))
       evictGeneration(cache, key, generation);
     throw error;
   }

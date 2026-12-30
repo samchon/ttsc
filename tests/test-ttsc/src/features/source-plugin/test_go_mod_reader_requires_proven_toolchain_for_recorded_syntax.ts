@@ -15,6 +15,8 @@ import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
  * 2. Restore the version and require one parse followed by a cache hit.
  * 3. Change SDK defaults and omit the version again with the record present.
  * 4. Replace the launcher during an unproved parse and require rejection.
+ * 5. Name an absent settings file: the parse is recorded. Name a settings file, or
+ *    a selected tool, whose bytes cannot be read: every reading parses.
  *
  * @evidence contracts/testing.md#behavioral-verification Fresh stores and readers return the authored module and expose every requested Go command.
  * @evidence contracts/testing.md#independent-expectations A mod command establishes a fresh parse. The same SDK and manifest qualify for reuse only after dispatch is known.
@@ -78,4 +80,54 @@ export function test_go_mod_reader_requires_proven_toolchain_for_recorded_syntax
   assert.equal(read(), true, "unproved toolchain consumed a qualified parse");
   replaceLauncher = true;
   assert.throws(read, /Go tool or environment changed while reading/);
+
+  // 5. What decides the parse must have readable bytes, or be absent.
+  const strange = path.join(root, "strange");
+  const toolless = path.join(root, "toolless");
+  const folder = path.join(root, "folder");
+  for (const directory of [
+    path.join(strange, "bin", path.basename(go.binary)),
+    toolless,
+    folder,
+  ])
+    fs.mkdirSync(directory, { recursive: true });
+  AuthoredGoTool.settle();
+  for (const [name, GOENV, selected, recorded] of [
+    ["an absent settings file", path.join(root, "absent"), go.sdk, true],
+    ["a settings folder", folder, go.sdk, false],
+    ["a selected tool that is a folder", "off", strange, false],
+    ["no selected tool", "off", toolless, false],
+  ] as const) {
+    go.reply = ({ args }) =>
+      args[0] === "env" && args.includes("GOROOT")
+        ? {
+            stdout: JSON.stringify({
+              GOROOT: selected,
+              GOENV,
+              GOVERSION:
+                selected === go.sdk ? go.defaults.GOVERSION : "go1.28.0",
+            }),
+          }
+        : undefined;
+    const parsed = [1, 2].map(() => {
+      const variables = { GOENV, ROW: name };
+      const store = PluginContentIdentities.open({
+        projectRoot: root,
+        cacheDir: path.join(root, "cache"),
+        env: variables,
+      });
+      const { commands, value } = go.record(() =>
+        SourcePluginWorkspace.createGoModReader(
+          go.binary,
+          "unit",
+          variables,
+          undefined,
+          store,
+        ).read(path.join(root, "plugin")),
+      );
+      assert.equal(value.modulePath, "example.com/unit", name);
+      return commands.includes("mod");
+    });
+    assert.deepEqual(parsed, [true, !recorded], name);
+  }
 }

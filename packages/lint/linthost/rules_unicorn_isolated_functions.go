@@ -21,6 +21,7 @@ package linthost
 import (
   "bytes"
   "encoding/json"
+  "errors"
   "fmt"
   "regexp"
   "sort"
@@ -40,13 +41,6 @@ var (
 )
 
 type unicornIsolatedFunctions struct{ optionsRule }
-
-type unicornIsolatedFunctionsRawOptions struct {
-  Functions       json.RawMessage `json:"functions"`
-  Selectors       json.RawMessage `json:"selectors"`
-  Comments        json.RawMessage `json:"comments"`
-  OverrideGlobals json.RawMessage `json:"overrideGlobals"`
-}
 
 // unicornIsolatedFunctionsGlobalPolicy is one normalized overrideGlobals
 // value. Upstream accepts booleans plus the writability strings; `false` and
@@ -226,7 +220,7 @@ func (a *unicornIsolatedFunctionsAnalysis) isolationReason(node *shimast.Node) s
 // `chrome.scripting.executeScript` / `browser.scripting.executeScript`.
 // Parentheses are transparent because ESTree drops them.
 func (a *unicornIsolatedFunctionsAnalysis) callArgumentReason(node *shimast.Node) string {
-  parent := unicornIsolatedFunctionsParent(node)
+  parent := skipParents(node).Parent
   if parent != nil && parent.Kind == shimast.KindCallExpression {
     call := parent.AsCallExpression()
     if call != nil && call.Arguments != nil {
@@ -268,15 +262,12 @@ func (a *unicornIsolatedFunctionsAnalysis) callArgumentReason(node *shimast.Node
 // has any other shape. Optional chaining is accepted, mirroring upstream's
 // unconstrained isMethodCall options.
 func unicornIsolatedFunctionsMethodObjectName(call *shimast.CallExpression, method string) string {
-  if call == nil {
-    return ""
-  }
   callee := stripParens(call.Expression)
   if callee == nil || callee.Kind != shimast.KindPropertyAccessExpression {
     return ""
   }
   access := callee.AsPropertyAccessExpression()
-  if access == nil || identifierText(access.Name()) != method {
+  if identifierText(access.Name()) != method {
     return ""
   }
   return identifierText(stripParens(access.Expression))
@@ -292,12 +283,11 @@ func (a *unicornIsolatedFunctionsAnalysis) executeScriptFuncReason(node *shimast
   case shimast.KindMethodDeclaration:
     property = node
   case shimast.KindFunctionExpression, shimast.KindArrowFunction:
-    parent := unicornIsolatedFunctionsParent(node)
+    parent := skipParents(node).Parent
     if parent == nil || parent.Kind != shimast.KindPropertyAssignment {
       return ""
     }
-    assignment := parent.AsPropertyAssignment()
-    if assignment == nil || stripParens(assignment.Initializer) != node {
+    if stripParens(parent.AsPropertyAssignment().Initializer) != node {
       return ""
     }
     property = parent
@@ -311,12 +301,12 @@ func (a *unicornIsolatedFunctionsAnalysis) executeScriptFuncReason(node *shimast
   if object == nil || object.Kind != shimast.KindObjectLiteralExpression {
     return ""
   }
-  callNode := unicornIsolatedFunctionsParent(object)
+  callNode := skipParents(object).Parent
   if callNode == nil || callNode.Kind != shimast.KindCallExpression {
     return ""
   }
   call := callNode.AsCallExpression()
-  if call == nil || call.Arguments == nil || len(call.Arguments.Nodes) == 0 ||
+  if call.Arguments == nil || len(call.Arguments.Nodes) == 0 ||
     stripParens(call.Arguments.Nodes[0]) != object {
     return ""
   }
@@ -325,7 +315,7 @@ func (a *unicornIsolatedFunctionsAnalysis) executeScriptFuncReason(node *shimast
     return ""
   }
   access := scripting.AsPropertyAccessExpression()
-  if access == nil || identifierText(access.Name()) != "scripting" {
+  if identifierText(access.Name()) != "scripting" {
     return ""
   }
   base := identifierText(stripParens(access.Expression))
@@ -339,31 +329,15 @@ func (a *unicornIsolatedFunctionsAnalysis) executeScriptFuncReason(node *shimast
 // of a non-computed `receiver.method(...)` call without constraining the
 // receiver's shape.
 func unicornIsolatedFunctionsMethodObjectAccess(call *shimast.CallExpression, method string) *shimast.Node {
-  if call == nil {
-    return nil
-  }
   callee := stripParens(call.Expression)
   if callee == nil || callee.Kind != shimast.KindPropertyAccessExpression {
     return nil
   }
   access := callee.AsPropertyAccessExpression()
-  if access == nil || identifierText(access.Name()) != method {
+  if identifierText(access.Name()) != method {
     return nil
   }
   return stripParens(access.Expression)
-}
-
-// unicornIsolatedFunctionsParent returns the ESTree-equivalent parent:
-// TypeScript-Go keeps ParenthesizedExpression nodes that ESLint's tree drops.
-func unicornIsolatedFunctionsParent(node *shimast.Node) *shimast.Node {
-  if node == nil {
-    return nil
-  }
-  parent := node.Parent
-  for parent != nil && parent.Kind == shimast.KindParenthesizedExpression {
-    parent = parent.Parent
-  }
-  return parent
 }
 
 // findIsolationComment mirrors upstream's findComment: take the comment
@@ -395,12 +369,8 @@ func unicornIsolatedFunctionsCommentParent(node *shimast.Node) *shimast.Node {
   if node == nil {
     return nil
   }
-  wrapped := node
-  parent := node.Parent
-  for parent != nil && parent.Kind == shimast.KindParenthesizedExpression {
-    wrapped = parent
-    parent = parent.Parent
-  }
+  wrapped := skipParents(node)
+  parent := wrapped.Parent
   if parent == nil {
     return nil
   }
@@ -410,15 +380,13 @@ func unicornIsolatedFunctionsCommentParent(node *shimast.Node) *shimast.Node {
     shimast.KindVariableStatement:
     return parent
   case shimast.KindExportAssignment:
-    assignment := parent.AsExportAssignment()
     // `export = fn` is TSExportAssignment upstream, which is not in the
     // comment-walk allowlist; only `export default` hops.
-    if assignment != nil && !assignment.IsExportEquals {
+    if !parent.AsExportAssignment().IsExportEquals {
       return parent
     }
   case shimast.KindPropertyAssignment:
-    assignment := parent.AsPropertyAssignment()
-    if assignment != nil && assignment.Initializer == wrapped {
+    if parent.AsPropertyAssignment().Initializer == wrapped {
       return parent
     }
   }
@@ -500,15 +468,9 @@ func (a *unicornIsolatedFunctionsAnalysis) analyzeFunction(function *shimast.Nod
     roots = append(roots, body)
   }
 
-  declarations := make(map[*shimast.Node]struct{})
   writes := make(map[*shimast.Node]struct{})
   for _, root := range roots {
     walkDescendants(root, func(node *shimast.Node) {
-      if node.Kind != shimast.KindShorthandPropertyAssignment {
-        for _, identifier := range noLoopFuncNamedIdentifiers(node.Name()) {
-          declarations[identifier] = struct{}{}
-        }
-      }
       for _, identifier := range writeTargetIdentifiers(node) {
         writes[identifier] = struct{}{}
       }
@@ -516,13 +478,7 @@ func (a *unicornIsolatedFunctionsAnalysis) analyzeFunction(function *shimast.Nod
   }
   for _, root := range roots {
     walkDescendants(root, func(node *shimast.Node) {
-      if node.Kind != shimast.KindIdentifier {
-        return
-      }
-      if _, declaration := declarations[node]; declaration {
-        return
-      }
-      if !unicornIsolatedFunctionsIsReference(node) {
+      if node.Kind != shimast.KindIdentifier || !unicornIsolatedFunctionsIsReference(node) {
         return
       }
       a.checkReference(function, node, reason, writes)
@@ -538,9 +494,6 @@ func (a *unicornIsolatedFunctionsAnalysis) analyzeFunction(function *shimast.Nod
 // reference or type query mirror upstream's TSTypeReference/TSTypeQuery skip;
 // qualified names below them intentionally stay visible, matching upstream.
 func unicornIsolatedFunctionsIsReference(node *shimast.Node) bool {
-  if !isValueReferenceIdentifier(node) {
-    return false
-  }
   // TypeScript-Go models the `this` at the head of a type-query entity name
   // (`typeof this.foo`) as an identifier named "this"; ESTree models every
   // `this` as a ThisExpression, which is never a scope reference. `this` is
@@ -550,23 +503,11 @@ func unicornIsolatedFunctionsIsReference(node *shimast.Node) bool {
   if identifierText(node) == "this" {
     return false
   }
-  parent := node.Parent
-  if parent == nil {
-    return true
-  }
-  switch parent.Kind {
-  case shimast.KindMetaProperty:
-    // `import.meta` / `new.target` carry no scope reference.
-    return false
+  switch node.Parent.Kind {
   case shimast.KindTypeReference, shimast.KindTypeQuery:
     return false
-  case shimast.KindBindingElement:
-    binding := parent.AsBindingElement()
-    if binding != nil && binding.PropertyName == node {
-      return false
-    }
   }
-  return true
+  return isBindingReference(node)
 }
 
 // checkReference decides one reference the way upstream walks
@@ -701,12 +642,9 @@ func (a *unicornIsolatedFunctionsAnalysis) contextWalk(node *shimast.Node, reaso
     }
     return
   case shimast.KindTypeQuery:
-    query := node.AsTypeQueryNode()
-    if query != nil {
-      if thisName := unicornIsolatedFunctionsEntityHead(query.ExprName); thisName != nil &&
-        identifierText(thisName) == "this" {
-        a.addProblem(thisName, "Unexpected `this` in isolated function. Function is isolated because: "+reason+".")
-      }
+    if thisName := unicornIsolatedFunctionsEntityHead(node.AsTypeQueryNode().ExprName); thisName != nil &&
+      identifierText(thisName) == "this" {
+      a.addProblem(thisName, "Unexpected `this` in isolated function. Function is isolated because: "+reason+".")
     }
   }
   if isFunctionLikeKind(node) && node.Kind != shimast.KindArrowFunction {
@@ -724,14 +662,12 @@ func (a *unicornIsolatedFunctionsAnalysis) contextWalk(node *shimast.Node, reaso
 func unicornIsolatedFunctionsClassMembers(class *shimast.Node) []*shimast.Node {
   switch class.Kind {
   case shimast.KindClassDeclaration:
-    declaration := class.AsClassDeclaration()
-    if declaration != nil && declaration.Members != nil {
-      return declaration.Members.Nodes
+    if members := class.AsClassDeclaration().Members; members != nil {
+      return members.Nodes
     }
   case shimast.KindClassExpression:
-    expression := class.AsClassExpression()
-    if expression != nil && expression.Members != nil {
-      return expression.Members.Nodes
+    if members := class.AsClassExpression().Members; members != nil {
+      return members.Nodes
     }
   }
   return nil
@@ -741,11 +677,7 @@ func unicornIsolatedFunctionsClassMembers(class *shimast.Node) []*shimast.Node {
 // type-query entity name (`typeof a.b.c` → `a`).
 func unicornIsolatedFunctionsEntityHead(entity *shimast.Node) *shimast.Node {
   for entity != nil && entity.Kind == shimast.KindQualifiedName {
-    qualified := entity.AsQualifiedName()
-    if qualified == nil {
-      return nil
-    }
-    entity = qualified.Left
+    entity = entity.AsQualifiedName().Left
   }
   if entity != nil && entity.Kind == shimast.KindIdentifier {
     return entity
@@ -783,107 +715,62 @@ func compileUnicornIsolatedFunctionsOptions(raw json.RawMessage) (unicornIsolate
     functions: append([]string(nil), unicornIsolatedFunctionsDefaultFunctions...),
     comments:  append([]string(nil), unicornIsolatedFunctionsDefaultComments...),
   }
-  raw = bytes.TrimSpace(raw)
-  if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
-    return options, nil
-  }
-  if raw[0] != '{' {
-    return unicornIsolatedFunctionsOptions{}, fmt.Errorf("unicorn/isolated-functions options must be an object")
-  }
-  encoded := unicornIsolatedFunctionsRawOptions{}
-  if err := decodeStrictJSON(raw, &encoded); err != nil {
-    return unicornIsolatedFunctionsOptions{}, fmt.Errorf(
-      "unicorn/isolated-functions options must contain only functions, selectors, comments, and overrideGlobals: %w", err)
-  }
-
-  var err error
-  if options.functions, err = decodeUnicornIsolatedFunctionsStrings(
-    "functions", encoded.Functions, options.functions); err != nil {
-    return unicornIsolatedFunctionsOptions{}, err
-  }
-  if options.comments, err = decodeUnicornIsolatedFunctionsStrings(
-    "comments", encoded.Comments, options.comments); err != nil {
-    return unicornIsolatedFunctionsOptions{}, err
-  }
-  selectorSources, err := decodeUnicornIsolatedFunctionsStrings("selectors", encoded.Selectors, nil)
-  if err != nil {
-    return unicornIsolatedFunctionsOptions{}, err
-  }
-  options.selectors = make([]unicornIsolatedFunctionsSelector, 0, len(selectorSources))
-  for index, source := range selectorSources {
-    selector, err := parseASTSelector(source)
-    if err != nil {
-      return unicornIsolatedFunctionsOptions{}, fmt.Errorf(
-        "unicorn/isolated-functions selector %d %q is invalid: %w", index+1, source, err)
-    }
-    options.selectors = append(options.selectors, unicornIsolatedFunctionsSelector{
-      source:   source,
-      selector: selector,
-    })
+  if err := readRuleObjectInAnyCase(optionsUnlessNull(raw), map[string]func(json.RawMessage) error{
+    "functions": nullIsAbsent(withoutNullEntries(uniqueTextListOption(&options.functions))),
+    "comments":  nullIsAbsent(withoutNullEntries(uniqueTextListOption(&options.comments))),
+    "selectors": nullIsAbsent(withoutNullEntries(compiledListOption(&options.selectors, parseUnicornIsolatedFunctionsSelector))),
+    "overrideGlobals": nullIsAbsent(func(raw json.RawMessage) error {
+      return readUnicornIsolatedFunctionsGlobals(raw, &options.overrideGlobals)
+    }),
+  }); err != nil {
+    return unicornIsolatedFunctionsOptions{}, describeUnicornIsolatedFunctionsError(err)
   }
   for index := range options.comments {
     options.comments[index] = strings.ToLower(options.comments[index])
   }
-
-  if trimmed := bytes.TrimSpace(encoded.OverrideGlobals); len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) {
-    if trimmed[0] != '{' {
-      return unicornIsolatedFunctionsOptions{}, fmt.Errorf(
-        "unicorn/isolated-functions overrideGlobals must be an object")
-    }
-    entries := map[string]json.RawMessage{}
-    if err := decodeStrictJSON(trimmed, &entries); err != nil {
-      return unicornIsolatedFunctionsOptions{}, fmt.Errorf(
-        "unicorn/isolated-functions overrideGlobals must map names to boolean, \"readonly\", \"writable\", \"writeable\", or \"off\": %w", err)
-    }
-    options.overrideGlobals = make(map[string]unicornIsolatedFunctionsGlobalPolicy, len(entries))
-    for name, value := range entries {
-      policy, err := decodeUnicornIsolatedFunctionsGlobalPolicy(name, value)
-      if err != nil {
-        return unicornIsolatedFunctionsOptions{}, err
-      }
-      options.overrideGlobals[name] = policy
-    }
-  }
   return options, nil
 }
 
-func decodeUnicornIsolatedFunctionsStrings(name string, raw json.RawMessage, defaults []string) ([]string, error) {
-  raw = bytes.TrimSpace(raw)
-  if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
-    return defaults, nil
-  }
-  if raw[0] != '[' {
-    return nil, fmt.Errorf("unicorn/isolated-functions %s must be an array of unique strings", name)
-  }
-  var values []string
-  if err := decodeStrictJSON(raw, &values); err != nil {
-    return nil, fmt.Errorf("unicorn/isolated-functions %s must be an array of unique strings: %w", name, err)
-  }
-  seen := make(map[string]struct{}, len(values))
-  for _, value := range values {
-    if _, duplicate := seen[value]; duplicate {
-      return nil, fmt.Errorf("unicorn/isolated-functions %s must not contain duplicate %q", name, value)
-    }
-    seen[value] = struct{}{}
-  }
-  return values, nil
+func parseUnicornIsolatedFunctionsSelector(source string) (unicornIsolatedFunctionsSelector, error) {
+  selector, err := parseASTSelector(source)
+  return unicornIsolatedFunctionsSelector{source: source, selector: selector}, err
 }
 
-func decodeUnicornIsolatedFunctionsGlobalPolicy(
-  name string,
-  raw json.RawMessage,
-) (unicornIsolatedFunctionsGlobalPolicy, error) {
-  value := string(bytes.TrimSpace(raw))
-  switch value {
-  case "true", `"writable"`, `"writeable"`:
-    return unicornIsolatedFunctionsGlobalWritable, nil
-  case "false", `"readonly"`:
-    return unicornIsolatedFunctionsGlobalReadonly, nil
-  case `"off"`:
-    return unicornIsolatedFunctionsGlobalOff, nil
+func describeUnicornIsolatedFunctionsError(err error) error {
+  const rule = "unicorn/isolated-functions"
+  refused := err.(*ruleOptionError)
+  switch {
+  case refused.unknown:
+    return fmt.Errorf("%s options must contain only functions, selectors, comments, and overrideGlobals: json: unknown field %q", rule, refused.name)
+  case refused.name == "":
+    return errors.New(rule + " options must be an object")
+  case refused.name == "overrideGlobals":
+    return fmt.Errorf("%s overrideGlobals%w", rule, refused.cause)
   }
-  return unicornIsolatedFunctionsGlobalReadonly, fmt.Errorf(
-    "unicorn/isolated-functions overrideGlobals[%q] must be a boolean, \"readonly\", \"writable\", \"writeable\", or \"off\"", name)
+  return describeUniqueList(rule, refused.name, refused.cause)
+}
+
+// readUnicornIsolatedFunctionsGlobals reads how the function may use each global.
+// Its errors go on behind the name of the option.
+func readUnicornIsolatedFunctionsGlobals(raw json.RawMessage, out *map[string]unicornIsolatedFunctionsGlobalPolicy) error {
+  var entries map[string]json.RawMessage
+  if json.Unmarshal(raw, &entries) != nil {
+    return errors.New(" must be an object")
+  }
+  *out = make(map[string]unicornIsolatedFunctionsGlobalPolicy, len(entries))
+  for name, value := range entries {
+    switch string(value) {
+    case "true", `"writable"`, `"writeable"`:
+      (*out)[name] = unicornIsolatedFunctionsGlobalWritable
+    case "false", `"readonly"`:
+      (*out)[name] = unicornIsolatedFunctionsGlobalReadonly
+    case `"off"`:
+      (*out)[name] = unicornIsolatedFunctionsGlobalOff
+    default:
+      return fmt.Errorf(`[%q] must be a boolean, "readonly", "writable", "writeable", or "off"`, name)
+    }
+  }
+  return nil
 }
 
 func init() {

@@ -39,7 +39,7 @@ func TestFormatPrintWidthSelectsTheNodeToLayOut(t *testing.T) {
     t.Error("a call above a statement lays out everything inside it")
   }
 
-  if hasNonChildComments(nil, "source", 0, 6) {
+  if hasNonChildComments(nil, parseTS(t, "source"), 0, 6) {
     t.Error("no node owns no comment")
   }
   for source, want := range map[string]bool{
@@ -48,8 +48,9 @@ func TestFormatPrintWidthSelectsTheNodeToLayOut(t *testing.T) {
     "const x = { a: 1, /* keep */ b: 2 };\n":         true,
     "const x = { text: \"/* not a comment */\" };\n": false,
   } {
-    object := firstNodeOfKind(t, parseTS(t, source), shimast.KindObjectLiteralExpression)
-    if got := hasNonChildComments(object, source, object.Pos(), object.End()); got != want {
+    file := parseTS(t, source)
+    object := firstNodeOfKind(t, file, shimast.KindObjectLiteralExpression)
+    if got := hasNonChildComments(object, file, object.Pos(), object.End()); got != want {
       t.Errorf("%q: want %v, got %v", source, want, got)
     }
   }
@@ -65,7 +66,8 @@ func TestFormatPrintWidthSelectsTheNodeToLayOut(t *testing.T) {
     source := call + ";\n"
     findings := engine.Run([]*shimast.SourceFile{parseTS(t, source)}, nil)
     if len(findings) != 1 || findings[0].Pos != 0 || findings[0].End != len(call) {
-      t.Fatalf("%s: want one finding for the whole call, got %+v", call, findings)
+      t.Errorf("%s: want one finding for the whole call, got %+v", call, findings)
+      continue
     }
     if got := applySelectedTextEdits(source, selectTextEditGroups(source, findings, nil)); got != want {
       t.Errorf("%s: want %q, got %q", call, want, got)

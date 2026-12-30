@@ -60,9 +60,11 @@ export function guardUnitTime(
   const { clearTimeout: stop, setInterval: repeat, setTimeout: start } = timers;
   const { setTimeout: pause } = promises;
   const { timeout: abortAfter } = signals;
-  const { wait } = atomics;
+  const { wait, waitAsync } = atomics;
 
   const held = new Map<NodeJS.Timeout, IPeriod>();
+  const waiters: IWaiter[] = [];
+  let generation = 0;
   /** Refuse a deed later, with the stack of the code that asks for it now. */
   const teller = (deed: string): (() => never) => {
     const { stack } = new Error("It was asked for here");
@@ -79,11 +81,17 @@ export function guardUnitTime(
     const timer = start(() => {
       if (held.delete(timer) && timer.hasRef()) tell();
     }, HANG_MS);
+    const period = Number(milliseconds);
     held.set(timer, {
-      milliseconds: Number(milliseconds),
+      milliseconds: period,
       repeats,
       run: AsyncLocalStorage.bind(run),
     });
+    for (let index = 0; index < waiters.length; ) {
+      if (waiters[index]!.milliseconds === period)
+        waiters.splice(index, 1)[0]!.wake();
+      else ++index;
+    }
     return timer;
   };
   const clear = (timer: Parameters<typeof stop>[0]): void => {
@@ -157,28 +165,96 @@ export function guardUnitTime(
     value: number,
     milliseconds?: number,
   ) => {
-    if (!lasts(milliseconds)) return wait(cell, index, value, milliseconds);
-    if (milliseconds! <= LOOK_MS) return wait(cell, index, value, 1);
+    if (!waitsLong(milliseconds)) return wait(cell, index, value, milliseconds);
+    if (Number(milliseconds) <= LOOK_MS) return wait(cell, index, value, 1);
     const tell = waiting(milliseconds);
     const outcome = wait(cell, index, value, mainThread ? HANG_MS : undefined);
     return outcome === "timed-out" ? tell() : outcome;
   }) as unknown as typeof wait;
+  if (waitAsync !== undefined)
+    atomics.waitAsync = ((
+      cell: Int32Array,
+      index: number,
+      value: number,
+      milliseconds?: number,
+    ) => {
+      if (!waitsLong(milliseconds))
+        return waitAsync(cell, index, value, milliseconds);
+      const pending = waitAsync(cell, index, value, undefined);
+      if (!pending.async) return pending;
+      const { promise, reject, resolve } = Promise.withResolvers<
+        "ok" | "timed-out"
+      >();
+      let settled = false;
+      const timer = hold(milliseconds, false, () => {
+        if (settled) return;
+        settled = true;
+        resolve("timed-out");
+      });
+      pending.value.then(
+        (outcome) => {
+          clear(timer);
+          if (settled) return;
+          settled = true;
+          resolve(outcome);
+        },
+        (error: unknown) => {
+          clear(timer);
+          if (settled) return;
+          settled = true;
+          reject(error);
+        },
+      );
+      return { async: true, value: promise };
+    }) as unknown as typeof waitAsync;
 
   return {
     expire: async (milliseconds) => {
       const tell = teller(`end a timer of ${milliseconds} ms that never began`);
+      const ownerGeneration = generation;
       let hung = false;
+      let forgotten = false;
+      let waiter: IWaiter | undefined;
+      let resolveWait: (() => void) | undefined;
+      const wake = (): void => {
+        if (waiter !== undefined) {
+          const index = waiters.indexOf(waiter);
+          if (index !== -1) waiters.splice(index, 1);
+          waiter = undefined;
+        }
+        const resolve = resolveWait;
+        resolveWait = undefined;
+        resolve?.();
+      };
+      const cancel = (): void => {
+        forgotten = true;
+        wake();
+      };
       const limit = start(() => {
         hung = true;
+        wake();
       }, HANG_MS);
+      const find = (): [NodeJS.Timeout, IPeriod] | undefined => {
+        for (const entry of held)
+          if (entry[1].milliseconds === milliseconds) return entry;
+        return undefined;
+      };
       try {
-        while (!hung) {
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        while (!hung && !forgotten && generation === ownerGeneration) {
+          const found = find();
+          if (found !== undefined) return end(found[0], found[1]);
+          await new Promise<void>((resolve) => {
+            resolveWait = resolve;
+            waiter = { milliseconds, wake, cancel };
+            waiters.push(waiter);
+          });
+          if (hung || forgotten || generation !== ownerGeneration) break;
           await new Promise<void>((resolve) => setImmediate(resolve));
-          for (const [timer, period] of held)
-            if (period.milliseconds === milliseconds) return end(timer, period);
         }
-        tell();
+        if (hung && !forgotten && generation === ownerGeneration) tell();
       } finally {
+        wake();
         stop(limit);
       }
     },
@@ -189,6 +265,8 @@ export function guardUnitTime(
         return [period.milliseconds];
       }),
     forget: () => {
+      ++generation;
+      for (const waiter of waiters.splice(0)) waiter.cancel();
       for (const timer of held.keys()) stop(timer);
       held.clear();
     },
@@ -199,6 +277,12 @@ export function guardUnitTime(
 function lasts(milliseconds: unknown): boolean {
   const period = Number(milliseconds);
   return period > 1 && period <= 0x7fffffff;
+}
+
+/** Whether a finite Atomics wait lasts longer than a turn. */
+function waitsLong(milliseconds: unknown): boolean {
+  const period = Number(milliseconds);
+  return Number.isFinite(period) && period > 1;
 }
 
 /** Far longer than a unit case takes, and shorter than the pool lets one hang. */
@@ -212,6 +296,13 @@ interface IPeriod {
   milliseconds: number;
   repeats: boolean;
   run: () => void;
+}
+
+/** One suspended `expire(milliseconds)` call waiting for a matching timer. */
+interface IWaiter {
+  milliseconds: number;
+  wake: () => void;
+  cancel: () => void;
 }
 
 /** The functions through which a thread lets time pass; each is replaced. */
@@ -228,7 +319,8 @@ interface IRuntime {
     typeof timersPromises,
     "scheduler" | "setInterval" | "setTimeout"
   >;
-  atomics: Pick<typeof Atomics, "wait">;
+  atomics: Pick<typeof Atomics, "wait"> &
+    Partial<Pick<typeof Atomics, "waitAsync">>;
   signals: Pick<typeof AbortSignal, "timeout">;
   /** A worker thread can wait without a limit, since its owner ends it. */
   mainThread: boolean;

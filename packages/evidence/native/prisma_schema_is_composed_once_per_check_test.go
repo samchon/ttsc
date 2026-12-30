@@ -198,17 +198,22 @@ func TestPrismaSchemaIsComposedOncePerCheck(t *testing.T) {
         _, err = io.WriteString(command.Stdout, string(answer))
         return err
       }}
+      cachedScanCount := func() int {
+        g.memory.scans.mutex.Lock()
+        defer g.memory.scans.mutex.Unlock()
+        return len(g.memory.scans.entries)
+      }
       for _, step := range c.steps {
         if step.edit != nil {
           step.edit(g)
         }
         reads.count, reads.listings, processes = 0, 0, 0
-        scans := g.memory.scans.scans.Load()
+        scansBefore := cachedScanCount()
         reporter, _ := g.check()
         if !slices.Equal(reporter.messages, step.findings) {
           t.Errorf("%s: findings %q, want %q", step.name, reporter.messages, step.findings)
         }
-        if work := [3]int{processes, reads.count, int(g.memory.scans.scans.Load() - scans)}; work != step.work {
+        if work := [3]int{processes, reads.count, cachedScanCount() - scansBefore}; work != step.work {
           t.Errorf("%s: processes, reads and scans are %v, want %v", step.name, work, step.work)
         }
         if want := min(1, step.work[1]); reads.listings != want {

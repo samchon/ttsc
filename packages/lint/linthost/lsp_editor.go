@@ -2,7 +2,6 @@ package linthost
 
 import (
   "bytes"
-  "context"
   "crypto/sha256"
   "encoding/json"
   "errors"
@@ -19,6 +18,7 @@ import (
   "github.com/microsoft/typescript-go/shim/vfs"
   "github.com/microsoft/typescript-go/shim/vfs/osvfs"
   "github.com/samchon/ttsc/packages/ttsc/driver"
+  "github.com/samchon/ttsc/packages/ttsc/driver/pathidentity"
 )
 
 // lspResidency is what the lsp-serve daemon keeps between its requests: the
@@ -189,7 +189,8 @@ func (s *editorLintState) lintEngineFor(rules RuleResolver, generation uint64, c
 // while both the rules and the format defaults of the document stand.
 //
 // target is the editor's document even when cwd is a temporary copy, because
-// the defaults follow the settings beside the document.
+// the defaults follow the settings beside the document. The error is that of a
+// settings file which cannot be read.
 func (s *editorLintState) formatEngineFor(rules RuleResolver, generation uint64, target string, cwd string) (*Engine, error) {
   resolver, err := newFormatCommandResolver(rules, filepath.Dir(target), vscodeLanguageID(target))
   if err != nil {
@@ -219,22 +220,23 @@ func newDocumentEngine(rules RuleResolver, format bool, cwd string) *Engine {
   return engine
 }
 
-// commandEngine returns the engine of a fix or format command on target.
-func commandEngine(opts *lspCommandOptions, target string) (*Engine, error) {
+// commandEngine returns the rules and the engine of a fix or format command on
+// target.
+func commandEngine(opts *lspCommandOptions, target string) (RuleResolver, *Engine, error) {
   format := opts.command == commandFormatDocument
   rules, generation, err := loadEditorRules(opts, format)
   if err != nil {
-    return nil, err
+    return nil, nil, err
   }
-  if !format {
-    engine := opts.resident.editor.lintEngineFor(rules, generation, opts.cwd)
-    return engine, engine.ConfigError()
+  var engine *Engine
+  if format {
+    if engine, err = opts.resident.editor.formatEngineFor(rules, generation, target, opts.cwd); err != nil {
+      return nil, nil, err
+    }
+  } else {
+    engine = opts.resident.editor.lintEngineFor(rules, generation, opts.cwd)
   }
-  engine, err := opts.resident.editor.formatEngineFor(rules, generation, target, opts.cwd)
-  if err != nil {
-    return nil, err
-  }
-  return engine, engine.ConfigError()
+  return rules, engine, engine.ConfigError()
 }
 
 // bindEditorCycle attaches the file cache, project results and dependency graph
@@ -260,14 +262,11 @@ func (s *editorLintState) bindEditorCycle(prog *program, engine *Engine, format 
 // result is false when one of them is not here, so its text is missing. The
 // cached programs follow their sources and the documents they resolved with.
 func (s *editorLintState) syncOverlays(programs *residentProgramCache, overlays []serveOverlay, held ...string) bool {
-  if s == nil || s.overlay == nil {
-    return false
-  }
   want := make(map[string]string, len(overlays)+len(held))
   complete := true
   for _, uri := range held {
-    path, err := filePathFromURI(uri)
-    if err != nil || path == "" {
+    path, err := pathidentity.FromURI(uri)
+    if err != nil {
       continue
     }
     buffer, known := s.overlaid[path]
@@ -278,8 +277,8 @@ func (s *editorLintState) syncOverlays(programs *residentProgramCache, overlays 
     want[path] = buffer.text
   }
   for _, item := range overlays {
-    path, err := filePathFromURI(item.URI)
-    if err != nil || path == "" {
+    path, err := pathidentity.FromURI(item.URI)
+    if err != nil {
       continue
     }
     want[path] = item.Text
@@ -306,7 +305,7 @@ func (s *editorLintState) syncOverlays(programs *residentProgramCache, overlays 
     }
     changed = append(changed, s.hold(path, text, spellings)...)
   }
-  if len(changed) == 0 || programs == nil {
+  if len(changed) == 0 {
     return complete
   }
   applied := programs.applyKnownSources(changed)
@@ -319,7 +318,7 @@ func (s *editorLintState) syncOverlays(programs *residentProgramCache, overlays 
 // heldText returns the unsaved text of the document at uri, and false when the
 // daemon holds none.
 func (s *editorLintState) heldText(uri string) (string, bool) {
-  path, err := filePathFromURI(uri)
+  path, err := pathidentity.FromURI(uri)
   if s == nil || err != nil {
     return "", false
   }
@@ -345,7 +344,7 @@ func (s *editorLintState) hold(path, text string, spellings []string) []string {
 }
 
 func (s *editorLintState) overlayKey(path string) string {
-  return shimtspath.Canonicalize(vfs.CaseSensitivityOf(s.overlay), shimtspath.NormalizePath(path))
+  return pathidentity.CompilerKey(path, vfs.CaseSensitivityOf(s.overlay))
 }
 
 // Direct buffers own their spelling. Among equal claims the lexically first
@@ -490,9 +489,6 @@ func (c *residentProgramCache) alignOverlays(s *editorLintState) bool {
 
 // spellings returns the names the cached Programs have for the file at path.
 func (c *residentProgramCache) spellings(path string) []string {
-  if c == nil {
-    return nil
-  }
   c.mu.Lock()
   defer c.mu.Unlock()
   return programSpellings(c.entries, path)
@@ -530,7 +526,7 @@ func programSpellings(live map[string]*program, path string) []string {
       if file := prog.sourceFileByPath(path); file != nil && filepath.Clean(string(file.FileName())) == path {
         target = prog.resolvePhysicalPath(path)
       } else {
-        target = realProjectPath(path)
+        target = pathidentity.Location(path)
       }
     }
     if target != path && prog.sourceFileByPath(target) != nil {
@@ -568,7 +564,7 @@ func recordEditorDocuments(fs vfs.FS, config bool) (vfs.FS, *editorDocuments) {
 }
 
 func (d *editorDocuments) key(path string) string {
-  return shimtspath.Canonicalize(d.sensitivity, shimtspath.NormalizePath(path))
+  return pathidentity.CompilerKey(path, d.sensitivity)
 }
 
 // Resolution can skip a candidate without reading it. An unsaved file can
@@ -600,11 +596,9 @@ func (fs editorDocumentFS) ReadFile(path shimtspath.RootedFilePath) (string, boo
 }
 
 // changedEditorDocument checks only this changed name. A presence probe in
-// one phase cannot stand for a content read in the other.
+// one phase cannot stand for a content read in the other. The compiler asked for
+// no name that it cannot root.
 func (p *program) changedEditorDocument(path string) bool {
-  if p.editorConfig == nil {
-    return false
-  }
   name, ok := shimtspath.TryRootedFilePathFromAbsolute(path)
   if !ok {
     return false
@@ -629,9 +623,6 @@ func (p *program) changedEditorDocument(path string) bool {
 // applyKnownSources updates cached programs for sources and inputs that
 // selected their options or modules, even without a JSON import (#3324).
 func (c *residentProgramCache) applyKnownSources(paths []string) []string {
-  if c == nil || len(paths) == 0 {
-    return nil
-  }
   c.mu.Lock()
   defer c.mu.Unlock()
   return c.applyKnownSourcesLocked(paths)
@@ -673,72 +664,27 @@ func lspOverlayCommand(
   opts *lspCommandOptions,
   target string,
   original string,
-  sourceOverlay *string,
   engine *Engine,
 ) (*lspWorkspaceEdit, int) {
-  stderr := opts.stderrWriter()
-  start := original
-  if sourceOverlay != nil {
-    start = *sourceOverlay
-  }
-  prog, restore, release, code := borrowOverlayProgram(opts, target, start, engine)
+  prog, restore, release, code := borrowOverlayProgram(opts, target, original, engine)
   if code != 0 || prog == nil {
     return nil, code
   }
   defer release()
   defer restore()
-
-  maxPasses := maxFixPasses
-  if opts.command == commandFormatDocument {
-    maxPasses = maxFormatPasses
-  }
-  state := &LoadedProgramCheckState{}
-  converged := false
-  for pass := 0; pass < maxPasses; pass++ {
-    state.prepareLintCycle(prog, engine, nil)
-    targetFile := prog.findSourceFile(target)
-    if targetFile == nil {
-      state.finishLintCycle(prog)
-      fmt.Fprintf(stderr, "@ttsc/lint: LSP %s: target source file %s is not in the program\n", opts.command, target)
-      return nil, 2
-    }
-    // Every pass, saved or dirty: a broken text has only a guessed tree, and a
-    // rule's own edit can break one that arrived whole.
-    if len(prog.tsProgram.GetSyntacticDiagnostics(context.Background(), targetFile)) > 0 {
-      state.finishLintCycle(prog)
-      return nil, 0
-    }
-    findings := filterFindingsForPath(prog.runDocumentWriteScopedCycle(engine, targetFile), target)
-    state.finishLintCycle(prog)
-    if opts.command == commandFormatDocument {
-      findings = filterFormatFindings(findings)
-    } else {
-      findings = filterLintFindings(findings)
-    }
-    next, fixed := applyFindingFixesToText(shimast.SourceFileInputText(targetFile), findings)
-    if fixed == 0 {
-      converged = true
-      break
-    }
-    if err := setCommandText(prog, target, next); err != nil {
-      fmt.Fprintf(stderr, "@ttsc/lint: %v\n", err)
-      return nil, 2
-    }
-    before := prog.tsProgram
-    prog.applyChange(target)
-    if work := opts.process.commands(); work != nil {
-      work.parsed(replacedSources(before.SourceFiles(), prog.tsProgram.SourceFiles()))
-    }
-  }
-  if !converged {
-    fmt.Fprintf(stderr, "@ttsc/lint: LSP %s cascade did not converge after %d passes\n", opts.command, maxPasses)
-    return nil, 2
-  }
-  file := prog.findSourceFile(target)
-  if file == nil {
-    return nil, 2
-  }
-  return workspaceEditForFullDocument(opts.uri, original, shimast.SourceFileInputText(file)), 0
+  return documentCascade{
+    opts:     opts,
+    engine:   engine,
+    prog:     prog,
+    document: target,
+    target:   target,
+    original: original,
+    state:    &LoadedProgramCheckState{},
+    store: func(_ *shimast.SourceFile, next string) (bool, error) {
+      setCommandText(prog, target, next)
+      return true, nil
+    },
+  }.run()
 }
 
 // borrowOverlayProgram returns the program a command mutates, a restore that
@@ -798,22 +744,21 @@ func borrowOverlayProgram(
     overlay.Set(path, start)
   }
   opts.process.commands().load()
-  loaded, diags, err := loadProgram(opts.cwd, opts.tsconfig, loadProgramOptions{
-    fs:               overlay,
-    forceNoEmit:      true,
-    needsRuleChecker: engine.needsStandalone,
-    parsedFiles:      shimcompiler.NewParsedFileCache(),
-    projectIdentity:  opts.projectIdentity,
-    process:          opts.process,
+  loaded, _, err := loadProgram(opts.cwd, opts.tsconfig, loadProgramOptions{
+    fs:                 overlay,
+    forceNoEmit:        true,
+    needsRuleChecker:   engine.needsStandalone,
+    parsedFiles:        shimcompiler.NewParsedFileCache(),
+    projectIdentity:    opts.projectIdentity,
+    semanticConfigPath: opts.semanticConfigPath,
+    process:            opts.process,
   })
   if err != nil {
     fmt.Fprintf(opts.stderrWriter(), "@ttsc/lint: %v\n", err)
     return nil, restore, release, 2
   }
-  if len(diags) > 0 || loaded == nil {
-    if loaded != nil {
-      loaded.close()
-    }
+  if loaded == nil {
+    // tsgo already owns the diagnostics of the config.
     return nil, restore, release, 0
   }
   release = loaded.close
@@ -827,9 +772,6 @@ func lspOverlaySourcePaths(cwd string, target string) []string {
   paths := []string{}
   seen := map[string]struct{}{}
   add := func(path string) {
-    if path == "" {
-      return
-    }
     clean := filepath.Clean(path)
     if _, ok := seen[clean]; ok {
       return
@@ -838,8 +780,8 @@ func lspOverlaySourcePaths(cwd string, target string) []string {
     paths = append(paths, clean)
   }
   add(target)
-  physicalCwd := realProjectPath(cwd)
-  physicalTarget := realProjectPath(target)
+  physicalCwd := pathidentity.Location(cwd)
+  physicalTarget := pathidentity.Location(target)
   if rel, ok := projectRelativePath(physicalCwd, physicalTarget); ok {
     add(filepath.Join(cwd, rel))
     add(filepath.Join(physicalCwd, rel))
@@ -865,15 +807,9 @@ func overlayPathsForProgram(prog *program, path string) []string {
 
 // setCommandText writes only the temporary compiler view. A spelling with
 // an override may belong to another dirty buffer (#3163).
-func setCommandText(prog *program, path string, text string) error {
-  overlay, ok := prog.sourceFS.(*driver.OverlayFS)
-  if !ok || overlay == nil {
-    return errOverlayMissing
-  }
+func setCommandText(prog *program, path string, text string) {
+  overlay := prog.sourceFS.(*driver.OverlayFS)
   for _, entry := range overlayPathsForProgram(prog, path) {
     overlay.Set(entry, text)
   }
-  return nil
 }
-
-var errOverlayMissing = fmt.Errorf("@ttsc/lint: command program has no overlay filesystem")

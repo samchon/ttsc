@@ -1,6 +1,7 @@
 package linthost
 
 import (
+  "cmp"
   "slices"
   "strings"
 
@@ -114,17 +115,11 @@ func (formatSemi) Visits() []shimast.Kind {
 }
 
 func (formatSemi) Check(ctx *Context, node *shimast.Node) {
-  if ctx == nil || ctx.File == nil || node == nil {
-    return
-  }
   opts, _ := formatSemiOptionsCache.getForContext(ctx)
   preferNever := opts.Prefer == "never"
 
   src := ctx.File.Text()
   end := node.End()
-  if end <= 0 || end > len(src) {
-    return
-  }
   if node.Kind == shimast.KindMappedType {
     mappedTypeSemicolon(ctx, src, node, preferNever)
     return
@@ -289,22 +284,19 @@ func leadingParenthesis(src string, node *shimast.Node, start int, semi bool) st
 }
 
 // lacksSemicolon reports whether statement ends in one that `format/semi` has yet
-// to terminate, itself or the body it controls.
+// to terminate, itself or the body it controls. A `do` ends behind its body, in
+// the condition.
 func lacksSemicolon(src string, statement *shimast.Node) bool {
   for body := statement; body != nil; {
     statement = body
     switch statement.Kind {
-    case shimast.KindIfStatement:
-      branch := statement.AsIfStatement()
-      if body = branch.ElseStatement; body == nil {
-        body = branch.ThenStatement
-      }
     case shimast.KindLabeledStatement:
       body = statement.AsLabeledStatement().Statement
-    case shimast.KindWithStatement:
-      body = statement.AsWithStatement().Statement
+    case shimast.KindDoStatement:
+      body = nil
     default:
-      body = singleControlFlowBody(statement)
+      then, other := controlledBodies(statement)
+      body = cmp.Or(other, then)
     }
   }
   return src[statement.End()-1] != ';' && statement.Body() == nil &&

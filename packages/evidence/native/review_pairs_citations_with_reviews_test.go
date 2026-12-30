@@ -19,14 +19,15 @@ import (
  *  2. Each citation carries an `@evidenceReview` naming the identical target,
  *     one of them with a `#`-prefixed fingerprint the rule must not interpret.
  *  3. Assert the rule reports nothing.
+ *  4. Take the reviews away and assert that all three citations are unreviewed.
  *
- * @evidence contracts/testing.md#behavioral-verification runReviewRule pairs three citations and reviews on ISale and requires silence.
+ * @evidence contracts/testing.md#behavioral-verification runReviewRule pairs three citations and reviews on ISale; assertReviewed requires silence, and the three citations by name as unreviewed once the review tags are taken away.
  * @evidence contracts/testing.md#independent-expectations Matching target, review kind and nonempty description satisfy the pairing rule for Markdown, Swagger operation and inline TypeScript-link syntax.
  * @evidence contracts/testing.md#distinguishing-cases Three target grammars and optional fingerprint-shaped text execute together; targets are not resolved and no cited artifact is loaded.
  * @evidence contracts/testing.md#execution-ownership TestReviewPairsCitationsWithReviews is a selectable native Go unit entry. runReviewRule parses one supplied source and calls reviewRule.Check in-process with a captured reporter; no target artifact, installed consumer or real compiler host is needed.
  */
 func TestReviewPairsCitationsWithReviews(t *testing.T) {
-  assertSilent(t, runReviewRule(t, "src/ISale.ts", `
+  assertReviewed(t, "src/ISale.ts", `
 import type { IDiscount } from "./IDiscount";
 
 /**
@@ -40,5 +41,9 @@ import type { IDiscount } from "./IDiscount";
 export interface ISale {
   price: number;
 }
-`))
+`,
+    "@evidence for 'docs/spec.md#pricing'",
+    "@evidence for 'POST:/sales'",
+    "@evidence for '{@link IDiscount}'",
+  )
 }

@@ -29,7 +29,7 @@ import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
  *
  * @evidence contracts/testing.md#behavioral-verification The production reader, listing and topology run over real directories; the compiler's output and the watchers are authored.
  * @evidence contracts/testing.md#independent-expectations The authored deletion happens between the build and the listing, so one build is due, and the untouched directories say that nothing else moved.
- * @evidence contracts/testing.md#distinguishing-cases A reported import against a silent one, one of another source, a changed directory against an old one, a missing `node_modules`, a resolved import, and a build that stays silent against one that reports.
+ * @evidence contracts/testing.md#distinguishing-cases A reported import against a silent one, two reported ones of one source, one of another source, a missing file outside every import, a changed directory against an old one, a missing `node_modules`, a resolved import, and a build that stays silent against one that reports.
  * @evidence contracts/testing.md#execution-ownership One in-process unit over test-owned folders; no compiler, thread or native watcher starts.
  */
 export async function test_imports_lost_since_a_build_are_told_from_missing_ones(): Promise<void> {
@@ -86,6 +86,28 @@ export async function test_imports_lost_since_a_build_are_told_from_missing_ones
       "one beside a reported one",
       trace("untyped", [script]),
       reported("missing"),
+      [script],
+    ],
+    [
+      "two of one source, both reported",
+      [...trace("untyped", [script]), ...trace("removed", [inside])],
+      unresolvedImportsOf(
+        ["untyped", "removed"].map((name) => ({
+          category: "error",
+          code: 2307,
+          file: main,
+          messageText: `'${name}' 모듈을 찾을 수 없습니다.`,
+        })),
+      ),
+      [],
+    ],
+    [
+      "lines of no import and of no missing file",
+      [
+        `File '${spelled(inside)}' does not exist.`,
+        ...trace("untyped", [script]).toSpliced(1, 0, "Loading module."),
+      ],
+      "",
       [script],
     ],
     ["a directory above it", trace("removed", [inside]), "", [inside]],

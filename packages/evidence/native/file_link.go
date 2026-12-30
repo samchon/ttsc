@@ -3,9 +3,8 @@ package evidence
 import (
   "encoding/json"
   "net/url"
-  "path"
   "path/filepath"
-  "sort"
+  "slices"
   "strings"
   "unicode"
 )
@@ -79,20 +78,14 @@ func parseFileLink(target string) (fileLink, string) {
   if err != nil || strings.ContainsAny(decoded, "\x00\r\n") || !isTypeScriptPath(decoded) {
     return fileLink{}, "the file must be a TypeScript path with valid percent escapes; use %20 for a space and %23 for a literal '#'"
   }
-  normalized := strings.ReplaceAll(decoded, "\\", "/")
-  // path.Clean collapses a UNC prefix; preserve that volume spelling.
-  unc := strings.HasPrefix(normalized, "//")
-  normalized = path.Clean(normalized)
-  if unc {
-    normalized = "/" + normalized
-  }
   segments, problem := parseFileAccessor(accessor)
   if problem != "" {
     return fileLink{}, problem
   }
-  return fileLink{File: normalized, Segments: segments}, ""
+  return fileLink{File: cleanDeclaredPath(decoded), Segments: segments}, ""
 }
 
+// parseFileAccessor splits an accessor, which is not empty, into its segments.
 func parseFileAccessor(accessor string) ([]string, string) {
   segments := []string{}
   for len(accessor) != 0 {
@@ -158,9 +151,6 @@ func parseFileAccessor(accessor string) ([]string, string) {
       return nil, "separate accessor segments with a dot or a bracket"
     }
   }
-  if len(segments) == 0 {
-    return nil, "name an exported declaration after '#'"
-  }
   return segments, ""
 }
 
@@ -199,7 +189,7 @@ func encodeFileLinkPath(file string) string {
 // resolveFileLinkDeclaration selects by module and segmented public accessor.
 // It never searches other files for a matching name. A review still annotates
 // this citation; the existing unit ID owns coverage and content fingerprints.
-func resolveFileLinkDeclaration(declaration *evidenceDeclaration, owners []claimState, loader *typeScriptLoader, index map[int]*fileLinkClaimIndex, context string) (string, string) {
+func resolveFileLinkDeclaration(declaration *evidenceDeclaration, owners []claimState, loader *typeScriptLoader, index map[int]fileLinkClaimIndex, context string) (string, string) {
   where := " '" + displayTarget(declaration.Target) + "' at " + declaration.location() + " for " + context
   if declaration.Type != artifactMarkdown && declaration.Type != artifactTypeScript {
     return "", "Unsupported file-qualified evidence target" + where + ": use this syntax on a Markdown or TypeScript claim."
@@ -214,50 +204,20 @@ func resolveFileLinkDeclaration(declaration *evidenceDeclaration, owners []claim
   }
   module := loader.projectPath(filepath.ToSlash(absolute))
   identity, _ := loader.moduleIdentity(module)
-  candidates := map[string]*evidenceUnit{}
-  hidden := map[string]*evidenceUnit{}
-  selectedModule := false
-  key := scopedTargetKey{path: identity, target: encodeTypeScriptIdentity(link.Segments)}
-  for _, owner := range owners {
-    claim := index[owner.Spec.Index]
-    if claim == nil {
-      continue
-    }
-    selectedModule = selectedModule || claim.modules[identity]
-    for id, unit := range claim.targets[key] {
-      candidates[id] = unit
-    }
-    for id, unit := range claim.hidden[key] {
-      hidden[id] = unit
-    }
-  }
-  dynamic, withdrawn := queryFileLinkClaims(index, owners, identity, link.Segments, false)
-  for id, unit := range dynamic {
-    candidates[id] = unit
-  }
-  for id, unit := range withdrawn {
-    hidden[id] = unit
-  }
+  selectedModule := slices.ContainsFunc(owners, func(owner claimState) bool {
+    return len(index[owner.Spec.Index][identity]) != 0
+  })
+  candidates, hidden := queryFileLinkClaims(index, owners, identity, link.Segments, false)
   if len(candidates) == 1 {
     for id := range candidates {
       return id, ""
     }
   }
   if len(candidates) > 1 {
-    descriptions := []string{}
-    for _, unit := range candidates {
-      descriptions = append(descriptions, unit.Readable+" at "+unit.location())
-    }
-    sort.Strings(descriptions)
-    return "", "Ambiguous file-qualified evidence target" + where + ": " + strings.Join(descriptions, "; ") + ". Select one symbol kind or an unambiguous public accessor."
+    return "", "Ambiguous file-qualified evidence target" + where + ": " + describeUnits(candidates) + ". Select one symbol kind or an unambiguous public accessor."
   }
   if len(hidden) != 0 {
-    ids := []string{}
-    for id := range hidden {
-      ids = append(ids, id)
-    }
-    sort.Strings(ids)
-    return "", hiddenTargetProblem(declaration, hidden[ids[0]], context)
+    return "", hiddenTargetProblem(declaration, firstUnit(hidden), context)
   }
   if !loader.exists(module) {
     return "", "Missing TypeScript evidence file" + where + ": '" + module + "' does not exist. Correct the path relative to the citing file or restore the configured file."
@@ -271,19 +231,16 @@ func resolveFileLinkDeclaration(declaration *evidenceDeclaration, owners []claim
   return "", diagnoseFileLinkTarget(loader, module, link.Segments, where)
 }
 
-type fileLinkClaimIndex struct {
-  references map[string][]fileLinkReference
-  modules    map[string]bool
-  targets    map[scopedTargetKey]map[string]*evidenceUnit
-  hidden     map[scopedTargetKey]map[string]*evidenceUnit
-}
+// fileLinkClaimIndex holds the TypeScript references of one claim by the
+// identity of each module that addresses their units.
+type fileLinkClaimIndex map[string][]fileLinkReference
 
 // Build once per evaluation. Resolution is proportional to the number of
 // owning claims, not their complete populations for every citation.
-func indexFileLinkClaims(states []claimState, loader *typeScriptLoader) map[int]*fileLinkClaimIndex {
-  result := map[int]*fileLinkClaimIndex{}
+func indexFileLinkClaims(states []claimState, loader *typeScriptLoader) map[int]fileLinkClaimIndex {
+  result := map[int]fileLinkClaimIndex{}
   for _, state := range states {
-    index := &fileLinkClaimIndex{modules: map[string]bool{}, targets: map[scopedTargetKey]map[string]*evidenceUnit{}, hidden: map[scopedTargetKey]map[string]*evidenceUnit{}, references: map[string][]fileLinkReference{}}
+    index := fileLinkClaimIndex{}
     result[state.Spec.Index] = index
     for _, reference := range state.References {
       if reference.Spec.Type != artifactTypeScript {
@@ -293,42 +250,17 @@ func indexFileLinkClaims(states []claimState, loader *typeScriptLoader) map[int]
       for _, scope := range reference.Scopes {
         scopes[scope.ID] = true
       }
-      if reference.Code != nil {
-        modules := map[string]string{}
-        for _, entry := range reference.Paths {
-          identity, _ := loader.moduleIdentity(entry)
-          modules[identity] = entry
-        }
-        for _, address := range reference.Published {
-          identity, _ := loader.moduleIdentity(address.Module)
-          modules[identity] = address.Module
-        }
-        hidden := map[string]bool{}
-        for _, unit := range reference.Hidden {
-          hidden[unit.ID] = true
-        }
-        for identity, entry := range modules {
-          index.references[identity] = append(index.references[identity], fileLinkReference{entry: entry, code: reference.Code, scopes: scopes, hidden: hidden})
-        }
+      hidden := map[string]bool{}
+      for _, unit := range reference.Hidden {
+        hidden[unit.ID] = true
       }
-      for _, entry := range reference.Paths {
-        module, _ := loader.moduleIdentity(entry)
-        index.modules[module] = true
+      modules := map[string]string{}
+      for _, entry := range append(slices.Clone(reference.Paths), reference.Entries...) {
+        identity, _ := loader.moduleIdentity(entry)
+        modules[identity] = entry
       }
-      for _, address := range reference.Published {
-        module, _ := loader.moduleIdentity(address.Module)
-        index.modules[module] = true
-        key := scopedTargetKey{path: module, target: encodeTypeScriptIdentity(address.Segments)}
-        target := index.targets
-        if address.Unit.Hidden != "" {
-          target = index.hidden
-        } else if !scopes[address.Unit.ID] {
-          continue
-        }
-        if target[key] == nil {
-          target[key] = map[string]*evidenceUnit{}
-        }
-        target[key][address.Unit.ID] = address.Unit
+      for identity, entry := range modules {
+        index[identity] = append(index[identity], fileLinkReference{entry: entry, code: reference.Code, scopes: scopes, hidden: hidden})
       }
     }
   }
@@ -343,16 +275,12 @@ type fileLinkReference struct {
 }
 
 // Namespace cycles have infinitely many possible spellings but a citation has
-// finitely many segments. Resolve that path on demand, then apply the same
-// reference membership as the finite population index.
-func queryFileLinkClaims(index map[int]*fileLinkClaimIndex, owners []claimState, module string, segments []string, legacy bool) (map[string]*evidenceUnit, map[string]*evidenceUnit) {
+// finitely many segments. Resolve that path on demand, then apply the
+// membership of the reference.
+func queryFileLinkClaims(index map[int]fileLinkClaimIndex, owners []claimState, module string, segments []string, legacy bool) (map[string]*evidenceUnit, map[string]*evidenceUnit) {
   found, hidden := map[string]*evidenceUnit{}, map[string]*evidenceUnit{}
   for _, owner := range owners {
-    claim := index[owner.Spec.Index]
-    if claim == nil {
-      continue
-    }
-    for _, reference := range claim.references[module] {
+    for _, reference := range index[owner.Spec.Index][module] {
       for _, unit := range reference.code.lookup(reference.entry, segments, legacy) {
         if unit.Hidden != "" {
           if reference.hidden[unit.ID] {

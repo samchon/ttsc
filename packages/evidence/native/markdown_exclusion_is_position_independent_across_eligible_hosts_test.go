@@ -14,9 +14,10 @@ import (
  *
  *  1. Place one exclusion under the first selected H2 host.
  *  2. Move the same exclusion under a second selected H2 host.
- *  3. Assert both graphs satisfy the same source unit.
+ *  3. Assert both graphs satisfy the same source unit, which both owe without the
+ *     exclusion.
  *
- * @evidence contracts/testing.md#behavioral-verification graphRule.Check through the authored project-rule fixture exercises this case. Verifies exclusion position independence: moving an exclusion between two eligible Markdown hosts leaves the acknowledged source unit unchanged.
+ * @evidence contracts/testing.md#behavioral-verification For each placement assertSatisfied requires the graph rule to report nothing, and to owe the H2 `docs/spec.md#contract` alone once the exclusion is taken away.
  *
  * @evidence contracts/testing.md#independent-expectations Both authored H2 placements carry the same exclusion of contract and must discharge the same obligation; position cannot change the exclusion target.
  *
@@ -42,11 +43,10 @@ func TestMarkdownExclusionIsPositionIndependentAcrossEligibleHosts(t *testing.T)
 `,
   } {
     t.Run(name, func(t *testing.T) {
-      messages := runIndexRule(t, map[string]string{
+      assertSatisfied(t, runIndexRule, map[string]string{
         "docs/spec.md":   "## Contract\n",
         "refs/ledger.md": ledger,
-      }, config)
-      assertNoProblems(t, messages)
+      }, config, owedUnit{"Markdown H2", "docs/spec.md#contract"})
     })
   }
 }

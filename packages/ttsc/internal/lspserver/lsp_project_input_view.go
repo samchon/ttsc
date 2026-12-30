@@ -3,6 +3,8 @@ package lspserver
 import (
   "path/filepath"
   "strings"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/pathidentity"
 )
 
 // projectInputView matches the URIs of one watched-file batch against the
@@ -45,14 +47,14 @@ func (s *NativePluginSource) projectInputView() *projectInputView {
 
 // ProjectInputMatchesURI is NativePluginSource.ProjectInputMatchesURI.
 func (view *projectInputView) ProjectInputMatchesURI(uri string) bool {
-  location, ok := filePathFromURI(uri)
-  return ok && view.probes.snapshotMatches(view.snapshot, location)
+  location, err := pathidentity.FromURI(uri)
+  return err == nil && view.probes.snapshotMatches(view.snapshot, location)
 }
 
 // ProjectInputOwnersForURI is NativePluginSource.ProjectInputOwnersForURI.
 func (view *projectInputView) ProjectInputOwnersForURI(uri string) []string {
-  location, ok := filePathFromURI(uri)
-  if !ok {
+  location, err := pathidentity.FromURI(uri)
+  if err != nil {
     return nil
   }
   owners := []string{}
@@ -67,8 +69,8 @@ func (view *projectInputView) ProjectInputOwnersForURI(uri string) []string {
 // ProjectInputReloadMatchesChange is
 // NativePluginSource.ProjectInputReloadMatchesChange.
 func (view *projectInputView) ProjectInputReloadMatchesChange(uri string, _ *int) bool {
-  location, ok := filePathFromURI(uri)
-  if !ok {
+  location, err := pathidentity.FromURI(uri)
+  if err != nil {
     return false
   }
   snapshot, probes := view.snapshot, view.probes
@@ -139,12 +141,46 @@ type projectInputProbes struct {
 
 // projectInputGlobSubject is a pattern or a candidate as glob matching compares
 // it: the resolved path's volume and segments, with the case policy of the
-// directory that holds each segment. A nil policy is case sensitive.
+// directory that holds each segment.
 type projectInputGlobSubject struct {
   found         bool
   volume        string
   segments      []string
   caseSensitive []bool
+}
+
+func newProjectInputGlobSubject(location string) projectInputGlobSubject {
+  physical, below, found := pathidentity.NearestExisting(location)
+  if !found {
+    return projectInputGlobSubject{}
+  }
+  volume, names := pathidentity.Names(physical)
+  if len(below) != 0 {
+    answer := pathidentity.CaseIn(physical)
+    for _, name := range below {
+      names = append(names, pathidentity.Name{Text: name, Case: answer})
+    }
+  }
+  return projectInputGlobSubjectOf(volume, names)
+}
+
+// projectInputGlobSubjectOf admits both spellings of a name whose folder gives
+// no answer, because a lost change is worse than one that is checked in vain.
+func projectInputGlobSubjectOf(volume string, names []pathidentity.Name) projectInputGlobSubject {
+  subject := projectInputGlobSubject{found: true, volume: strings.ToLower(filepath.ToSlash(volume))}
+  for _, name := range names {
+    subject.segments = append(subject.segments, name.Text)
+    subject.caseSensitive = append(subject.caseSensitive, name.Case == pathidentity.CaseTold)
+  }
+  return subject
+}
+
+// matches compares pattern with candidate by the case policy of the candidate.
+// The names of a pattern below a wildcard do not exist, so only the folders of
+// the candidate can tell (samchon/ttsc#3939).
+func (pattern projectInputGlobSubject) matches(candidate projectInputGlobSubject) bool {
+  return pattern.found && candidate.found && pattern.volume == candidate.volume &&
+    matchProjectInputGlob(pattern.segments, candidate.segments, candidate.caseSensitive)
 }
 
 func newProjectInputProbes() *projectInputProbes {
@@ -168,21 +204,21 @@ func probeOnce[K comparable, V any](probes *projectInputProbes, held map[K]V, ke
   return answer
 }
 
-// realPath is realProjectInputPath.
+// realPath is pathidentity.Real.
 func (probes *projectInputProbes) realPath(location string) string {
-  return probeOnce(probes, probes.reals, location, func() string { return realProjectInputPath(location) })
+  return probeOnce(probes, probes.reals, location, func() string { return pathidentity.Real(location) })
 }
 
 // realEntryPath is realProjectInputEntryPath. Entries of one directory share
 // its answer.
 func (probes *projectInputProbes) realEntryPath(location string) string {
-  native := projectInputFilesystemPath(location)
-  return filepath.Join(probes.realPath(filepath.Dir(native)), filepath.Base(native))
+  directory, name := splitProjectInputEntryPath(location)
+  return filepath.Join(probes.realPath(directory), name)
 }
 
-// pathKey is projectInputPathKey.
+// pathKey is pathidentity.Key.
 func (probes *projectInputProbes) pathKey(location string) string {
-  return probeOnce(probes, probes.keys, location, func() string { return projectInputPathKey(location) })
+  return probeOnce(probes, probes.keys, location, func() string { return pathidentity.Key(location) })
 }
 
 // directoryDigest is projectInputReloadDirectoryDigest. A view counts the same
@@ -196,8 +232,7 @@ func (probes *projectInputProbes) directoryDigest(directory string, names []stri
 //
 // An editor URI may use a Windows short component or a symlinked ancestor such
 // as macOS `/var`. Exact files resolve both spellings physically. Glob matching
-// additionally retains the candidate path so Windows can apply the semantics
-// of the directory that owns each matched segment.
+// also applies the semantics of the directory that owns each matched segment.
 func (probes *projectInputProbes) snapshotMatches(snapshot LSPProjectInputSnapshot, candidate string) bool {
   if len(snapshot.links) != 0 {
     if snapshot.links[probes.pathKey(probes.realEntryPath(candidate))].data {
@@ -224,9 +259,7 @@ func (probes *projectInputProbes) globMatches(pattern, candidate string) bool {
   subject := func(location string) projectInputGlobSubject {
     return probeOnce(probes, probes.subjects, location, func() projectInputGlobSubject { return newProjectInputGlobSubject(location) })
   }
-  left, right := subject(pattern), subject(candidate)
-  return left.found && right.found && left.volume == right.volume &&
-    matchProjectInputGlob(left.segments, right.segments, right.caseSensitive)
+  return subject(pattern).matches(subject(candidate))
 }
 
 // containsImmediate reports whether candidate, resolved already, is directory

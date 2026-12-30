@@ -24,7 +24,7 @@ import (
  * @evidence contracts/testing.md#execution-ownership TestDocumentedSkipsFunctionMergedNamespaceMembers is a Go unit entry in the native test process; runDocumentedRule parses each source with the TypeScript parser and calls the documented rule directly, with no consumer install or product host.
  */
 func TestDocumentedSkipsFunctionMergedNamespaceMembers(t *testing.T) {
-  assertSilent(t, runDocumentedRule(t, "src/health.ts", `
+  assertNoProblems(t, runDocumentedRule(t, "src/health.ts", `
 /** Returns the process health marker. */
 export function get(connection: string): string {
   return get.simulate(connection);

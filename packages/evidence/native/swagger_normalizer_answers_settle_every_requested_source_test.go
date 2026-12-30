@@ -24,9 +24,9 @@ import (
  * @evidence contracts/testing.md#execution-ownership The answer is supplied as text and settled in the Go test process with an isolated cache. No Node process starts; test-evidence owns what the normalizer answers, and TestEvidenceBridge what the process is asked.
  */
 func TestSwaggerNormalizerAnswersSettleEveryRequestedSource(t *testing.T) {
-  pending := []string{"good.json", "refused.json", "unread.json", "forgotten.json"}
+  pending := []string{"good.json", "conflict.json", "refused.json", "unread.json", "forgotten.json"}
   config := swaggerCacheConfig(t, pending...)
-  config.memory = newEvidenceMemory()
+  memory := newEvidenceMemory()
   inventories := map[string]*artifactInventory{}
   for _, source := range pending {
     inventories[source] = &artifactInventory{Path: source, Type: artifactSwagger}
@@ -34,9 +34,12 @@ func TestSwaggerNormalizerAnswersSettleEveryRequestedSource(t *testing.T) {
   result, err := normalizeSwaggerSources(answering(`{"documents":[
     {"source":"good.json","digest":"good","operations":[{"method":"post","path":"/members","digest":"operation"}]},
     {"source":"good.json","digest":"again","operations":[{"method":"get","path":"/again","digest":"again"}]},
+    {"source":"conflict.json","digest":"conflict","operations":[{"method":"get","path":"/conflict","digest":"conflict-op"}]},
     {"source":"foreign.json","digest":"foreign","operations":[]}
   ],"problems":[
+    {"source":"conflict.json","digest":"conflict-bad","message":"late conflict failure"},
     {"source":"refused.json","digest":"refused","message":"version 4.0.0 is not supported"},
+    {"source":"refused.json","digest":"refused-again","message":"second refusal"},
     {"source":"unread.json","digest":"","message":"no such file"},
     {"source":"stranger.json","digest":"stranger","message":"unknown"}
   ]}`), "", nil, nil)
@@ -44,9 +47,11 @@ func TestSwaggerNormalizerAnswersSettleEveryRequestedSource(t *testing.T) {
     t.Fatal(err)
   }
 
-  problems := problemMessages(settleSwaggerAnswer("", config, inventories, pending, result))
+  problems := problemMessages(settleSwaggerAnswer("", config, evidenceSession{memory: memory}, inventories, pending, result))
   for _, expected := range []string{
     "returned source 'good.json' more than once",
+    "returned source 'conflict.json' more than once",
+    "returned source 'refused.json' more than once",
     "returned an unconfigured source 'foreign.json'",
     "could not normalize Swagger source 'refused.json' to @typia/interface OpenApi.IDocument: version 4.0.0 is not supported",
     "could not normalize Swagger source 'unread.json'",
@@ -57,7 +62,7 @@ func TestSwaggerNormalizerAnswersSettleEveryRequestedSource(t *testing.T) {
       t.Errorf("%q was reported %d times in %v", expected, count, problems)
     }
   }
-  if len(problems) != 6 {
+  if len(problems) != 8 {
     t.Errorf("want one diagnostic for each bad entry, got %v", problems)
   }
 
@@ -65,21 +70,29 @@ func TestSwaggerNormalizerAnswersSettleEveryRequestedSource(t *testing.T) {
   if len(good.Units) != 1 || good.Units[0].Target != "POST:/members" || good.Units[0].Digest != "operation" || good.LoadFailed || len(good.Problems) != 0 {
     t.Errorf("the good source must keep its first answer alone: %#v", good)
   }
-  for _, source := range pending[1:] {
+  conflict := inventories["conflict.json"]
+  if len(conflict.Units) != 1 || conflict.Units[0].Target != "GET:/conflict" || conflict.LoadFailed || len(conflict.Problems) != 0 {
+    t.Errorf("a source answered as both document and problem must keep its first answer alone: %#v", conflict)
+  }
+  for _, source := range pending[2:] {
     if inventory := inventories[source]; !inventory.LoadFailed || len(inventory.Units) != 0 || len(inventory.Problems) != 1 {
       t.Errorf("%s must be a failed inventory: %#v", source, inventory)
     }
   }
 
-  documents := config.memory.documents
+  documents := memory.documents
   if outcome, hit := documents.lookup("good"); !hit ||
     !reflect.DeepEqual(outcome.Operations, []swaggerOperation{{Method: "post", Path: "/members", Digest: "operation"}}) {
     t.Errorf("the good answer was remembered as %#v, %v", outcome, hit)
   }
+  if outcome, hit := documents.lookup("conflict"); !hit || outcome.Rejected ||
+    !reflect.DeepEqual(outcome.Operations, []swaggerOperation{{Method: "get", Path: "/conflict", Digest: "conflict-op"}}) {
+    t.Errorf("the conflict source must keep its first settled answer: %#v, %v", outcome, hit)
+  }
   if outcome, hit := documents.lookup("refused"); !hit || !outcome.Rejected || outcome.Problem != "version 4.0.0 is not supported" {
     t.Errorf("the refusal was remembered as %#v, %v", outcome, hit)
   }
-  if len(documents.entries) != 2 {
+  if len(documents.entries) != 3 {
     t.Errorf("only settled digests may be remembered: %v", documents.order)
   }
 

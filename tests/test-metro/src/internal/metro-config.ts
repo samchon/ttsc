@@ -588,6 +588,20 @@ export async function assertWithTtscChainsAnExistingTransformer(): Promise<void>
       fs.realpathSync(lookalike),
       "a foreign module named transformer.js must still be chained",
     );
+    const alone = writeModule(
+      tempProjectRoot(),
+      "lib/transformer.js",
+      "module.exports = {};\n",
+    );
+    withTtsc({
+      projectRoot: lookalikeRoot,
+      transformer: { babelTransformerPath: alone },
+    });
+    assert.equal(
+      published().upstreamTransformer,
+      fs.realpathSync(alone),
+      "and so must one that no package owns",
+    );
   });
 }
 

@@ -52,6 +52,19 @@ export function test_strip_factory_rejects_inline_calls(): void {
         return true;
       },
     );
+    assert.throws(
+      () =>
+        factory({
+          ...context,
+          plugin: { transform: "@ttsc/strip", zebra: 1, alpha: 2 },
+        }),
+      (error: unknown) => {
+        assert.ok(error instanceof Error);
+        assert.match(error.message, /unsupported key "alpha"/);
+        assert.match(error.message, /configFile/);
+        return true;
+      },
+    );
 
     const config = path.join(root, "strip.config.json");
     assert.deepEqual(

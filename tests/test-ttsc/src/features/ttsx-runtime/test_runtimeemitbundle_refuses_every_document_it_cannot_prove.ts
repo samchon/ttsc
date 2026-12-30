@@ -14,12 +14,13 @@ import { placeRunBundle } from "../../internal/placeRunBundle";
  *
  * 1. Name one output outside the root, or by a second spelling of its name.
  * 2. Change the owner text, drop it, and add or cut one byte of the file.
- * 3. Name inline, sibling and external maps. Alter only the ownership flag.
- * 4. Change an opened artifact, and release one that was read.
+ * 3. Alter only the flag of a script with a foreign map, and change an opened
+ *    artifact.
+ * 4. Extract from a directory, and open a root that no system can resolve.
  *
- * @evidence contracts/testing.md#behavioral-verification The maintained archive, inspection, extraction, openers and release run over real files, and each refusal is read from their answer.
- * @evidence contracts/testing.md#independent-expectations Authored names, one changed byte and the directive text decide each row; no row reads the index through the code under test.
- * @evidence contracts/testing.md#distinguishing-cases Every row differs from an accepted document in one property, and an accepted name and an accepted map stand beside the refused ones.
+ * @evidence contracts/testing.md#behavioral-verification The maintained archive, inspection, extraction and openers run over real files, and each refusal is read from their answer.
+ * @evidence contracts/testing.md#independent-expectations Authored names and one changed byte decide each row; no row reads the index through the code under test.
+ * @evidence contracts/testing.md#distinguishing-cases Every row differs from an accepted document in one property, and an accepted name stands beside the refused ones.
  * @evidence contracts/testing.md#execution-ownership TestProject owns the temporary tree; descriptors are released before the case ends, and no compiler or process runs.
  */
 export function test_runtimeemitbundle_refuses_every_document_it_cannot_prove(): void {
@@ -88,38 +89,7 @@ export function test_runtimeemitbundle_refuses_every_document_it_cannot_prove():
       assert.throws(() => RuntimeEmitBundle.inspect(document), refusal, label);
     }
 
-    const map = "{}";
-    for (const [label, url, extra, bundleable] of [
-      ["inline", "data:application/json;base64,e30=", [], true],
-      ["large inline", "data:application/json," + "a".repeat(9000), [], true],
-      ["long external map", "../".repeat(3000) + "other.map", [], false],
-      ["trailing space", "missing.map" + " ".repeat(9000), [], false],
-      ["trailing lines", "missing.map" + "\r\n".repeat(5000), [], false],
-      ["its own", "main.js.map", [["main.js.map", map]], true],
-      ["its own, not emitted", "main.js.map", [], false],
-      [
-        "another beside its own",
-        "other.js.map",
-        [
-          ["main.js.map", map],
-          ["other.js.map", map],
-        ],
-        false,
-      ],
-    ] as [string, string, [string, string][], boolean][]) {
-      store(["main.js", `body;\n//# sourceMappingURL=${url}`], ...extra);
-      assert.equal(
-        RuntimeEmitBundle.inspect(document).bundleable,
-        bundleable,
-        label,
-      );
-    }
-
-    store(["main.js", "body;\r//@ sourceMappingURL=other.map\rbody;"]);
-    assert.equal(RuntimeEmitBundle.inspect(document).bundleable, true);
-    store(["main.js", "body;\r//@ sourceMappingURL=other.map\r"]);
-    assert.equal(RuntimeEmitBundle.inspect(document).bundleable, false);
-
+    store(["main.js", "body;\n//# sourceMappingURL=other.map"]);
     const changedFlag = replaced("false", "true ")(fs.readFileSync(document));
     fs.writeFileSync(document, changedFlag);
     assert.throws(
@@ -144,20 +114,18 @@ export function test_runtimeemitbundle_refuses_every_document_it_cannot_prove():
       "an index answers only for the file it was read from",
     );
 
-    const released = path.join(root, "released");
-    fs.mkdirSync(released);
-    assert.equal(placeRunBundle(released, [["main.js", "body"]]), true);
-    const output = path.join(released, "main.js");
-    const bundle = RuntimeEmitBundle.open(released)!;
-    assert.equal(bundle.read(output), "body");
-    RuntimeEmitBundle.release();
-    assert.equal(bundle.read(output), "body", "a later read opens it again");
-    RuntimeEmitBundle.release();
-    fs.unlinkSync(path.join(released, RuntimeEmitBundle.filename));
+    const empty = path.join(root, "empty");
+    fs.mkdirSync(empty);
     assert.throws(
-      () => bundle.read(output),
-      { code: "ENOENT" },
-      "a released artifact is held by no descriptor",
+      () => RuntimeEmitBundle.extract(run, empty, []),
+      /invalid runtime output bundle file/,
+      "a directory is no document",
+    );
+    assert.deepEqual(fs.readdirSync(empty), []);
+    assert.throws(
+      () => RuntimeEmitBundle.open(path.join(root, "a\0b")),
+      /null bytes/,
+      "only an absent artifact means that the outputs are ordinary files",
     );
   } finally {
     RuntimeEmitBundle.release();

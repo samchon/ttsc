@@ -2,6 +2,8 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
+import { nativeRealpath } from "../../../internal/pathIdentity/nativeRealpath";
+import { statMetadataStamp } from "../../../internal/statMetadataStamp";
 import { RuntimeOutputDelivery } from "./RuntimeOutputDelivery";
 
 /**
@@ -578,7 +580,7 @@ export class RuntimeEmitBundle {
     try {
       // Two run roots may hard-link the same bytes. Bind the index to the
       // physical root, even if a caller's directory link changes its target.
-      root = fs.realpathSync.native(path.resolve(root));
+      root = nativeRealpath(path.resolve(root));
       file = path.join(root, this.filename);
       stat = fs.lstatSync(file, { bigint: true });
     } catch (error) {
@@ -704,9 +706,7 @@ export class RuntimeEmitBundle {
 
   /** Identity, size and both stamps of an artifact. */
   private static signature(stat: fs.BigIntStats): string {
-    return [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(
-      ":",
-    );
+    return statMetadataStamp(stat);
   }
 
   /**
@@ -804,7 +804,7 @@ export class RuntimeEmitBundle {
     if (direct !== null) return direct;
     try {
       // Outside spellings are mutable even though the run root is private.
-      const resolved = fs.realpathSync.native(path.dirname(absolute));
+      const resolved = nativeRealpath(path.dirname(absolute));
       return below(path.join(resolved, path.basename(absolute)));
     } catch {
       return null;

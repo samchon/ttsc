@@ -18,12 +18,6 @@ import (
   shimscanner "github.com/microsoft/typescript-go/shim/scanner"
 )
 
-type commentToken struct {
-  kind shimast.Kind
-  pos  int
-  end  int
-}
-
 type sourceSpan struct {
   pos int
   end int
@@ -38,54 +32,19 @@ type sourceSpan struct {
 // ordinary JavaScript trivia or punctuation. This preserves the scanner's
 // complete comment and line-terminator behavior without guessing whether a
 // slash is division, manually tracking template braces, or special-casing JSX
-// strings. Exact ranges are deduplicated before the callback runs because a
-// recovery AST can expose overlapping token nodes for malformed source.
+// strings.
 func forEachComment(file *shimast.SourceFile, visit func(kind shimast.Kind, pos, end int)) {
-  if file == nil || visit == nil {
-    return
-  }
   text := file.Text()
-  opaque := parserOpaqueTokenSpans(file)
-  comments := make([]commentToken, 0)
-  seen := make(map[sourceSpan]struct{})
-  gapScanner := shimscanner.NewScanner()
-  collect := func(kind shimast.Kind, pos, end int) {
-    if pos < 0 || end <= pos || end > len(text) {
-      return
-    }
-    span := sourceSpan{pos: pos, end: end}
-    if _, ok := seen[span]; ok {
-      return
-    }
-    seen[span] = struct{}{}
-    comments = append(comments, commentToken{kind: kind, pos: pos, end: end})
-  }
-
+  scanner := shimscanner.NewScanner()
   cursor := 0
-  for _, span := range opaque {
-    if cursor < span.pos {
-      scanCommentGap(gapScanner, text, cursor, span.pos, collect)
-    }
-    if span.end > cursor {
-      cursor = span.end
-    }
+  for _, span := range parserOpaqueTokenSpans(file) {
+    scanCommentGap(scanner, text, cursor, span.pos, visit)
+    cursor = max(cursor, span.end)
   }
-  if cursor < len(text) {
-    scanCommentGap(gapScanner, text, cursor, len(text), collect)
-  }
-
-  sort.Slice(comments, func(i, j int) bool {
-    if comments[i].pos != comments[j].pos {
-      return comments[i].pos < comments[j].pos
-    }
-    return comments[i].end < comments[j].end
-  })
-  for _, comment := range comments {
-    visit(comment.kind, comment.pos, comment.end)
-  }
+  scanCommentGap(scanner, text, cursor, len(text), visit)
 }
 
-// parserOpaqueTokenSpans returns merged source ranges for the parser-owned
+// parserOpaqueTokenSpans returns the ordered source ranges of the parser-owned
 // tokens whose contents a context-free scanner cannot classify: strings,
 // regex literals, template heads/middles/tails, and JSX text. Numeric literals,
 // identifiers, keywords, and punctuation remain in the scanned gaps because
@@ -95,9 +54,6 @@ func parserOpaqueTokenSpans(file *shimast.SourceFile) []sourceSpan {
   spans := make([]sourceSpan, 0)
   var walk func(*shimast.Node) bool
   walk = func(node *shimast.Node) bool {
-    if node == nil {
-      return false
-    }
     if parserOpaqueTokenKind(node.Kind) {
       pos := shimscanner.GetTokenPosOfNode(node, file, false /*includeJSDoc*/)
       if pos >= 0 && node.End() > pos && node.End() <= len(file.Text()) {
@@ -109,27 +65,8 @@ func parserOpaqueTokenSpans(file *shimast.SourceFile) []sourceSpan {
     return false
   }
   walk(file.AsNode())
-  sort.Slice(spans, func(i, j int) bool {
-    if spans[i].pos != spans[j].pos {
-      return spans[i].pos < spans[j].pos
-    }
-    return spans[i].end < spans[j].end
-  })
-  if len(spans) < 2 {
-    return spans
-  }
-  merged := spans[:1]
-  for _, span := range spans[1:] {
-    last := &merged[len(merged)-1]
-    if span.pos <= last.end {
-      if span.end > last.end {
-        last.end = span.end
-      }
-      continue
-    }
-    merged = append(merged, span)
-  }
-  return merged
+  sort.Slice(spans, func(i, j int) bool { return spans[i].pos < spans[j].pos })
+  return spans
 }
 
 func parserOpaqueTokenKind(kind shimast.Kind) bool {
@@ -143,7 +80,7 @@ func parserOpaqueTokenKind(kind shimast.Kind) bool {
 // CRLF and Unicode line-terminator behavior without range arithmetic in a
 // second comment parser.
 func scanCommentGap(scanner *shimscanner.Scanner, text string, from, to int, visit func(kind shimast.Kind, pos, end int)) {
-  if scanner == nil || from < 0 || to <= from || to > len(text) {
+  if to <= from {
     return
   }
   scanner.SetText(text[from:to])

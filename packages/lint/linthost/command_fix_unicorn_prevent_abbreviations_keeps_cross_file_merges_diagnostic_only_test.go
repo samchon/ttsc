@@ -6,9 +6,16 @@ import (
   "testing"
 )
 
-// TestCommandFixUnicornPreventAbbreviationsKeepsCrossFileMergesDiagnosticOnly verifies that public in-process fix dispatch checks diagnostic exit/output and both unchanged cross-file declarations.
+// TestCommandFixUnicornPreventAbbreviationsKeepsCrossFileMergesDiagnosticOnly
+// verifies that the fix command leaves a declaration that merges with one in
+// another file.
 //
-// The two authored interface Ctx declarations share one global identity across source files. A source-local automatic rename must not split that identity; literal original bytes in both files establish the conservative no-write result.
+// Two global `interface Ctx` are one type. A fix changes one file at a time
+// and would split it.
+//
+//  1. Write a project with one part of the interface in each of two files.
+//  2. Run the fix command and require the finding and exit code 2.
+//  3. Require both files unchanged.
 //
 // @evidence contracts/testing.md#behavioral-verification Actual run(fix) returns status two with empty stdout and a unicorn/prevent-abbreviations diagnostic, while both complete interface Ctx source files remain unchanged.
 // @evidence contracts/testing.md#independent-expectations The two authored interface Ctx declarations share one global identity across source files. A source-local automatic rename must not split that identity; literal original bytes in both files establish the conservative no-write result.

@@ -17,7 +17,7 @@ import (
  *
  * @evidence contracts/testing.md#behavioral-verification runIndexRule gathers review findings for Public.property reached through a barrel and a source glob, with Markdown and TypeScript claim carriers; exactly one unique fingerprint is required.
  * @evidence contracts/testing.md#independent-expectations One resolved declaration scope has one fingerprint regardless of population alias. This is an equality relation over implementation-produced values, not a known hash oracle.
- * @evidence contracts/testing.md#distinguishing-cases The two carrier subtests vary syntax while comparing repeated projections; the nonempty fingerprint set detects absence, but does not assert each finding's count or content.
+ * @evidence contracts/testing.md#distinguishing-cases The two carrier subtests vary syntax while comparing repeated projections. Exactly one finding per reference must arrive, and each must name a fingerprint, so one finding cannot agree with itself.
  * @evidence contracts/testing.md#execution-ownership TestFileLinkReviewsIgnorePopulationAliases is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; in-memory Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
  */
 func TestFileLinkReviewsIgnorePopulationAliases(t *testing.T) {
@@ -38,10 +38,15 @@ func TestFileLinkReviewsIgnorePopulationAliases(t *testing.T) {
 ]}]}`)
       fingerprints := map[string]bool{}
       pattern := regexp.MustCompile(` #([0-9a-f]{7}) `)
+      if len(messages) != 2 {
+        t.Fatalf("each of the two references must ask for a review: %v", messages)
+      }
       for _, message := range messages {
-        if match := pattern.FindStringSubmatch(message); len(match) == 2 {
-          fingerprints[match[1]] = true
+        match := pattern.FindStringSubmatch(message)
+        if len(match) != 2 {
+          t.Fatalf("a finding names no fingerprint: %q", message)
         }
+        fingerprints[match[1]] = true
       }
       if len(fingerprints) != 1 {
         t.Fatalf("one citation must require one fingerprint, got %v: %v", fingerprints, messages)

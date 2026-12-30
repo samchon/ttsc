@@ -3,10 +3,9 @@
 // roundabout spelling of the same constant. Writing the keyword
 // explicitly adds noise without changing behavior.
 //
-// Minimum-viable port: only the `return` statement shape fires. The
-// call-argument case is intentionally skipped because matching it
-// safely requires knowing which callees accept omission, and the
-// parameter-default case (`function f(x = undefined)`) is deferred.
+// Only the `return` statement fires. Upstream also reports an argument, a
+// default and an initializer, which TypeScript may need: `f(undefined)` fits a
+// required parameter, and `function f(x = undefined)` makes `x` optional.
 //
 // AST-only: visit each `ReturnStatement` whose expression after
 // `stripParens` is either the `undefined` keyword/identifier or the

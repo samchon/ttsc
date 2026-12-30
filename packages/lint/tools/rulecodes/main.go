@@ -16,17 +16,19 @@ import (
 func main() {
   root := flag.String("root", ".", "path to the packages/lint module")
   flag.Parse()
+  updateLedger(*root, linthost.AllRuleNames())
+}
 
-  ledgerPath := filepath.Join(*root, "linthost", "rule_codes.json")
+// updateLedger gives every rule without a code one, in the module at root.
+func updateLedger(root string, names []string) {
+  ledgerPath := filepath.Join(root, "linthost", "rule_codes.json")
   ledger := readLedger(ledgerPath)
-  assigned, err := rulecode.Allocate(ledger, linthost.AllRuleNames())
+  assigned, err := rulecode.Allocate(ledger, names)
   if err != nil {
     panic(err)
   }
-  content, err := json.MarshalIndent(assigned, "", "  ")
-  if err != nil {
-    panic(err)
-  }
+  // assigned is map[string]int32, which encoding/json marshals unconditionally.
+  content, _ := json.MarshalIndent(assigned, "", "  ")
   content = append(content, '\n')
   writeFile(ledgerPath, content)
 }

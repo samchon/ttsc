@@ -2,23 +2,23 @@ import path from "node:path";
 
 import type { ITtscProjectMembershipPolicy } from "../../tsconfig/ITtscProjectMembershipPolicy";
 import { PERMISSIVE_PROJECT_MEMBERSHIP_POLICY } from "../../tsconfig/PERMISSIVE_PROJECT_MEMBERSHIP_POLICY";
-import { isClockProbePath } from "../clock/isClockProbePath";
 import { DEFAULT_FILESYSTEM_OPERATIONS } from "../filesystem/DEFAULT_FILESYSTEM_OPERATIONS";
 import type { TtscTransformFilesystemOperations } from "../filesystem/TtscTransformFilesystemOperations";
-import { createHostPathIdentityContext } from "../filesystem/createHostPathIdentityContext";
+import { createWatchPathIdentityContext } from "../filesystem/createWatchPathIdentityContext";
 import { pathIdentityKey } from "../filesystem/pathIdentityKey";
 import { pathIsWithin } from "../filesystem/pathIsWithin";
 import type { TtscProjectDirectorySnapshot } from "../project/TtscProjectDirectorySnapshot";
 import { isPossibleProgramFileName } from "../project/isPossibleProgramFileName";
 import { isProjectWalkDirectory } from "../project/isProjectWalkDirectory";
 import { reportsProgramMembership } from "../project/reportsProgramMembership";
+import type { TrackerEventFilters } from "./TrackerEventFilters";
 import type { TtscProjectMutationTracker } from "./TtscProjectMutationTracker";
 import { registerBrokeredMutationTracker } from "./broker/registerBrokeredMutationTracker";
 import { usesWatchBroker } from "./broker/usesWatchBroker";
 import { closeDirectoryWatches } from "./closeDirectoryWatches";
+import { createPathAliasMatcher } from "./createPathAliasMatcher";
 import { openDirectoryWatch } from "./openDirectoryWatch";
-import { recordProjectChange } from "./recordProjectChange";
-import { recordProjectMutation } from "./recordProjectMutation";
+import { recordTrackerEvent } from "./recordTrackerEvent";
 import { settleOpenedDirectoryWatches } from "./settleOpenedDirectoryWatches";
 import { watchLocationIdentity } from "./watchLocationIdentity";
 
@@ -41,10 +41,11 @@ import { watchLocationIdentity } from "./watchLocationIdentity";
  * notification authority except below such a proven excluded directory, so a
  * recursive backend's writes to a cache or output tree cost no proof, nor does
  * an edit to an existing unlinked file whose every name the program cannot
- * admit (samchon/ttsc#1737). Named events also compare current native identity
- * and case policy with the retained identity transaction. Retargeting withdraws
- * notification authority without changing the meaning of earlier recorded event
- * spellings.
+ * admit (samchon/ttsc#1737). Neither applies to an event path that can be
+ * another name of a captured input or of a walked directory. Named events also
+ * compare current native identity and case policy with the retained identity
+ * transaction. Retargeting withdraws notification authority without changing
+ * the meaning of earlier recorded event spellings.
  *
  * @evidence contracts/common.md#principled-implementation
  *   The project walk and membership policy own structural relevance; content
@@ -55,8 +56,8 @@ import { watchLocationIdentity } from "./watchLocationIdentity";
  *   Content and membership exclusion require normal directory identity and both
  *   policy spellings; captured native input aliases remain content witnesses.
  * @evidence contracts/common.md#clear-and-simple-design
- *   One root, directory index and filter set define the tracker; broker and local
- *   paths share those decisions rather than duplicating backend-specific policies.
+ *   One root, directory index and filter set define the tracker; the broker and
+ *   the local listener hand both to `recordTrackerEvent`.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts
  *   Unknown events conservatively invalidate membership; excluded trees follow
  *   the supplied project policy, not a test-shaped path blacklist or watcher patch.
@@ -66,6 +67,8 @@ import { watchLocationIdentity } from "./watchLocationIdentity";
  * @evidence contracts/portability.md#os-neutral-implementation
  *   OS-neutral relevance uses the view's path grammar, identity context and native
  *   directory identity rather than platform-wide case folding or alias prefixes.
+ *   A name the policy rejects is compared by file id with the known names it
+ *   could share, because a short or folded name can hide a member.
  * @evidence contracts/performance.md#efficient-algorithms
  *   Known directory keys provide expected-constant admission checks; common-root
  *   discovery follows ancestor depth and the observer visits admitted directories
@@ -100,12 +103,21 @@ export async function createProjectMutationTracker(
   covered: ReadonlySet<string>,
   filesystem: TtscTransformFilesystemOperations = DEFAULT_FILESYSTEM_OPERATIONS,
   policy: ITtscProjectMembershipPolicy = PERMISSIVE_PROJECT_MEMBERSHIP_POLICY,
+  /**
+   * Registers the watches with the isolated broker, on a system whose own
+   * watches run there (`usesWatchBroker`).
+   */
+  register:
+    | typeof registerBrokeredMutationTracker
+    | undefined = usesWatchBroker(filesystem)
+    ? registerBrokeredMutationTracker
+    : undefined,
 ): Promise<TtscProjectMutationTracker> {
   const paths =
     (filesystem.platform ?? process.platform) === "win32"
       ? path.win32
       : path.posix;
-  const identities = createHostPathIdentityContext(filesystem);
+  const identities = createWatchPathIdentityContext(filesystem);
   const root = commonDirectoryRoot(
     directories.map((directory) => directory.path),
     filesystem.platform,
@@ -196,11 +208,13 @@ export async function createProjectMutationTracker(
     }
     return excluded;
   };
-  // Whether an event names an existing file no spelling can make a program
-  // member: a regular file with no second hard link, whose own and physical
-  // names are both names the program cannot admit. A directory alias can move
-  // a file into the program but cannot rename it, and a removed name, a link
-  // or a directory stays conservative.
+  // Whether an event names an existing file whose spellings are no names of a
+  // program member: a regular file with no second hard link, whose own and
+  // physical names are both names the program cannot admit. A directory alias
+  // can move a file into the program but cannot rename it, and a removed name,
+  // a link or a directory stays conservative. A short name can cut the
+  // extension off a member, and a file system can return it as the physical
+  // name, so `namesKnown` is asked first.
   const existingNonProgramFile = (changed: string): boolean => {
     try {
       const stats = filesystem.lstat(changed);
@@ -218,7 +232,7 @@ export async function createProjectMutationTracker(
   };
   const reportsMembership = (location: string, filename: string): boolean => {
     const changed = paths.join(location, filename);
-    const current = createHostPathIdentityContext(filesystem);
+    const current = createWatchPathIdentityContext(filesystem);
     if (
       pathIdentityKey(changed, identities) !==
         pathIdentityKey(changed, current) ||
@@ -246,11 +260,12 @@ export async function createProjectMutationTracker(
     // directory among them, and withdrawing authority for each sent every later
     // delivery to the whole-snapshot proof. An existing file whose every name
     // the program cannot admit is no member either, a stylesheet or an asset
-    // edited in a source directory among them, on every backend.
+    // edited in a source directory among them, on every backend. Both answers
+    // judge the spelling, so another name of a known path withdraws first.
     if (
       !membership &&
-      !excludedFromWalk(changed, true) &&
-      !existingNonProgramFile(changed)
+      (namesKnown(changed, root) ||
+        (!excludedFromWalk(changed, true) && !existingNonProgramFile(changed)))
     )
       tracker.unverified = true;
     return membership;
@@ -258,32 +273,33 @@ export async function createProjectMutationTracker(
   // Content belongs to the walk too. A recursive native backend can report
   // activity below directories the directory-level backend never opens.
   // Preserve native aliases of captured inputs before excluding any subtree.
-  let inputIdentityKeys: Set<string> | undefined;
-  try {
-    inputIdentityKeys = new Set(
-      [...covered].map((file) => pathIdentityKey(file, identities)),
-    );
-  } catch {
-    tracker.unverified = true;
-  }
+  const inputIdentityKeys = new Set(
+    [...covered].map((file) => pathIdentityKey(file, identities)),
+  );
+  // Whether an event path can be another name of a captured input or of a
+  // directory the walk entered.
+  const namesKnown = createPathAliasMatcher(
+    () => [
+      ...inputIdentityKeys,
+      ...[...knownDirectories].map((directory) =>
+        pathIdentityKey(directory, identities),
+      ),
+    ],
+    identities,
+    filesystem,
+  );
   const reportsContent = (location: string, filename: string): boolean => {
     if (!isPossibleProgramFileName(paths.basename(filename), policy))
       return false;
     const changed = paths.resolve(location, filename);
     if (covered.has(changed)) return true;
-    if (inputIdentityKeys === undefined) return true;
-    try {
-      const current = createHostPathIdentityContext(filesystem);
-      if (
-        inputIdentityKeys.has(pathIdentityKey(changed, identities)) ||
-        inputIdentityKeys.has(pathIdentityKey(changed, current))
-      )
-        return true;
-    } catch {
-      tracker.unverified = true;
+    const current = createWatchPathIdentityContext(filesystem);
+    if (
+      inputIdentityKeys.has(pathIdentityKey(changed, identities)) ||
+      inputIdentityKeys.has(pathIdentityKey(changed, current))
+    )
       return true;
-    }
-    return !excludedFromWalk(changed, false);
+    return namesKnown(changed, root) || !excludedFromWalk(changed, false);
   };
   const reportsNewMembership = (
     location: string,
@@ -294,20 +310,18 @@ export async function createProjectMutationTracker(
       !knownDirectories.has(changed) && tracker.covered?.has(changed) !== true
     );
   };
-  if (usesWatchBroker(filesystem)) {
-    await registerBrokeredMutationTracker(
+  const filters: TrackerEventFilters = {
+    changeAddsMembership: reportsNewMembership,
+    content: reportsContent,
+    membership: reportsMembership,
+  };
+  if (register !== undefined) {
+    await register(
       tracker,
       [{ directory: root, recursive: true }],
       false,
       filesystem,
-      {
-        filters: {
-          changeAddsMembership: reportsNewMembership,
-          content: reportsContent,
-          membership: reportsMembership,
-        },
-        probeRoot: root,
-      },
+      { filters, probeRoot: root },
     );
     return tracker;
   }
@@ -321,25 +335,15 @@ export async function createProjectMutationTracker(
       openDirectoryWatch(
         filesystem,
         root,
-        (eventType, filename) => {
-          // An unattributed event may stand for lost events of any kind below
-          // the root, a membership change among them (samchon/ttsc#1424).
-          if (filename === null) {
-            recordProjectMutation(tracker, root);
-            return;
-          }
-          const changed = paths.join(root, filename);
-          if (isClockProbePath(changed)) return;
-          const membership = reportsMembership(root, filename);
-          if (
-            membership &&
-            (eventType === "rename" || reportsNewMembership(root, filename))
-          ) {
-            recordProjectMutation(tracker, changed);
-          } else if (reportsContent(root, filename)) {
-            recordProjectChange(tracker, changed);
-          }
-        },
+        (eventType, filename) =>
+          recordTrackerEvent(
+            tracker,
+            filters,
+            root,
+            filename,
+            eventType,
+            paths,
+          ),
         () => {
           tracker.failed = true;
         },

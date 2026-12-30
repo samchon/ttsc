@@ -15,6 +15,7 @@ import { captureCompilerArguments } from "../../../../packages/unplugin/src/core
 import { resolveCompilerEnvironment } from "../../../../packages/unplugin/src/core/transform/tsconfig/resolveCompilerEnvironment";
 import { MISSING_INPUT_STATE } from "../../../../packages/unplugin/src/core/transform/validation/MISSING_INPUT_STATE";
 import { readProjectMembershipPolicy } from "../../../../packages/unplugin/src/core/tsconfig/readProjectMembershipPolicy";
+import { TestFailureLedger } from "../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../utils/src/TestProject";
 
 /**
@@ -205,16 +206,23 @@ function assertOnlyEqualQuestionsShareAProof(): void {
     ["lib", host("held"), "lib", workspace, true, 2],
     ["lib", base, "lib", base, true, 2],
   ];
-  for (const [first, left, second, right, answer, proofs] of rows) {
-    asked.length = 0;
-    const holds = shareInputProofs(prove);
-    holds(first, left, undefined, "a");
-    assert.equal(holds(second, right, undefined, "b"), answer);
-    assert.deepEqual(
-      asked,
-      [`${first} for a`, `${second} for b`].slice(0, proofs),
-    );
+  const ledger = new TestFailureLedger();
+  for (const [
+    index,
+    [first, left, second, right, answer, proofs],
+  ] of rows.entries()) {
+    ledger.row(`pair ${index}: ${first} -> ${second}`, () => {
+      asked.length = 0;
+      const holds = shareInputProofs(prove);
+      holds(first, left, undefined, "a");
+      assert.equal(holds(second, right, undefined, "b"), answer);
+      assert.deepEqual(
+        asked,
+        [`${first} for a`, `${second} for b`].slice(0, proofs),
+      );
+    });
   }
+  ledger.throwIfFailed("shared input proof pairs failed");
 }
 
 /**

@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import { Session } from "node:inspector/promises";
 import path from "node:path";
+import { isMainThread } from "node:worker_threads";
 
-import { WatchPaths } from "../../../../../packages/ttsc/src/launcher/internal/watch/WatchPaths";
 import { WatchTopology } from "../../../../../packages/ttsc/src/launcher/internal/watch/WatchTopology";
 import { watchDirectoryThroughFsWatch } from "../../../../../packages/ttsc/src/launcher/internal/watch/watchDirectoryThroughFsWatch";
 import { recordWatchers } from "../../../../utils/src/RecordedWatchers";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { runCoverageCase } from "../../../../utils/src/internal/runCoverageCase";
 
 /**
  * Verifies a topology collects its watch directories without walking a shared
@@ -22,16 +24,17 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 1. List 120 sources at the bottom of a 24-level chain and 150 declarations in
  *    disjoint library directories outside the project, and count path keys and
  *    containment checks during one refresh.
- * 2. Assert the key count stays below what one walk per deep source alone would
- *    cost, and the containment count stays below one check per pair of
- *    directories.
+ * 2. Assert the key count reaches one key per file and stays below what one walk
+ *    per deep source alone would cost. The containment count reaches one check
+ *    per library and stays below one check per pair of directories.
  *
- * @evidence contracts/testing.md#behavioral-verification The actual WatchTopology refreshes a real project; the counts come from the WatchPaths operations it calls.
- * @evidence contracts/testing.md#independent-expectations The bounds follow from the fixture's shape: 120 deep sources times 24 levels for repeated walks, and the square of the directory count for pairwise selection.
- * @evidence contracts/testing.md#distinguishing-cases A walk repeated per file exceeds the key bound and a pairwise Windows selection exceeds the containment bound, while the shared-walk and prefix selection stay under both.
- * @evidence contracts/testing.md#execution-ownership This source unit owns its temporary project and recorded watchers; the compiler-input operation is supplied, so no compiler or OS subscription starts.
+ * @evidence contracts/testing.md#behavioral-verification The actual WatchTopology refreshes a real project; V8 counts how often it enters the owners of path keys and containment.
+ * @evidence contracts/testing.md#independent-expectations The bounds follow from the fixture's shape: 120 deep sources times 24 levels for repeated walks, and the square of the directory count for pairwise selection. Each file needs a key, and each library directory one check against the project.
+ * @evidence contracts/testing.md#distinguishing-cases A walk repeated per file exceeds the key bound and a pairwise Windows selection exceeds the containment bound, while the shared-walk and prefix selection stay under both. A counter that no longer sees the work falls below the lower bounds.
+ * @evidence contracts/testing.md#execution-ownership A fresh worker owns its profiler, temporary project and recorded watchers; the compiler-input operation is supplied, so no compiler or OS subscription starts.
  */
 export async function test_watch_topology_collects_watch_directories_without_repeated_walks(): Promise<void> {
+  if (isMainThread) return runCoverageCase(import.meta.url);
   const workspace = TestProject.physicalPath(
     TestProject.tmpdir("ttsc-watch-linear-directories-"),
   );
@@ -90,30 +93,48 @@ export async function test_watch_topology_collects_watch_directories_without_rep
     // Only a recursive backend selects the outermost directories.
     { platform: "win32", streams: () => true },
   );
-  const pathKey = WatchPaths.pathKey;
-  const isPathWithin = WatchPaths.isPathWithin;
+  const session = new Session();
+  session.connect();
   let keys = 0;
   let containments = 0;
-  WatchPaths.pathKey = ((...args: Parameters<typeof pathKey>) => {
-    ++keys;
-    return pathKey(...args);
-  }) as typeof pathKey;
-  WatchPaths.isPathWithin = ((...args: Parameters<typeof isPathWithin>) => {
-    ++containments;
-    return isPathWithin(...args);
-  }) as typeof isPathWithin;
   try {
+    await session.post("Profiler.enable");
+    await session.post("Profiler.startPreciseCoverage", {
+      callCount: true,
+      detailed: false,
+    });
+    await session.post("Profiler.takePreciseCoverage");
     topology.refresh(false);
     await topology.whenIdle();
+    const { result } = await session.post("Profiler.takePreciseCoverage");
+    await session.post("Profiler.stopPreciseCoverage");
+    const entered = (name: string, script: string): number =>
+      result
+        .filter(({ url }) => url.replaceAll("\\", "/").endsWith(script))
+        .flatMap(({ functions }) => functions)
+        .filter(({ functionName }) => functionName === name)
+        .reduce((sum, { ranges }) => sum + ranges[0]!.count, 0);
+    keys = entered("pathKey", "/WatchPaths.ts");
+    containments = entered(
+      "isFilesystemPathIdentityWithin",
+      "/isFilesystemPathIdentityWithin.ts",
+    );
   } finally {
-    WatchPaths.pathKey = pathKey;
-    WatchPaths.isPathWithin = isPathWithin;
+    session.disconnect();
     topology.close();
   }
-  const directories = depth + libraries + 2;
+  assert.ok(
+    keys >= files.length,
+    `${keys} path keys: each of the ${files.length} files needs one`,
+  );
   assert.ok(
     keys < 120 * depth,
     `${keys} path keys: a walk repeated per deep source costs ${120 * depth}`,
+  );
+  const directories = depth + libraries + 2;
+  assert.ok(
+    containments >= libraries,
+    `${containments} containment checks: each of the ${libraries} libraries needs one`,
   );
   assert.ok(
     containments < (directories * directories) / 2,

@@ -175,6 +175,10 @@ class RecordingTopology implements ReturnType<
     );
   }
 
+  public async setDescriptorInputs(): Promise<void> {
+    this.calls.push("setDescriptorInputs");
+  }
+
   public async setExtraInputs(): Promise<void> {
     this.calls.push("setExtraInputs");
   }

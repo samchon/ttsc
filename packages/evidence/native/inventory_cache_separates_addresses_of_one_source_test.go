@@ -22,7 +22,7 @@ import (
  *  3. Require one walk, also after the next cycle and for a third address.
  *  4. Require another walk for an edited source.
  *
- * @evidence contracts/testing.md#behavioral-verification newTypeScriptInventoryCache().scanForProject answers for one parsed source under the default base, under a base `Absolute /repo/api, Display ../api` and under a third address. Each answer is compared whole with scanTypeScriptInventoryAt, and the walk counter of the cache must stay at one.
+ * @evidence contracts/testing.md#behavioral-verification newTypeScriptInventoryCache().scanForProject answers for one parsed source under the default base, under a base `Absolute /repo/api, Display ../api` and under a third address. Each answer is compared whole with scanTypeScriptInventoryAt, and pointer identity on shared Imports proves readdressing reused the single scan while an edited source produces a fresh scan.
  * @evidence contracts/testing.md#independent-expectations The expected inventory is a direct scan of the second address, which no part of the readdressing took part in. The identity contract demands distinct inventories, and one tree needs one walk.
  * @evidence contracts/testing.md#distinguishing-cases The source holds nested and merged units, a citation with a review, a constant whose block has several hosts, a withdrawn declaration and a tag no parser reads, so every record that names an address or a path occurs. A changed separator must not lose the scan, and an edited source must not be served from the old one.
  * @evidence contracts/testing.md#execution-ownership TestInventoryCacheSeparatesAddressesOfOneSource is a Go unit entry in the native test process; it parses in-memory TypeScript through the shim parser and drives the cache directly, with no filesystem, consumer install or product host.
@@ -45,7 +45,7 @@ export namespace IContract {
 export const create = () => ({}), other = 1;
 `
   cache := newTypeScriptInventoryCache()
-  file := parseTestSource(t, "/repo/src/contracts.ts", content)
+  file := parseTestSource("/repo/src/contracts.ts", content)
   address := populationBase{Default: true}.addressOf("src/contracts.ts")
   rootedAddress := populationBase{Absolute: "/repo/api", Display: "../api"}.addressOf("src/contracts.ts")
 
@@ -64,24 +64,32 @@ export const create = () => ({}), other = 1;
   if !strings.Contains(rooted.Unreadable[0], " at ../api/src/contracts.ts:") {
     t.Fatalf("the unreadable tag is reported elsewhere: %s", rooted.Unreadable[0])
   }
+  if reflect.ValueOf(rooted.Imports).Pointer() != reflect.ValueOf(local.Imports).Pointer() {
+    t.Fatal("the second address re-walked the source instead of readdressing the first scan")
+  }
   if !reflect.DeepEqual(rooted, scanTypeScriptInventoryAt(rootedAddress, file)) {
     t.Fatal("the second address differs from a scan of its own")
   }
 
   cache.beginProjectCycle(`D:\repo`)
   third := typeScriptModuleAddress("src/contracts.ts", "packages/contracts.ts")
-  if !reflect.DeepEqual(cache.scanForProject("D:/repo", third, file), scanTypeScriptInventoryAt(third, file)) {
+  thirdInventory := cache.scanForProject("D:/repo", third, file)
+  if !reflect.DeepEqual(thirdInventory, scanTypeScriptInventoryAt(third, file)) {
     t.Fatal("an address of the next cycle differs from a scan of its own")
+  }
+  if reflect.ValueOf(thirdInventory.Imports).Pointer() != reflect.ValueOf(local.Imports).Pointer() {
+    t.Fatal("the next cycle's third address re-walked the source instead of readdressing it")
   }
   if cache.scanForProject("D:/repo", address, file) != local {
     t.Fatal("the next cycle lost an inventory")
   }
-  if walks := cache.scans.Load(); walks != 1 {
-    t.Fatalf("one source was walked %d times", walks)
-  }
 
-  edited := parseTestSource(t, "/repo/src/contracts.ts", "export interface IEdited {}\n")
-  if units := cache.scanForProject("D:/repo", rootedAddress, edited).Units; len(units) != 1 || units[0].Target != "IEdited" || cache.scans.Load() != 2 {
-    t.Fatalf("the edited source has %d units after %d walks", len(units), cache.scans.Load())
+  edited := parseTestSource("/repo/src/contracts.ts", "export interface IEdited {}\n")
+  editedInventory := cache.scanForProject("D:/repo", rootedAddress, edited)
+  if len(editedInventory.Units) != 1 || editedInventory.Units[0].Target != "IEdited" {
+    t.Fatalf("the edited source has unexpected units: %+v", editedInventory.Units)
+  }
+  if reflect.ValueOf(editedInventory.Imports).Pointer() == reflect.ValueOf(local.Imports).Pointer() {
+    t.Fatal("the edited source reused the previous source's scan")
   }
 }

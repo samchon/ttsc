@@ -13,7 +13,7 @@ import (
   "os"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
-  cwdutil "github.com/samchon/ttsc/packages/ttsc/internal/cwd"
+  "github.com/samchon/ttsc/packages/ttsc/driver/hostcommand"
 )
 
 // apiTransformResult separates source output, compiler dependencies and
@@ -222,14 +222,13 @@ func (c command) prepareAPITransformInvocation(args []string) (apiCommandRequest
   singleThreaded := fs.Bool("singleThreaded", false, "run TypeScript-Go single-threaded")
   checkers := fs.Int("checkers", 0, "type-checker pool size (0 = TypeScript-Go default)")
   tsgoArgsRaw := fs.String("tsgo-args", "", "JSON array of forwarded tsgo CLI flags")
-  // See cmd/ttsc/build.go's filterHostArgs call for the rationale.
-  if err := fs.Parse(filterHostArgs(args)); err != nil {
+  if err := fs.Parse(hostcommand.Filter(args, HostFlagAllowList, fs)); err != nil {
     return apiCommandRequest{}, 2
   }
 
-  cwd, err := cwdutil.Resolve(*cwdOverride, c.getwd)
+  cwd, err := hostcommand.WorkingDirectory(*cwdOverride, c.getwd)
   if err != nil {
-    fmt.Fprintf(c.stderr, "ttsc: %v\n", err)
+    fmt.Fprintf(c.stderr, "ttsc: could not get working directory: %v\n", err)
     return apiCommandRequest{}, 2
   }
 

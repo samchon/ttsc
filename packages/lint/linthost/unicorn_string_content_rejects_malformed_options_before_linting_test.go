@@ -22,7 +22,7 @@ import (
 //
 // @evidence contracts/testing.md#behavioral-verification NewEngineWithResolver.ConfigError must reject each malformed options payload with its authored explanation fragment and accept one fully populated valid control.
 // @evidence contracts/testing.md#independent-expectations The documented option surface and official Unicorn additionalProperties/required/type/uniqueItems schema define accepted shapes; regex and selector grammars define malformed executable strings.
-// @evidence contracts/testing.md#distinguishing-cases Arrays/scalars, unknown keys, invalid pattern values, missing suggest, wrongly typed switches/messages, malformed regex and selector variants remain separately named; the complete valid object must not fail.
+// @evidence contracts/testing.md#distinguishing-cases Arrays/scalars, unknown keys, invalid pattern values, missing or null suggest, wrongly typed switches/messages, malformed regex and selector variants remain separately named; the complete valid object must not fail.
 // @evidence contracts/testing.md#execution-ownership TestUnicornStringContentRejectsMalformedOptionsBeforeLinting is the owning discoverable Go unit entry; its explicit variants and named t.Run cases preserve failure identity while engine construction and option/schema/regex/selector validation share one Go process. No source fixtures are materialized; no installed consumer, native build or product child host runs.
 func TestUnicornStringContentRejectsMalformedOptionsBeforeLinting(t *testing.T) {
   cases := []struct {
@@ -37,6 +37,7 @@ func TestUnicornStringContentRejectsMalformedOptionsBeforeLinting(t *testing.T) 
     {name: "pattern value number", options: `{"patterns":{"no":1}}`, want: "replacement string"},
     {name: "pattern value null", options: `{"patterns":{"no":null}}`, want: "replacement string"},
     {name: "pattern object missing suggest", options: `{"patterns":{"no":{"fix":false}}}`, want: `requires "suggest"`},
+    {name: "null suggest", options: `{"patterns":{"no":{"suggest":null}}}`, want: `requires "suggest"`},
     {name: "pattern object unknown key", options: `{"patterns":{"no":{"suggest":"yes","fixx":true}}}`, want: "only suggest, fix, caseSensitive, and message"},
     {name: "suggest not a string", options: `{"patterns":{"no":{"suggest":1}}}`, want: `"suggest" must be a string`},
     {name: "fix not a boolean", options: `{"patterns":{"no":{"suggest":"yes","fix":"never"}}}`, want: `"fix" must be a boolean`},

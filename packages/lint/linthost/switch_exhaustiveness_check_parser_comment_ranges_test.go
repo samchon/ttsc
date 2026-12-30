@@ -54,7 +54,7 @@ func TestSwitchExhaustivenessCheckParserCommentRanges(t *testing.T) {
     &Context{File: file},
     sw.CaseBlock,
     block.Clauses.Nodes[0],
-    switchExhaustivenessCheckDefaultCommentPattern,
+    defaultCaseDefaultCommentPattern,
   )
   start := strings.Index(markerSource, "// No Default")
   end := start + len("// No Default")

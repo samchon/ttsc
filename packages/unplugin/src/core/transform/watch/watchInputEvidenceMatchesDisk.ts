@@ -3,13 +3,8 @@ import { PluginBuildEnvironmentWitness } from "ttsc/plugin-source";
 import { DEFAULT_FILESYSTEM_OPERATIONS } from "../filesystem/DEFAULT_FILESYSTEM_OPERATIONS";
 import type { TtscTransformFilesystemOperations } from "../filesystem/TtscTransformFilesystemOperations";
 import { createHostPathIdentityContext } from "../filesystem/createHostPathIdentityContext";
-import { graphInputStateHash } from "../inputs/graphInputStateHash";
-import { hostInputRealpath } from "../inputs/hostInputRealpath";
-import { hostInputStateHash } from "../inputs/hostInputStateHash";
-import { matchesGraphInputObservation } from "../inputs/matchesGraphInputObservation";
 import { pluginSourceHolds } from "../inputs/pluginSourceHolds";
-import { sameHostInputRealpath } from "../inputs/sameHostInputRealpath";
-import { MISSING_INPUT_STATE } from "../validation/MISSING_INPUT_STATE";
+import { recordedStateHolds } from "../validation/recordedStateHolds";
 import type { TtscWatchInputEvidence } from "./TtscWatchInputEvidence";
 
 /**
@@ -17,15 +12,12 @@ import type { TtscWatchInputEvidence } from "./TtscWatchInputEvidence";
  * a delivery makes of a recorded input (`matchesRecordedInput`), made from the
  * evidence alone, for a process that holds the record and no generation.
  *
- * Each codec is proven the way it was recorded: a predicate observation by
- * every predicate it holds, listings included (`matchesGraphInputObservation`);
- * a graph input by its state hash and physical target; a host input by the host
- * bytes' hash. The root-file membership is a walk over many paths and never
- * stands for one, so its evidence matches nothing here; the record holds it
- * apart. Evidence without a state proves nothing and does not match. A plugin
- * tree is proven through the plugin cache records of the project the caller
- * names, so a new process does not read its sources and SDK again
- * (samchon/ttsc#1725).
+ * Both compare the state of a path through `recordedStateHolds`. The root-file
+ * membership is a walk over many paths and never stands for one, so its
+ * evidence matches nothing here; the record holds it apart. Evidence without a
+ * state proves nothing and does not match. A plugin tree is proven through the
+ * plugin cache records of the project the caller names, so a new process does
+ * not read its sources and SDK again (samchon/ttsc#1725).
  *
  * @evidence contracts/common.md#principled-implementation Each codec replays its recorded meaning: complete predicates, graph hash plus physical target, raw host hash or plugin-tree state; membership and absent state cannot establish one-path agreement.
  * @evidence contracts/common.md#clear-and-simple-design Discriminant branches delegate each observation to the codec owner and expose one conservative boolean comparison.
@@ -59,28 +51,11 @@ export function watchInputEvidenceMatchesDisk(
         projectRoot,
       );
     }
-    if (state.codec === "predicates") {
-      return matchesGraphInputObservation(
-        file,
-        state.observation,
-        filesystem,
-        createHostPathIdentityContext(filesystem),
-      );
-    }
-    if (state.codec === "graph") {
-      return (
-        sameHostInputRealpath(
-          state.realpath,
-          hostInputRealpath(file, filesystem),
-          createHostPathIdentityContext(filesystem),
-        ) &&
-        state.hash ===
-          (graphInputStateHash(file, filesystem) ?? MISSING_INPUT_STATE)
-      );
-    }
-    return (
-      state.hash ===
-      (hostInputStateHash(file, filesystem) ?? MISSING_INPUT_STATE)
+    return recordedStateHolds(
+      file,
+      state,
+      filesystem,
+      createHostPathIdentityContext(filesystem),
     );
   } catch {
     return false;

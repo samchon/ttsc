@@ -4,7 +4,7 @@ import { unwritableContract } from "../unwritable.mjs";
  * Verifies real hosts preserve correctness when the project record directory is unwritable.
  *
  * @evidence contracts/testing.md#behavioral-verification
- *   unwritableContract creates a file at .ttsc/records. Webpack executes persisted-cache restarts; Farm executes FIRST then offline SECOND with actual fallback or cache-disable refusal; Turbopack must fail naming cannot be written.
+ *   unwritableContract creates a file where the adapter says that it keeps the records. Webpack executes persisted-cache restarts; Farm executes FIRST then offline SECOND with actual fallback or cache-disable refusal; Turbopack must fail naming cannot be written.
  * @evidence contracts/testing.md#independent-expectations
  *   A file cannot be a record directory on supported filesystems. FIRST/SECOND are fixture inputs; Turbopack cannot accept a record outside its root and must refuse unsafe delivery.
  * @evidence contracts/testing.md#distinguishing-cases

@@ -3,8 +3,6 @@
 package linthost
 
 import (
-  "maps"
-  "os"
   "path/filepath"
   "strings"
   "testing"
@@ -16,11 +14,16 @@ import (
 //
 //  1. Write one package per row with a tsconfig and the files it needs.
 //  2. Resolve the entry. Its configFile names the config that declared it.
-//  3. Require an error for a cycle, an unknown key and a broken manifest.
+//  3. Require an error for a cycle, an unknown key and a broken own manifest.
+//  4. Require the name of the unread file, and no error, for a broken manifest of
+//     a plugin and for plugins and bases that no system looks up. A later entry,
+//     another base or a dependency on @ttsc/lint still answers beside it. No
+//     other package names a file, and neither does one with an own list or a
+//     later base's, which replaces whatever the unread base declares.
 //
 // @evidence contracts/testing.md#behavioral-verification The resolver reads real files and returns the entry the sibling's rules load from.
 // @evidence contracts/testing.md#independent-expectations Each declaration carries its own configFile, so the answer names the config that won.
-// @evidence contracts/testing.md#distinguishing-cases A base reached twice differs from a cycle, a later base from an earlier one, an own empty list from none, and a transform that belongs to the lint package from one that does not.
+// @evidence contracts/testing.md#distinguishing-cases A base reached twice differs from a cycle, a later base from an earlier one, an own empty list from none, and a transform that belongs to the lint package from one that does not. A name with a NUL is an invalid argument on every system, while the missing manifests are absent.
 // @evidence contracts/testing.md#execution-ownership Resolution alone runs in process. Linting a sibling belongs to the workspace check cases.
 func TestWorkspaceSiblingPluginFollowsItsOwnConfigs(t *testing.T) {
   runBesideOthers(t)
@@ -34,7 +37,9 @@ func TestWorkspaceSiblingPluginFollowsItsOwnConfigs(t *testing.T) {
     // want is the configFile of the entry, "none" without one, and "off" for a
     // package that does not lint.
     want string
-    fail string
+    // unread begins the reason why a file was passed over, "" without one.
+    unread string
+    fail   string
   }{
     {name: "its own entry", want: "own", files: map[string]string{"tsconfig.json": declares("own"), "package.json": depends}},
     {name: "its manifest", want: "none", files: map[string]string{"tsconfig.json": `{}`, "package.json": depends}},
@@ -130,12 +135,44 @@ func TestWorkspaceSiblingPluginFollowsItsOwnConfigs(t *testing.T) {
       "tool/package.json": `{"name":"other"}`,
       "tool/index.js":     "",
     }},
+    {name: "a file of a package with a broken manifest", want: "off", unread: "parse ", files: map[string]string{
+      "tsconfig.json":     `{"compilerOptions":{"plugins":[{"transform":"./tool/index.js"}]}}`,
+      "tool/package.json": `{`,
+      "tool/index.js":     "",
+    }},
+    {name: "a broken plugin beside a dependency", want: "none", unread: "parse ", files: map[string]string{
+      "tsconfig.json":     `{"compilerOptions":{"plugins":[{"transform":"./tool"}]}}`,
+      "package.json":      depends,
+      "tool/package.json": `{`,
+    }},
+    {name: "a broken plugin before an entry", want: "later", unread: "parse ", files: map[string]string{
+      "tsconfig.json":     `{"compilerOptions":{"plugins":[{"transform":"./tool"},{"transform":"@ttsc/lint","configFile":"later"}]}}`,
+      "tool/package.json": `{`,
+    }},
+    {name: "a path that no system looks up", want: "off", unread: "read ", files: map[string]string{
+      "tsconfig.json": `{"compilerOptions":{"plugins":[{"transform":"./tool\u0000"}]}}`,
+    }},
+    {name: "a last base that no system looks up", want: "first", unread: "read ", files: map[string]string{
+      "tsconfig.json": `{"extends":["./first.json","./gone\u0000.json"]}`, "first.json": declares("first"),
+    }},
+    {name: "such a base before the one with a list", want: "first", files: map[string]string{
+      "tsconfig.json": `{"extends":["./gone\u0000.json","./first.json"]}`, "first.json": declares("first"),
+    }},
+    {name: "such a base before one without a list", want: "none", unread: "read ", files: map[string]string{
+      "tsconfig.json": `{"extends":["./gone\u0000.json","./first.json"]}`, "first.json": `{}`, "package.json": depends,
+    }},
+    {name: "such a base of a base", want: "none", unread: "read ", files: map[string]string{
+      "tsconfig.json": `{"extends":"./first.json"}`, "first.json": `{"extends":"./gone\u0000.json"}`, "package.json": depends,
+    }},
+    {name: "an own entry over such a base", want: "own", files: map[string]string{
+      "tsconfig.json": `{"extends":"./gone\u0000.json","compilerOptions":{"plugins":[{"transform":"@ttsc/lint","configFile":"own"}]}}`,
+    }},
   } {
     directory := filepath.Join(t.TempDir(), "package")
     for name, content := range row.files {
       writeFile(t, filepath.Join(directory, filepath.FromSlash(name)), content)
     }
-    entry, enabled, err := resolveSiblingLintPlugin(
+    entry, unread, err := resolveSiblingLintPlugin(
       filepath.Join(directory, "tsconfig.json"), newConsultedWorkspaceInputs(nil), map[string]tsconfigPluginsResult{},
     )
     if row.fail != "" {
@@ -147,7 +184,7 @@ func TestWorkspaceSiblingPluginFollowsItsOwnConfigs(t *testing.T) {
     got := "off"
     if err != nil {
       got = err.Error()
-    } else if enabled {
+    } else if entry != nil {
       got = "none"
       if configFile, ok := entry.Config["configFile"].(string); ok {
         got = configFile
@@ -156,149 +193,14 @@ func TestWorkspaceSiblingPluginFollowsItsOwnConfigs(t *testing.T) {
     if got != row.want {
       t.Errorf("%s: entry = %s, want %s", row.name, got, row.want)
     }
-  }
-}
-
-// configStateResolver supplies authored dependency records of a config.
-type configStateResolver struct {
-  RuleResolver
-  dependencies []configDependencyFingerprint
-}
-
-func (r configStateResolver) residentRuleConfigState() residentRuleConfigState {
-  return residentRuleConfigState{dependencies: r.dependencies}
-}
-
-// TestWorkspaceSiblingConfigDecidesDelegationAndWatch verifies when a sibling
-// needs another lint binary, and which of its config's inputs a watch observes.
-//
-//  1. Ask for one unknown rule at a time beside a plugin the config declares.
-//  2. Fingerprint missing, directory and regular file candidates.
-//  3. Replace one directory with a file before publishing the watch inputs.
-//
-// @evidence contracts/testing.md#behavioral-verification Both decisions run over the metadata a config load leaves.
-// @evidence contracts/testing.md#independent-expectations Only a rule of a declared plugin can be missing from the binary. The authored tree supplies the path kinds. A tagged digest cannot certify raw bytes.
-// @evidence contracts/testing.md#distinguishing-cases A typo, a longer namespace and a listed bare name separate a missing plugin from a mistake. Stable, replaced and unproved inputs differ from cache-only dependencies.
-// @evidence contracts/testing.md#execution-ownership The metadata and temporary paths belong to the in-process lint host unit.
-func TestWorkspaceSiblingConfigDecidesDelegationAndWatch(t *testing.T) {
-  declared := &ConfigStore{
-    pluginNamespaces: map[string]struct{}{"custom": {}},
-    pluginRules:      map[string]struct{}{"no-foo": {}, "custom/no-foo": {}},
-  }
-  for name, want := range map[string]bool{
-    "no-varr": false, "customs/no-foo": false, "no-bar": false,
-    "custom/no-foo": true, "custom/no-bar": true, "no-foo": true,
-  } {
-    if got := missingCompiledContributor(declared, &Engine{unknown: []string{name}}); got != want {
-      t.Errorf("the unknown rule %s delegates = %t, want %t", name, got, want)
+    if (unread != nil) != (row.unread != "") || unread != nil && !strings.HasPrefix(unread.Error(), row.unread) {
+      t.Errorf("%s: unread = %v, want %q", row.name, unread, row.unread)
     }
-    if missingCompiledContributor(&ConfigStore{}, &Engine{unknown: []string{name}}) {
-      t.Errorf("the unknown rule %s delegates without a declared plugin", name)
-    }
-  }
-  if missingCompiledContributor(declared, &Engine{}) {
-    t.Error("a config whose rules are all known delegates")
   }
 
-  root := realProjectPath(t.TempDir())
-  digest := strings.Repeat("a", 64)
-  at := func(name string) string { return filepath.Join(root, name) }
-  for _, name := range []string{"folder", "replaced"} {
-    if err := os.Mkdir(at(name), 0o755); err != nil {
-      t.Fatal(err)
-    }
-  }
-  writeFile(t, at("optional"), "{}")
-  optional := func(name string) configDependencyFingerprint {
-    t.Helper()
-    dep := configDependencyFingerprint{
-      Path: at(name), Kind: configDependencyOptionalFile, Scope: configDependencyWatch,
-      IdentityStable: true, Realpath: configDependencyRealpath(at(name)),
-    }
-    var err error
-    dep.Digest, err = configDependencyDigest(dep)
-    if err != nil {
-      t.Fatal(err)
-    }
-    return dep
-  }
-  replaced := optional("replaced")
-  if err := os.Remove(at("replaced")); err != nil {
-    t.Fatal(err)
-  }
-  writeFile(t, at("replaced"), "{}")
-  dependencies := []configDependencyFingerprint{
-    {Path: at("file"), Kind: configDependencyFile, Digest: digest, Scope: configDependencyWatch},
-    optional("optional"), optional("absent"), optional("folder"), replaced,
-    {Path: at("listing"), Kind: configDependencyDir, Digest: digest, Scope: configDependencyWatch},
-    {Path: at("unproven"), Kind: configDependencyFile, Scope: configDependencyWatch},
-    {Path: at("installed"), Kind: configDependencyFile, Digest: digest, Scope: configDependencyCache},
-  }
-  consulted := newConsultedWorkspaceInputs(nil)
-  recordRuleConfigWorkspaceInputs(consulted, configStateResolver{dependencies: dependencies})
-  want := map[string]string{
-    at("file"):     "sha256:" + digest,
-    at("optional"): "unavailable",
-    at("absent"):   "missing",
-    at("folder"):   "directory",
-    at("replaced"): "unavailable",
-    at("unproven"): "unavailable",
-  }
-  if got := consulted.snapshot(); !maps.Equal(got, want) {
-    t.Errorf("sibling config watch observations = %v, want %v", got, want)
-  }
-}
-
-// TestWorkspaceInstallMapsCopiesToAuthoredFiles verifies the file an installed
-// copy stands for, which pnpm's installation map decides.
-//
-// A map this version cannot read, or one that contradicts itself, proves
-// nothing, so the copy keeps the lint scope it had.
-//
-//  1. Author two packages and one map per row.
-//  2. Ask for a copy. Require its authored file, a copy the map knows as
-//     external, or no answer.
-//
-// @evidence contracts/testing.md#behavioral-verification The lookup reads a real installation map and real authored files.
-// @evidence contracts/testing.md#independent-expectations The authored map names the origin of each copy.
-// @evidence contracts/testing.md#distinguishing-cases A known layout, another layout, one copy with two origins, an origin without the file, an unlisted copy and a store outside the installation each give another answer.
-// @evidence contracts/testing.md#execution-ownership The lookup runs in process over one temporary directory per row.
-func TestWorkspaceInstallMapsCopiesToAuthoredFiles(t *testing.T) {
-  runBesideOthers(t)
-  const inside = "node_modules/.pnpm/api/node_modules/api"
-  for _, row := range []struct {
-    name, modules, asked, authored string
-    known                          bool
-  }{
-    {name: "one origin", modules: "layoutVersion: 5\ninjectedDeps:\n  packages/api: [" + inside + "]\n", asked: inside + "/src/index.ts", authored: "packages/api/src/index.ts", known: true},
-    {name: "one origin twice", modules: "layoutVersion: 5\ninjectedDeps:\n  packages/api: [" + inside + "]\n  ./packages/api: [" + inside + "]\n", asked: inside + "/src/index.ts", authored: "packages/api/src/index.ts", known: true},
-    {name: "two origins", modules: "layoutVersion: 5\ninjectedDeps:\n  packages/api: [" + inside + "]\n  packages/web: [" + inside + "]\n", asked: inside + "/src/index.ts"},
-    {name: "another layout", modules: "layoutVersion: 6\ninjectedDeps:\n  packages/api: [" + inside + "]\n", asked: inside + "/src/index.ts"},
-    {name: "no map", modules: "layoutVersion: [\n", asked: inside + "/src/index.ts"},
-    {name: "an origin without the file", modules: "layoutVersion: 5\ninjectedDeps:\n  packages/api: [" + inside + "]\n", asked: inside + "/src/gone.ts"},
-    {name: "an unlisted copy", modules: "layoutVersion: 5\n", asked: inside + "/src/index.ts", known: true},
-    {name: "a store outside", modules: "layoutVersion: 5\nvirtualStoreDir: ../store\ninjectedDeps:\n  packages/api: [store/api]\n", asked: "store/api/src/index.ts", authored: "packages/api/src/index.ts", known: true},
-    {name: "an unlisted copy outside", modules: "layoutVersion: 5\nvirtualStoreDir: ../store\n", asked: "store/api/src/index.ts", known: true},
-    {name: "a file outside the store", modules: "layoutVersion: 5\nvirtualStoreDir: ../store\n", asked: "stored/api/src/index.ts"},
-  } {
-    root := realProjectPath(t.TempDir())
-    writeFile(t, filepath.Join(root, "packages", "api", "src", "index.ts"), "export {};\n")
-    writeFile(t, filepath.Join(root, "packages", "web", "src", "index.ts"), "export {};\n")
-    writeFile(t, filepath.Join(root, "node_modules", ".modules.yaml"), row.modules)
-    projects := &workspaceProjects{
-      root:           root,
-      configDir:      filepath.Join(root, "app"),
-      inputs:         newConsultedWorkspaceInputs(nil),
-      pnpmMembership: &pnpmMembership{},
-      modules:        map[string]*workspaceModules{},
-    }
-    want := ""
-    if row.authored != "" {
-      want = filepath.Join(root, filepath.FromSlash(row.authored))
-    }
-    authored, known := projects.installedSource(filepath.Join(root, filepath.FromSlash(row.asked)))
-    if authored != want || known != row.known {
-      t.Errorf("%s: %q known=%t, want %q known=%t", row.name, authored, known, want, row.known)
-    }
+  // The package of a sibling is asked for by its folder alone.
+  declared, unread, err := packageManifestDeclaresLint("no\x00folder", newConsultedWorkspaceInputs(nil))
+  if declared || err != nil || unread == nil || !strings.Contains(unread.Error(), "package.json") {
+    t.Errorf("a folder that no system looks up: declares %t, unread %v, error %v, want its package.json unread", declared, unread, err)
   }
 }

@@ -2,7 +2,7 @@ package linthost
 
 import (
   "encoding/json"
-  "sort"
+  "slices"
   "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
@@ -15,7 +15,7 @@ type formatSortExportsOptions struct {
   Order         []string `json:"order"`
   CaseSensitive bool     `json:"caseSensitive"`
   ExportedFirst *bool    `json:"exportedFirst"`
-  EndOfLine     *string  `json:"endOfLine"`
+  EndOfLine     string   `json:"endOfLine"`
 }
 
 // formatSortExports orders a module's exports in every module-like statement
@@ -48,9 +48,6 @@ func (formatSortExports) Visits() []shimast.Kind {
 }
 
 func (formatSortExports) Check(ctx *Context, node *shimast.Node) {
-  if ctx == nil || ctx.File == nil || ctx.File.Statements == nil {
-    return
-  }
   opts := loadSortExportsOptions(ctx)
   sorter := exportSorter{file: ctx.File, src: ctx.File.Text(), opts: opts}
   fixes, _ := sorter.visitList(authoredNodes(ctx.File.Statements.Nodes), true, ctx.File.IsDeclarationFile)
@@ -69,22 +66,17 @@ type resolvedSortExportsOptions struct {
 
 var formatSortExportsOptionsCache = newRuleOptionsCache(func(rawPayload json.RawMessage) (resolvedSortExportsOptions, error) {
   var raw formatSortExportsOptions
-  if len(rawPayload) > 0 {
-    _ = json.Unmarshal(rawPayload, &raw)
-  }
+  // The decoder skips an option of a wrong type and reads the others.
+  _ = decodeRuleOptions(rawPayload, &raw)
   order := raw.Order
   if len(order) == 0 {
     order = defaultImportOrder
-  }
-  eol := "\n"
-  if raw.EndOfLine != nil && *raw.EndOfLine == "crlf" {
-    eol = "\r\n"
   }
   return resolvedSortExportsOptions{
     groups:        parseImportOrder(order),
     caseSensitive: raw.CaseSensitive,
     exportedFirst: raw.ExportedFirst == nil || *raw.ExportedFirst,
-    eol:           eol,
+    eol:           lineBreakNamed(raw.EndOfLine),
   }, nil
 })
 
@@ -118,10 +110,6 @@ func (s exportSorter) visitList(stmts []*shimast.Node, fileScope, ambient bool) 
   typeOnly := true
   erasedNamespaces := make([]bool, len(stmts))
   for i, stmt := range stmts {
-    if stmt == nil {
-      typeOnly = false
-      continue
-    }
     switch stmt.Kind {
     case shimast.KindInterfaceDeclaration, shimast.KindTypeAliasDeclaration:
     case shimast.KindExportDeclaration:
@@ -181,11 +169,7 @@ func moduleBlockOf(stmt *shimast.Node) (*shimast.ModuleBlock, bool) {
       return nil, ambient
     }
     if body.Kind == shimast.KindModuleBlock {
-      block := body.AsModuleBlock()
-      if block == nil || block.Statements == nil {
-        return nil, ambient
-      }
-      return block, ambient
+      return body.AsModuleBlock(), ambient
     }
     stmt = body
   }
@@ -195,8 +179,7 @@ func moduleBlockOf(stmt *shimast.Node) (*shimast.ModuleBlock, bool) {
 // reExportEntry is one re-export declaration of a run, ready to sort.
 type reExportEntry struct {
   index int
-  group int
-  key   string
+  rank  moduleRank
 }
 
 // sortReExportRuns rebuilds each out-of-order run of `export … from`
@@ -217,19 +200,14 @@ func (s exportSorter) sortReExportRuns(stmts []*shimast.Node, spans []statementS
     entries := make([]reExportEntry, len(run))
     for k, index := range run {
       decl := stmts[index].AsExportDeclaration()
-      specifier := stringLiteralText(decl.ModuleSpecifier)
       entries[k] = reExportEntry{
         index: index,
-        group: matchGroup(s.opts.groups, specifier, decl.IsTypeOnly),
-        key:   foldCase(specifier, s.opts.caseSensitive),
+        rank: rankModule(
+          s.opts.groups, stringLiteralText(decl.ModuleSpecifier), decl.IsTypeOnly, s.opts.caseSensitive,
+        ),
       }
     }
-    sort.SliceStable(entries, func(i, j int) bool {
-      if entries[i].group != entries[j].group {
-        return entries[i].group < entries[j].group
-      }
-      return entries[i].key < entries[j].key
-    })
+    slices.SortStableFunc(entries, func(a, b reExportEntry) int { return a.rank.compare(b.rank) })
     first, final := run[0], run[len(run)-1]
     start, end := spans[first].start, spans[final].end
     last := entries[len(entries)-1].index
@@ -237,16 +215,11 @@ func (s exportSorter) sortReExportRuns(stmts []*shimast.Node, spans []statementS
       continue
     }
     indent := statementIndent(s.file, start)
-    join := s.opts.eol + indent
-    separator := s.opts.eol + join
     changed := false
     var b strings.Builder
     for k, entry := range entries {
       if k > 0 {
-        gap := join
-        if entry.group != entries[k-1].group && separatorBetween(s.opts.groups, entries[k-1].group, entry.group) {
-          gap = separator
-        }
+        gap := entries[k-1].rank.gapTo(entry.rank, s.opts.groups, s.opts.eol, indent)
         changed = changed || s.src[spans[run[k-1]].end:spans[run[k]].start] != gap
         b.WriteString(gap)
       }
@@ -383,7 +356,7 @@ func buildDeclarationUnits(stmts []*shimast.Node, spans []statementSpan, erasedN
   units := make([]declarationUnit, 0, len(stmts))
   owner := make(map[string]int)
   for index, stmt := range stmts {
-    names := declarationNames(stmt)
+    names := sortableDeclarationNames(stmt)
     exported := stmt != nil && stmt.ModifierFlags()&shimast.ModifierFlagsExport != 0
     movable := !spans[index].pinned && movableDeclaration(stmt, ambient || erasedNamespaces[index])
     joinsPrevious := false
@@ -452,25 +425,15 @@ func repeatsNameAcrossUnits(units []declarationUnit) bool {
 func localExportNames(stmts []*shimast.Node) map[string]bool {
   names := map[string]bool{}
   for _, stmt := range stmts {
-    if stmt == nil {
-      continue
-    }
     switch stmt.Kind {
     case shimast.KindExportDeclaration:
       decl := stmt.AsExportDeclaration()
-      if decl == nil || decl.ModuleSpecifier != nil || decl.ExportClause == nil ||
+      if decl.ModuleSpecifier != nil || decl.ExportClause == nil ||
         decl.ExportClause.Kind != shimast.KindNamedExports {
         continue
       }
-      named := decl.ExportClause.AsNamedExports()
-      if named == nil || named.Elements == nil {
-        continue
-      }
-      for _, element := range named.Elements.Nodes {
+      for _, element := range decl.ExportClause.AsNamedExports().Elements.Nodes {
         spec := element.AsExportSpecifier()
-        if spec == nil {
-          continue
-        }
         local := spec.PropertyName
         if local == nil {
           local = spec.Name()
@@ -481,9 +444,6 @@ func localExportNames(stmts []*shimast.Node) map[string]bool {
       }
     case shimast.KindExportAssignment:
       assignment := stmt.AsExportAssignment()
-      if assignment == nil {
-        continue
-      }
       if name := identifierText(stripParens(assignment.Expression)); name != "" {
         names[name] = true
       }
@@ -492,22 +452,14 @@ func localExportNames(stmts []*shimast.Node) map[string]bool {
   return names
 }
 
-// declarationNames returns the names a declaration binds. String
-// module names are quoted so `declare module "x"` never collides with an
-// identifier `x`; an anonymous default export binds no name.
-func declarationNames(stmt *shimast.Node) []string {
-  if stmt == nil {
-    return nil
-  }
+// sortableDeclarationNames returns the names a declaration binds for
+// sort-exports grouping. String module names are quoted so `declare module "x"`
+// never collides with an identifier `x`; an anonymous default export binds no
+// name.
+func sortableDeclarationNames(stmt *shimast.Node) []string {
   switch stmt.Kind {
   case shimast.KindVariableStatement:
-    names := []string{}
-    for _, declaration := range variableDeclarations(stmt) {
-      for _, binding := range bindingIdentifierNodes(declaration.Name()) {
-        names = append(names, identifierText(binding))
-      }
-    }
-    return names
+    return variableStatementBindingNames(stmt)
   case shimast.KindModuleDeclaration:
     name := stmt.Name()
     if name != nil && name.Kind == shimast.KindStringLiteral {
@@ -525,19 +477,6 @@ func declarationNames(stmt *shimast.Node) []string {
   return nil
 }
 
-// variableDeclarations returns the declarators of a variable statement.
-func variableDeclarations(stmt *shimast.Node) []*shimast.Node {
-  vs := stmt.AsVariableStatement()
-  if vs == nil || vs.DeclarationList == nil {
-    return nil
-  }
-  list := vs.DeclarationList.AsVariableDeclarationList()
-  if list == nil || list.Declarations == nil {
-    return nil
-  }
-  return list.Declarations.Nodes
-}
-
 // movableDeclaration reports whether moving a statement within a run of
 // movable statements cannot change program behavior: it runs no code at
 // definition time, so no sibling can observe it before or after its new
@@ -546,9 +485,6 @@ func variableDeclarations(stmt *shimast.Node) []*shimast.Node {
 // literal initializer only creates a value. Runtime namespaces, classes and
 // enums stay in place. The caller marks type-only namespace bodies as erased.
 func movableDeclaration(stmt *shimast.Node, ambient bool) bool {
-  if stmt == nil {
-    return false
-  }
   declared := ambient || stmt.ModifierFlags()&shimast.ModifierFlagsAmbient != 0
   switch stmt.Kind {
   case shimast.KindInterfaceDeclaration, shimast.KindTypeAliasDeclaration, shimast.KindFunctionDeclaration:

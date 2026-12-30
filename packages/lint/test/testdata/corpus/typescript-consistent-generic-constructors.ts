@@ -1,13 +1,18 @@
-// Positive: generic on both the annotation and the constructor.
+// Positive: the type arguments stand in the annotation alone.
 // expect: typescript/consistent-generic-constructors error
-const a: Map<string, number> = new Map<string, number>();
+const a: Map<string, number> = new Map();
+class Store {
+  // expect: typescript/consistent-generic-constructors error
+  names: Set<string> = new Set();
+}
 
-// Negative: generic only on the constructor (TypeScript infers from
-// the call).
+// Negative: the constructor has them.
 const b = new Map<string, number>();
 
-// Negative: generic only on the annotation (TypeScript inhabits the
-// type parameter on construction).
-const c: Map<string, number> = new Map();
+// Negative: both sides have them.
+const c: Map<string, number> = new Map<string, number>();
 
-JSON.stringify({ a, b, c });
+// Negative: the annotation widens the value to another type.
+const d: ReadonlyMap<string, number> = new Map();
+
+JSON.stringify({ a, b, c, d, store: new Store() });

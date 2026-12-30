@@ -120,14 +120,21 @@ export async function installPlaygroundDependencies(
     const known = queued.get(normalized.name);
     if (known) {
       if (known.registryName !== normalized.registryName) {
-        if (normalized.optional) return;
         const completed = done.get(normalized.name);
-        if (known.optional && (completed === undefined || completed === "")) {
+        // A package that was left out holds no name. One that is still waiting
+        // gives its name up to a required edge, unless a mounted package has it.
+        if (
+          completed === "" ||
+          (completed === undefined &&
+            known.optional &&
+            !normalized.optional &&
+            !installedDependencies.has(normalized.name))
+        ) {
           known.registryName = normalized.registryName;
           known.range = normalized.range;
           known.requester = normalized.requester;
           known.requests = [toVersionRequest(normalized)];
-          known.optional = false;
+          known.optional = normalized.optional;
           metadataByName.delete(normalized.name);
           if (completed === "") {
             done.delete(normalized.name);
@@ -135,6 +142,7 @@ export async function installPlaygroundDependencies(
           }
           return;
         }
+        if (normalized.optional) return;
         throw registryIdentityConflict(
           normalized.name,
           known.registryName!,
@@ -158,9 +166,15 @@ export async function installPlaygroundDependencies(
           if (mounted) throw mountedVersionConflict(mounted, error);
           throw error;
         }
-      } else if (completed !== undefined && !known.optional) {
-        // An optional 404 may later be reached through a required edge. Retry
-        // that edge so the required dependency cannot remain silently absent.
+      } else if (
+        completed !== undefined &&
+        (!known.optional ||
+          (metadata !== undefined &&
+            selectQueuedVersion(metadata, known) !== null))
+      ) {
+        // A package that was left out is tried again when a required edge
+        // reaches it, so it cannot remain silently absent, and when a later
+        // optional range has a version.
         done.delete(normalized.name);
         queue.push(known);
       }
@@ -199,7 +213,8 @@ export async function installPlaygroundDependencies(
       packageName: item?.name,
       version,
       completed: done.size,
-      total: Math.max(queue.length, done.size + (item ? 1 : 0)),
+      // A retried package stands in the queue twice.
+      total: queued.size,
       message,
     });
   };
@@ -228,7 +243,6 @@ export async function installPlaygroundDependencies(
     let distance = Math.min(MAX_LOOKAHEAD, maxPackages - done.size - 1);
     for (let next = index + 1; next < queue.length && distance > 0; ++next) {
       const item = queue[next]!;
-      if (done.has(item.name)) continue;
       --distance;
       if (lookedAhead.has(item.name)) continue;
       lookedAhead.add(item.name);
@@ -384,7 +398,6 @@ export async function installPlaygroundDependencies(
         );
       }
       const item = queue[index]!;
-      if (done.has(item.name)) continue;
       throwIfAborted(options.signal);
       lookAhead(index);
       await install(item);

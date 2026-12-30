@@ -3,8 +3,8 @@
  * the benchmark harnesses, and the scripts `node-strip-types.cjs` runs.
  *
  * `resolve` accepts the extensionless relative specifiers those sources use
- * (one declaration per file). `load` compiles each `.ts`, `.mts` and `.cts`
- * module with the TypeScript compiler's single-file transpiler, so the
+ * (one declaration per file). `load` compiles each `.ts`, `.tsx`, `.mts` and
+ * `.cts` module with the TypeScript compiler's single-file transpiler, so the
  * namespaces, enums, and parameter properties the repository's conventions use
  * run on every supported Node. The output comes from the transpile store, so a
  * process loads the compiler only for a source that changed. Node 26 removed
@@ -19,7 +19,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { openTranspileStore } from "./transpile-store.mjs";
 
-const extensions = [".ts", ".js", ".mjs", ".cjs"];
+const extensions = [".ts", ".tsx", ".js", ".mjs", ".cjs"];
 
 // Unit cases replace `fs` functions; the loader keeps the original ones.
 const { readFileSync, statSync } = fs;
@@ -123,7 +123,7 @@ function hasCondition(context, condition) {
 
 /**
  * The module format Node gives a TypeScript file, or `undefined` for any other
- * file: `.mts` is ESM and `.cts` CommonJS; a `.ts` follows the nearest
+ * file: `.mts` is ESM and `.cts` CommonJS; a `.ts` or `.tsx` follows the nearest
  * `package.json` `"type"`, and without one, whether it has module syntax.
  */
 function typescriptFormat(filename) {
@@ -134,6 +134,7 @@ function typescriptFormat(filename) {
     case ".cts":
       return "commonjs";
     case ".ts":
+    case ".tsx":
       break;
     default:
       return undefined;

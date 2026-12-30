@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { setImmediate as nextTurn } from "node:timers/promises";
 
 import { installPlaygroundDependencies } from "../../../../packages/playground/src/npm/installPlaygroundDependencies";
-import { createNpmFixtureTarball } from "../internal/npmFixture";
+import { createRegistry } from "../internal/npmFixture";
 
 /**
  * Verifies the installer overlaps its registry requests while every decision
@@ -130,23 +130,3 @@ export const test_npm_installer_overlaps_requests_in_queue_order =
         assert.ok(pending.every((signal) => signal.reason === reason));
     }
   };
-
-/** A registry of packages by version and manifest; anything else is a 404. */
-function createRegistry(
-  packages: Record<string, Record<string, Record<string, unknown>>>,
-): (url: string) => Response {
-  const responses = new Map<string, () => Response>();
-  for (const [name, manifests] of Object.entries(packages)) {
-    const versions: Record<string, unknown> = {};
-    for (const [version, manifest] of Object.entries(manifests)) {
-      const tarball = `https://tar.invalid/${name}-${version}.tgz`;
-      const bytes = createNpmFixtureTarball({ name, version, ...manifest });
-      versions[version] = { name, version, dist: { tarball } };
-      responses.set(tarball, () => new Response(bytes));
-    }
-    responses.set(`https://registry.npmjs.org/${name}`, () =>
-      Response.json({ name, versions }),
-    );
-  }
-  return (url) => responses.get(url)?.() ?? new Response(null, { status: 404 });
-}

@@ -9,9 +9,9 @@
  */
 import { parentPort, workerData } from "node:worker_threads";
 
-import { serializeCompilerError } from "../../../internal/serializeCompilerError";
 import type { WatchTopologyWorkerProtocol } from "./WatchTopologyWorkerProtocol";
 import { openWatchTopology } from "./openWatchTopology";
+import { serveWatchTopologyOpening } from "./serveWatchTopologyOpening";
 
 const parent = parentPort!;
 const { options: own } = workerData as {
@@ -19,19 +19,6 @@ const { options: own } = workerData as {
 };
 if (own !== undefined) openWatchTopology(own, parent);
 else
-  parent.on("message", (opening: WatchTopologyWorkerProtocol.Opening) => {
-    if ("retire" in opening) {
-      parent.close();
-      return;
-    }
-    const { options, port } = opening;
-    try {
-      openWatchTopology(options, port);
-    } catch (error) {
-      // The other topologies of the thread stay.
-      port.postMessage({
-        event: "failure",
-        error: serializeCompilerError(error),
-      } satisfies WatchTopologyWorkerProtocol.Reply);
-    }
-  });
+  parent.on("message", (opening: WatchTopologyWorkerProtocol.Opening) =>
+    serveWatchTopologyOpening(opening, parent),
+  );

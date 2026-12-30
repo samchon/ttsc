@@ -52,8 +52,8 @@ type DocTag struct {
   Text string
 
   // Pos and End bound the written tag. They are not published — a tag rides its
-  // target node, which carries the span a reader cites — and exist so one
-  // declaration presented to the node pass twice contributes its tags once.
+  // target node, which carries the span a reader cites — and exist so one tag
+  // above two declarations of a name counts once.
   Pos int
 
   End int
@@ -70,30 +70,23 @@ type DocTag struct {
 // signature and implemented below keeps the signature's tags, which putting this
 // inside the node-creation branch would have dropped.
 //
-// Positions deduplicate, because the same declaration node can be presented to
-// putDeclaredNode more than once and a tag is a property of where it is written.
-func collectDocTags(g *Graph, targetID string, declaration *shimast.Node) {
-  if g == nil || declaration == nil || targetID == "" {
-    return
-  }
-  file := shimast.GetSourceFileOfNode(declaration)
-  if file == nil {
-    return
-  }
-  docs := documentationOf(declaration, file)
+// Positions deduplicate, because `var a = 1, a = 2` declares one name twice
+// below one documentation block, and a tag is a property of where it is written.
+func collectDocTags(g *Graph, targetID string, declaration *shimast.Node, file *shimast.SourceFile, docs []*shimast.Node) {
   if len(docs) == 0 {
     return
   }
-  g.recordDocHost(targetID, declaration)
+  if g.docHosts == nil {
+    g.docHosts = map[string][]docHost{}
+  }
+  path := string(file.FileName())
+  g.docHosts[path] = append(g.docHosts[path], docHost{target: targetID, declaration: declaration})
   if g.docTagPositions == nil {
     g.docTagPositions = map[docTagKey]struct{}{}
   }
   for _, doc := range docs {
-    if doc == nil || doc.Kind != shimast.KindJSDoc {
-      continue
-    }
     comment := doc.AsJSDoc()
-    if comment == nil || comment.Tags == nil {
+    if comment.Tags == nil {
       continue
     }
     for _, tag := range comment.Tags.Nodes {
@@ -137,19 +130,24 @@ func documentationOf(declaration *shimast.Node, file *shimast.SourceFile) []*shi
   if declaration.Kind != shimast.KindVariableDeclaration {
     return nil
   }
-  list := declaration.Parent
-  if list == nil || list.Kind != shimast.KindVariableDeclarationList {
-    return nil
-  }
-  statement := list.Parent
-  if statement == nil || statement.Kind != shimast.KindVariableStatement {
+  statement := declaration.Parent.Parent
+  if statement.Kind != shimast.KindVariableStatement {
     return nil
   }
   return statement.JSDoc(file)
 }
 
-// docTagKey identifies one written tag on one target, so a declaration visited
-// twice contributes its tags once.
+// docProse renders what the documentation says before its first tag as one
+// line. Of several blocks above one declaration the nearest speaks for it, as
+// it does in the language service, even when it holds only tags.
+func docProse(docs []*shimast.Node) string {
+  if len(docs) == 0 {
+    return ""
+  }
+  return docTagText(docs[len(docs)-1].AsJSDoc().Comment)
+}
+
+// docTagKey identifies one written tag on one target.
 type docTagKey struct {
   target string
   pos    int
@@ -159,13 +157,10 @@ type docTagKey struct {
 // docTagFact reads one tag node into a DocTag, or nil when the tag is one
 // TypeScript recognizes or carries no usable name.
 func docTagFact(tag *shimast.Node) *DocTag {
-  if tag == nil || tag.Kind != shimast.KindJSDocUnknownTag {
+  if tag.Kind != shimast.KindJSDocUnknownTag {
     return nil
   }
   unknown := tag.AsJSDocUnknownTag()
-  if unknown == nil || unknown.TagName == nil {
-    return nil
-  }
   name := unknown.TagName.Text()
   if name == "" {
     return nil
@@ -178,9 +173,10 @@ func docTagFact(tag *shimast.Node) *DocTag {
   }
 }
 
-// docTagText renders a tag's comment list as one line.
+// docTagText renders the comment list of a tag, or of a whole block, as one
+// line.
 //
-// A tag's text is a list of comment nodes: plain text runs, and link nodes for
+// The text is a list of comment nodes: plain text runs, and link nodes for
 // `{@link Foo}` and its two variants. The link nodes are rendered back to the
 // braced form they were written in, because a consumer matching a citation
 // target has to see the target as the author wrote it — and because the same
@@ -197,9 +193,6 @@ func docTagText(comment *shimast.NodeList) string {
   }
   var out strings.Builder
   for _, node := range comment.Nodes {
-    if node == nil {
-      continue
-    }
     switch node.Kind {
     case shimast.KindJSDocLink:
       writeDocTagLink(&out, "{@link ", node)
@@ -218,21 +211,7 @@ func docTagText(comment *shimast.NodeList) string {
 // the trailing text are separate fields on the node, so `{@link A.B rest}` is
 // reassembled rather than read off one string.
 func writeDocTagLink(out *strings.Builder, opener string, node *shimast.Node) {
-  name := ""
-  switch node.Kind {
-  case shimast.KindJSDocLink:
-    if link := node.AsJSDocLink(); link != nil && link.Name() != nil {
-      name = shimast.NodeText(link.Name())
-    }
-  case shimast.KindJSDocLinkCode:
-    if link := node.AsJSDocLinkCode(); link != nil && link.Name() != nil {
-      name = shimast.NodeText(link.Name())
-    }
-  case shimast.KindJSDocLinkPlain:
-    if link := node.AsJSDocLinkPlain(); link != nil && link.Name() != nil {
-      name = shimast.NodeText(link.Name())
-    }
-  }
+  name := shimast.NodeText(docLinkName(node))
   out.WriteString(opener)
   out.WriteString(name)
   text := shimast.NodeText(node)
@@ -277,51 +256,17 @@ func (g *Graph) collectDocRefs(checker *shimchecker.Checker, file *shimast.Sourc
   }
 }
 
-// recordDocHost remembers that a declaration carries documentation, so the edge
-// pass resolves its links from exactly the declarations the build pass
-// attributed documentation to.
-//
-// The two passes cannot share a walk — one runs before the checker exists and
-// the other needs it — so they would otherwise share only a convention. The
-// container walk the edge pass would naturally reuse never visits a class, an
-// interface, or a namespace as a node of its own: it descends straight into
-// their members. A link written on a class's own documentation would then
-// resolve to nothing while the tag beside it was indexed, and the two halves a
-// reader is meant to compose would disagree exactly where a type is documented.
-// Recording the host here means the edge pass covers every declaration form the
-// node pass records.
-//
-// It also fixes the attribution: the container walk hands a property member's
-// subtree to the property *and* to its class, which is deliberate for the
-// dependency edges but would make a class's documentation appear to name a
-// symbol only its member's documentation mentions.
-func (g *Graph) recordDocHost(target string, declaration *shimast.Node) {
-  file := shimast.GetSourceFileOfNode(declaration)
-  if file == nil {
-    return
-  }
-  key := docTagKey{target: target, pos: declaration.Pos(), end: declaration.End()}
-  if g.docHostPositions == nil {
-    g.docHostPositions = map[docTagKey]struct{}{}
-  }
-  if _, seen := g.docHostPositions[key]; seen {
-    return
-  }
-  g.docHostPositions[key] = struct{}{}
-  if g.docHosts == nil {
-    g.docHosts = map[string][]docHost{}
-  }
-  path := file.FileName()
-  g.docHosts[string(path)] = append(g.docHosts[string(path)], docHost{
-    target:      target,
-    declaration: declaration,
-  })
-}
-
 // docHost is one declaration that carries documentation, paired with the graph
 // node the build pass attributed it to. They are grouped by file, because the
 // edge pass asks once per file and a flat slice would make that a scan of every
 // documented declaration in the project for each one.
+//
+// The edge pass resolves links from exactly the declarations that carry the
+// tags. The uses of a source walk never hold a class, an interface or a
+// namespace as a whole, so a link in the documentation of a class would resolve
+// to nothing there. They also give a property member to the property and to its
+// class, which would make the class name what only its member's documentation
+// mentions.
 type docHost struct {
   target      string
   declaration *shimast.Node
@@ -340,17 +285,10 @@ type docHost struct {
 // The JSDoc node itself reports no children, so its prose comment is walked
 // explicitly beside the tags.
 func (g *Graph) docRefsWithin(checker *shimchecker.Checker, from string, doc *shimast.Node) {
-  // Guarded on the kind before the conversion, the way the tag walk is. A
-  // documentation block is what this is handed and an AsJSDoc on anything else
-  // panics rather than returning nil.
-  if doc == nil || doc.Kind != shimast.KindJSDoc {
-    return
-  }
   comment := doc.AsJSDoc()
-  if comment == nil {
-    return
+  for _, node := range comment.Comment.Nodes {
+    g.docRefsInSubtree(checker, from, node)
   }
-  g.docRefsInComment(checker, from, comment.Comment)
   if comment.Tags == nil {
     return
   }
@@ -361,9 +299,6 @@ func (g *Graph) docRefsWithin(checker *shimchecker.Checker, from string, doc *sh
 
 // docRefsInSubtree resolves the links anywhere under one documentation node.
 func (g *Graph) docRefsInSubtree(checker *shimchecker.Checker, from string, node *shimast.Node) {
-  if node == nil {
-    return
-  }
   if name := docLinkName(node); name != nil {
     g.docRefEdge(checker, from, name)
     // A link's own subtree is the name just resolved; descending would resolve
@@ -376,36 +311,13 @@ func (g *Graph) docRefsInSubtree(checker *shimchecker.Checker, from string, node
   })
 }
 
-// docRefsInComment resolves the link nodes in one comment list.
-func (g *Graph) docRefsInComment(checker *shimchecker.Checker, from string, comment *shimast.NodeList) {
-  if comment == nil {
-    return
-  }
-  for _, node := range comment.Nodes {
-    g.docRefsInSubtree(checker, from, node)
-  }
-}
-
 // docLinkName returns the entity name a link node points at, or nil for a
 // comment node that is not a link or a link that names nothing — `{@link}` with
 // only text is a formatting choice, not a reference.
 func docLinkName(node *shimast.Node) *shimast.Node {
-  if node == nil {
-    return nil
-  }
   switch node.Kind {
-  case shimast.KindJSDocLink:
-    if link := node.AsJSDocLink(); link != nil {
-      return link.Name()
-    }
-  case shimast.KindJSDocLinkCode:
-    if link := node.AsJSDocLinkCode(); link != nil {
-      return link.Name()
-    }
-  case shimast.KindJSDocLinkPlain:
-    if link := node.AsJSDocLinkPlain(); link != nil {
-      return link.Name()
-    }
+  case shimast.KindJSDocLink, shimast.KindJSDocLinkCode, shimast.KindJSDocLinkPlain:
+    return node.Name()
   }
   return nil
 }
@@ -414,7 +326,7 @@ func docLinkName(node *shimast.Node) *shimast.Node {
 // skipping an unresolved name and a self-reference exactly as typeRefEdge does.
 func (g *Graph) docRefEdge(checker *shimchecker.Checker, from string, name *shimast.Node) {
   target := g.resolve(checker, name)
-  if target == nil || target.Symbol == nil {
+  if target == nil {
     return
   }
   to := g.ensureTargetNode(target, anyMeaning)

@@ -1,10 +1,14 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { ConfigJsonText } from "../../../internal/ConfigJsonText";
 import { appendItems } from "../../../internal/appendItems";
+import { nativeRealpath } from "../../../internal/pathIdentity/nativeRealpath";
 import type { DirectoryReadings } from "./DirectoryReadings";
+import type { LocalEntryTimes } from "./LocalEntryTimes";
 import { PlaceWatch } from "./PlaceWatch";
 import { WatchFileSnapshot } from "./WatchFileSnapshot";
+import { WatchPaths } from "./WatchPaths";
 import { addPassedLinks } from "./addPassedLinks";
 import { directoryIdentity } from "./directoryIdentity";
 import { physicalPathOf } from "./physicalPathOf";
@@ -30,6 +34,10 @@ import type { watchDirectory } from "./watchDirectory";
  *
  * A link that disappeared is waited for further, since an install removes it
  * before it creates it anew.
+ *
+ * A directory of packages that stands and cannot be listed hides its links. It
+ * is told as a loss, and each build searches it again until it can be listed
+ * (samchon/ttsc#3897).
  *
  * So is a package that would stand nearer to a source than the one the Program
  * found: resolution then prefers it, and no member lies there to tell
@@ -80,6 +88,8 @@ export class MemberLinkWatch {
   private readings: DirectoryReadings | undefined;
   /** Whether a link moved since the build that reported the members began. */
   private stale = false;
+  /** The directories of packages that stand and could not be listed. */
+  private readonly unread = new Set<string>();
 
   /**
    * Nothing is read or watched before the first `follow`.
@@ -92,7 +102,7 @@ export class MemberLinkWatch {
   public constructor(
     private readonly topology: Owner,
     private readonly readDirectory: typeof fs.readdirSync = fs.readdirSync,
-    realpath: Realpath = fs.realpathSync.native,
+    realpath: Realpath = nativeRealpath,
   ) {
     this.places = new PlaceWatch({
       hears: topology.hears,
@@ -110,6 +120,8 @@ export class MemberLinkWatch {
         return stateOf(place, realpath) !== place.target;
       },
       onError: topology.onError,
+      lookAgain: topology.lookAgain,
+      network: topology.network,
       onMoved: (moved) => {
         const led: Link[] = [];
         const next: Link[] = [];
@@ -158,6 +170,39 @@ export class MemberLinkWatch {
     });
   }
 
+  /**
+   * Open again what failed and is not open.
+   *
+   * @returns Whether anything was closed.
+   * @evidence contracts/common.md#principled-implementation `PlaceWatch` knows which of its watches failed and stayed closed.
+   * @evidence contracts/common.md#clear-and-simple-design The topology asks its owners alike and keeps the delay itself.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Nothing is claimed open; the next question tells again.
+   * @evidence contracts/common.md#meaningful-documentation The prose states the effect and the answer.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation The method passes a question on.
+   * @evidence contracts/performance.md#efficient-algorithms It visits the failed directories, normally none.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each attempt asks the system anew.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Nothing is retained.
+   */
+  public reopen(): boolean {
+    return this.places.reopen();
+  }
+
+  /**
+   * Whether a watch failed and is not open, or the links of a directory of
+   * packages are not known.
+   */
+  public get incomplete(): boolean {
+    return this.places.incomplete || this.unknown;
+  }
+
+  /**
+   * Whether a directory of packages could not be listed, so that a link in it
+   * is no place yet and nothing compares it.
+   */
+  public get unknown(): boolean {
+    return this.unread.size !== 0;
+  }
+
   /** Whether an event still waits to be decided. */
   public get pending(): boolean {
     return this.places.pending;
@@ -188,6 +233,10 @@ export class MemberLinkWatch {
     this.readings = readings;
     try {
       this.followMembers(files, since);
+    } catch (error) {
+      // The links were not all found, so equal members must not end the search.
+      this.stale = true;
+      throw error;
     } finally {
       this.readings = undefined;
     }
@@ -202,8 +251,10 @@ export class MemberLinkWatch {
         ? this.members
         : new Set([...files.values()].map((file) => path.dirname(file)));
     this.files = files;
+    // The links of a directory that could not be listed are searched again.
     if (
       !this.stale &&
+      this.unread.size === 0 &&
       (members === this.members ||
         (members.size === this.members.size &&
           [...members].every((directory) => this.members.has(directory))))
@@ -213,6 +264,7 @@ export class MemberLinkWatch {
       return;
     }
     this.members = members;
+    this.unread.clear();
     const before = new Map(this.holders);
     // One that moved before its event arrived is reported while the target the
     // build found is still known. A directory of packages can be read here.
@@ -247,11 +299,7 @@ export class MemberLinkWatch {
       const holders = [path.join(directory, "node_modules")];
       for (const location of holders) {
         if (this.entryAt(location) === null) continue;
-        const holder = readHolder(
-          location,
-          last.get(location),
-          this.readDirectory,
-        );
+        const holder = this.readHolder(location, last.get(location));
         if (holder === undefined) continue;
         this.holders.set(location, holder);
         appendItems(holders, holder.scopes);
@@ -260,7 +308,8 @@ export class MemberLinkWatch {
         for (const [link, target] of holder.links)
           if (directories.has(target)) this.addLinks(link, links, visited);
         if (since === undefined || holder === previous.get(location)) continue;
-        if (!changedBeforeRead(holder.changedAt, since)) fresh.push(holder);
+        if (!this.stoodBefore(location, holder.changedAt, since))
+          fresh.push(holder);
         // One a source reaches first may have led to a member through others
         // when the build read it.
         if (receivesPackages(directory))
@@ -282,7 +331,11 @@ export class MemberLinkWatch {
     const raced = (location: string): boolean =>
       since !== undefined &&
       !heard.has(location) &&
-      !changedBeforeRead(linkChangedAt(location), since);
+      !this.stoodBefore(
+        location,
+        WatchFileSnapshot.entryChangedAt(location),
+        since,
+      );
     // Links nothing heard that changed after the build began.
     const moved = new Set(
       since === undefined
@@ -370,6 +423,7 @@ export class MemberLinkWatch {
    * Take an event of a directory the topology hears itself.
    *
    * @param location The entry it names, or none when the names were lost.
+   * @param network Whether the entry lies on a network drive (`PlaceWatch`).
    * @returns Whether the entry is one of the links; where it leads is then
    *   compared once the present batch of events is decided. What a nearer
    *   package or `node_modules` holds is left to the topology.
@@ -382,9 +436,9 @@ export class MemberLinkWatch {
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work A link is asked about its present target.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Retains nothing.
    */
-  public hear(location?: string): boolean {
+  public hear(location?: string, network?: boolean): boolean {
     return (
-      this.places.hear(location) &&
+      this.places.hear(location, network) &&
       !this.places.places.some(
         (place) =>
           place.nearer === true && path.relative(place.path, location!) === "",
@@ -450,6 +504,27 @@ export class MemberLinkWatch {
     this.gained.clear();
     this.holders.clear();
     this.places.close();
+    this.unread.clear();
+  }
+
+  /** Read a directory of packages, and tell when its links stay unknown. */
+  private readHolder(
+    location: string,
+    last: Holder | undefined,
+  ): Holder | undefined {
+    try {
+      const holder = readHolder(location, last, this.readDirectory);
+      this.unread.delete(location);
+      return holder;
+    } catch (error) {
+      // One that is no directory or vanished has no links.
+      if (!WatchPaths.isDirectory(location)) this.unread.delete(location);
+      else if (!this.unread.has(location)) {
+        this.unread.add(location);
+        this.topology.onError(error);
+      }
+      return undefined;
+    }
   }
 
   /**
@@ -459,7 +534,7 @@ export class MemberLinkWatch {
    */
   private gains(location: string): boolean {
     const last = this.holders.get(location);
-    const now = readHolder(location, last, this.readDirectory);
+    const now = this.readHolder(location, last);
     if (now === undefined || now === last) return false;
     this.holders.set(location, now);
     const entries = [...now.entries].filter(
@@ -468,6 +543,21 @@ export class MemberLinkWatch {
     if (entries.length === 0) return false;
     this.gained.set(location, entries);
     return true;
+  }
+
+  /**
+   * Whether an entry whose own time is `time` stood as it is before a read that
+   * began at `since` by the clock of this computer.
+   */
+  private stoodBefore(
+    location: string,
+    time: number | undefined,
+    since: number,
+  ): boolean {
+    return changedBeforeRead(
+      this.topology.times?.changedAt(location, time) ?? time,
+      since,
+    );
   }
 
   /**
@@ -483,7 +573,9 @@ export class MemberLinkWatch {
       const changedAt = WatchFileSnapshot.changedAt(
         WatchFileSnapshot.stat(place),
       );
-      return changedAt !== undefined && !changedBeforeRead(changedAt, since);
+      return (
+        changedAt !== undefined && !this.stoodBefore(place, changedAt, since)
+      );
     };
     if (
       directories.some(
@@ -553,6 +645,8 @@ export class MemberLinkWatch {
     for (const directory of directories) {
       if (!receivesPackages(directory)) continue;
       const holder = path.join(directory, "node_modules");
+      // It stands, and the next build searches it again.
+      if (this.unread.has(holder)) continue;
       if (!this.holders.has(holder)) {
         places.push({ nearer: true, path: holder, target: "" });
         continue;
@@ -707,8 +801,11 @@ type Owner = {
    * where the topology does not hear it. It may be empty yet.
    */
   onArrived: (location: string) => void;
-  /** A watch failed. */
-  onError: (error: unknown) => void;
+  /** Something failed, as `PlaceWatch` tells it. */
+  onError: (error: unknown, cause?: "watch") => void;
+  /** What `PlaceWatch` needs where an answer of the system can be old. */
+  lookAgain?: (directory: string, look: () => void) => void;
+  network?: (directory: string) => boolean;
   /**
    * Links lead elsewhere than the last build found them; none is named when one
    * that led to no member then may have moved.
@@ -717,11 +814,14 @@ type Owner = {
   /** Directories of a package to hear, which stood when the build read. */
   onStanding: (directories: readonly string[]) => void;
   openDirectoryWatch: typeof watchDirectory;
+  /** Gives the time of an entry by this clock; its own time by default. */
+  times?: LocalEntryTimes;
 };
 
 /**
  * Read a directory of packages, or keep `last` while its entries stand. One
- * whose time cannot tell a later change is read again.
+ * whose time cannot tell a later change is read again. Throws when it cannot be
+ * listed.
  */
 function readHolder(
   location: string,
@@ -738,19 +838,14 @@ function readHolder(
   const links = new Map<string, string>();
   const scopes: string[] = [];
   const packages = path.basename(location) === "node_modules";
-  try {
-    for (const entry of readDirectory(location, { withFileTypes: true })) {
-      const child = path.join(location, entry.name);
-      entries.add(child);
-      if (entry.isSymbolicLink()) links.set(child, physicalPathOf(child));
-      else if (!entry.isDirectory()) continue;
-      // Only node_modules holds scopes. A second @ entry is a package,
-      // even when it links straight back to node_modules (#3560).
-      if (packages && entry.name.startsWith("@")) scopes.push(child);
-    }
-  } catch {
-    // One that is no directory, vanished or cannot be read names no package.
-    return undefined;
+  for (const entry of readDirectory(location, { withFileTypes: true })) {
+    const child = path.join(location, entry.name);
+    entries.add(child);
+    if (entry.isSymbolicLink()) links.set(child, physicalPathOf(child));
+    else if (!entry.isDirectory()) continue;
+    // Only node_modules holds scopes. A second @ entry is a package,
+    // even when it links straight back to node_modules (#3560).
+    if (packages && entry.name.startsWith("@")) scopes.push(child);
   }
   return {
     changedAt: changedBeforeRead(changedAt, readAt) ? changedAt : undefined,
@@ -777,7 +872,9 @@ function readDependencies(
   if (last?.changedAt === changedAt) return last;
   const names = new Set<string>();
   try {
-    const parsed = JSON.parse(fs.readFileSync(manifest, "utf8"));
+    const parsed = ConfigJsonText.parse(
+      fs.readFileSync(manifest, "utf8"),
+    ) as Record<string, object | null | undefined>;
     for (const field of [
       "dependencies",
       "optionalDependencies",
@@ -819,14 +916,6 @@ function receivesPackages(directory: string): boolean {
     packageNameOf(directory) !== undefined ||
     !directory.split(path.sep).includes("node_modules")
   );
-}
-
-function linkChangedAt(link: string): number | undefined {
-  try {
-    return WatchFileSnapshot.changedAt(fs.lstatSync(link, { bigint: true }));
-  } catch {
-    return undefined;
-  }
 }
 
 /** What a place is compared by. */

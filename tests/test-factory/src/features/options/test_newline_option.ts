@@ -13,7 +13,7 @@ import { num } from "../../internal/helpers";
  * 3. The expectation explicitly joins source lines with CRLF, independently of the
  *    printer option.
  *
- * @evidence contracts/testing.md#behavioral-verification A forced array break uses CRLF at every line boundary.
+ * @evidence contracts/testing.md#behavioral-verification A forced array break uses CRLF at every line boundary, and a file without statements prints one CRLF.
  * @evidence contracts/testing.md#independent-expectations The expectation explicitly joins source lines with CRLF, independently of the printer option.
  * @evidence contracts/testing.md#distinguishing-cases Forced layout exposes newline choice; default LF cases throughout width tests are the complementary control.
  * @evidence contracts/testing.md#execution-ownership Factory unit TestExecutor discovers test_newline_option. Calls TsPrinter.print with newLine CRLF and printWidth 1 on authored array nodes.

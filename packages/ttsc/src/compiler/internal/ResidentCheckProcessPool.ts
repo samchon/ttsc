@@ -2,6 +2,7 @@ import path from "node:path";
 
 import { runtimeExecutableIdentity } from "../../internal/runtimeExecutableIdentity";
 import type { PluginContentIdentities } from "../../plugin/internal/source/PluginContentIdentities";
+import { settleAll } from "../../system/process/settleAll";
 import { ResidentCheckProcess } from "./ResidentCheckProcess";
 import type { ResidentCheckProcessOptions } from "./ResidentCheckProcessOptions";
 import type { ResidentCheckProcessProtocol } from "./ResidentCheckProcessProtocol";
@@ -192,18 +193,10 @@ export class ResidentCheckProcessPool {
   public async close(): Promise<void> {
     const entries = [...this.entries.values()];
     this.entries.clear();
-    const results = await Promise.allSettled([
-      this.dismiss(),
-      ...entries.map((entry) => entry.process.close()),
-    ]);
-    const errors = results.flatMap((result) =>
-      result.status === "rejected" ? [result.reason] : [],
+    await settleAll(
+      [this.dismiss(), ...entries.map((entry) => entry.process.close())],
+      "ttsc: resident check pool shutdown failed",
     );
-    if (errors.length !== 0)
-      throw new AggregateError(
-        errors,
-        "ttsc: resident check pool shutdown failed",
-      );
   }
 }
 

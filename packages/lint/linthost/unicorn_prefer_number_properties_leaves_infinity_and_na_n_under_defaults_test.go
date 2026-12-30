@@ -4,11 +4,15 @@ import (
   "testing"
 )
 
-// TestUnicornPreferNumberPropertiesLeavesInfinityAndNaNUnderDefaults confirms
-// both constants stay unchecked with the default options (both false).
+// TestUnicornPreferNumberPropertiesLeavesInfinityAndNaNUnderDefaults verifies
+// that `Infinity`, `-Infinity` and `NaN` are accepted under the default
+// options.
 //
-// 1. Execute the authored Infinity, negative Infinity and NaN source with default options through the owning Go operation.
-// 2. Assert the concrete diagnostic or authored full-source result described here.
+// Both options start as false, and the runs with an option on cannot show
+// what the rule does without it.
+//
+//  1. Lint the three constants with no options.
+//  2. Require no finding.
 //
 // @evidence contracts/testing.md#behavioral-verification The engine accepts Infinity and NaN when their corresponding checks are left at default-off settings.
 // @evidence contracts/testing.md#independent-expectations The supported options independently disable these constants by default; silence is not inferred from current product output.

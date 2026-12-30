@@ -1,5 +1,6 @@
 import type { Expression } from "../expressions/Expression";
 import type { ModifierLike } from "../names/ModifierLike";
+import type { ImportAttributes } from "./ImportAttributes";
 import type { NamedExports } from "./NamedExports";
 import type { NamespaceExport } from "./NamespaceExport";
 
@@ -32,4 +33,7 @@ export interface ExportDeclaration {
 
   /** The module specifier (the `from` target). */
   moduleSpecifier?: Expression;
+
+  /** The attributes behind the module specifier, if any. */
+  attributes?: ImportAttributes;
 }

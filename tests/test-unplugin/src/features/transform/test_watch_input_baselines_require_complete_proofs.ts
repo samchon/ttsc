@@ -7,6 +7,7 @@ import type { TtscWatchInputKeyBaseline } from "../../../../../packages/unplugin
 import { captureWatchInputBaseline } from "../../../../../packages/unplugin/src/core/transform/watch/captureWatchInputBaseline";
 import { captureWatchInputFileBaseline } from "../../../../../packages/unplugin/src/core/transform/watch/captureWatchInputFileBaseline";
 import { watchInputEvidenceMatchesBaseline } from "../../../../../packages/unplugin/src/core/transform/watch/watchInputEvidenceMatchesBaseline";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 
 /**
  * Verifies that an input's identity alone cannot validate a cache entry.
@@ -45,8 +46,14 @@ export async function test_watch_input_baselines_require_complete_proofs(): Prom
     false,
     "empty predicates accepted by path identity",
   );
-  for (const baseline of [narrow, broad]) {
-    assert.ok(matches(predicates({ fileExists: false }), baseline));
+  const ledger = new TestFailureLedger();
+  for (const [label, baseline] of [
+    ["narrow", narrow],
+    ["broad", broad],
+  ] as const) {
+    ledger.row(`${label}: valid negative fileExists`, () => {
+      assert.ok(matches(predicates({ fileExists: false }), baseline));
+    });
     for (const state of [
       null,
       { codec: "future", observation: { fileExists: false } },
@@ -55,14 +62,23 @@ export async function test_watch_input_baselines_require_complete_proofs(): Prom
       predicates({ nativePredicates: [] }),
       predicates({ fileExists: false, readFile: {} }),
       predicates({ readFile: { ok: false, hash: "unexpected" } }),
-    ])
-      assert.equal(matches(state, baseline), false, JSON.stringify(state));
+    ]) {
+      const serialized = JSON.stringify(state);
+      ledger.row(`${label}: malformed ${serialized}`, () => {
+        assert.equal(matches(state, baseline), false, serialized);
+      });
+    }
   }
   const read = predicates({ readFile: { ok: false } });
   assert.equal(matches(read, narrow), false);
   assert.ok(matches(read, broad));
-  for (const invalid of [{ missing: null }, { unavailable: "unknown" }])
-    assert.equal(matches(read, broad, invalid), false);
+  for (const invalid of [{ missing: null }, { unavailable: "unknown" }]) {
+    const serialized = JSON.stringify(invalid);
+    ledger.row(`invalid field ${serialized}`, () => {
+      assert.equal(matches(read, broad, invalid), false, serialized);
+    });
+  }
+  ledger.throwIfFailed("watch input baseline proof rows failed");
   assert.equal(
     matches({ codec: "graph", hash: broad.graphHash, realpath: 0 }, broad),
     false,

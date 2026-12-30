@@ -19,15 +19,7 @@ func (defaultCaseLast) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindSwitchStatement}
 }
 func (defaultCaseLast) Check(ctx *Context, node *shimast.Node) {
-  sw := node.AsSwitchStatement()
-  if sw == nil || sw.CaseBlock == nil {
-    return
-  }
-  block := sw.CaseBlock.AsCaseBlock()
-  if block == nil || block.Clauses == nil {
-    return
-  }
-  clauses := block.Clauses.Nodes
+  clauses := node.AsSwitchStatement().CaseBlock.AsCaseBlock().Clauses.Nodes
   if len(clauses) == 0 {
     return
   }

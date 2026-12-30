@@ -175,7 +175,7 @@ export default withTtsc({
 });
 ```
 
-`withTtsc` covers both of Next.js's bundlers: it injects the webpack plugin and wires the Turbopack loader rules, with the options you pass reaching both. Your own `webpack` hook and `turbopack` block are preserved, and a rule you already wired for this loader by hand is left alone rather than registered twice. With `experimental.webpackBuildWorker`, the worker processes of one build share a project compilation as [Turbopack's workers](#turbopack) do.
+`withTtsc` covers both of Next.js's bundlers: it injects the webpack plugin and wires the Turbopack loader rules. Adapter options are its second argument, as in `withTtsc(nextConfig, { project: "tsconfig.build.json" })`, and reach both. Your own `webpack` hook and `turbopack` block are preserved, and a rule you already wired for this loader by hand is left alone rather than registered twice. With `experimental.webpackBuildWorker`, the worker processes of one build share a project compilation as [Turbopack's workers](#turbopack) do.
 
 Duplicate detection recognizes these exact glob forms: `*.ext`, `**/*.ext`, and `{**/,}*.ext` for `ts`, `tsx`, `mts`, and `cts`, plus `*.{...}`, `{*.ext,...}`, `**/*.{...}`, `**/{*.ext,...}`, and `**/**/*.{...}` for canonical combinations of two or more of those extensions. Other spellings retain your rule and receive the wrapper's rule too, which can transform a module twice. Prefer letting `withTtsc` register the loader.
 
@@ -203,7 +203,7 @@ Options go through the rule's `options` object: `{ loader: "@ttsc/unplugin/turbo
 
 During development, compiler failures appear as issues and remain until an input changes. Adapter failures or inputs that keep changing fail the loader request and are retried on the next request. A crashed worker does not block other workers.
 
-The loader registers one project record under Turbopack's `node_modules/.cache/ttsc/unplugin` directory. The adapter updates it when compiler inputs change, including workspace packages outside Turbopack's root. You do not need to widen `turbopack.root` for these transform dependencies.
+The loader registers two small signal files for each module, its own and its project's, below `node_modules/.cache/ttsc/unplugin/records` in Turbopack's root. The adapter updates them when a compiler input of the module changes, including inputs in workspace packages outside that root. You do not need to widen `turbopack.root` for these transform dependencies.
 
 ## Farm
 
@@ -303,7 +303,8 @@ ttsc({
 ```
 
 - `compilerOptions` overrides compiler settings for this build without another config file.
-- `plugins` replaces the project's plugin list entirely; `plugins: false` disables them.
+- `runExternalCode` permits [content mappers](#content-mappers) under TypeScript 7.1.
+- `plugins` replaces the project's plugin list entirely, a list in `compilerOptions.plugins` included; `plugins: false` disables them.
 - `precompile` lists source entry paths whose projects should start compiling together on the first transformable load. Paths resolve from `process.cwd()` and follow the same `project`, `projectRoot`, compiler options, plugins and Vite aliases as ordinary loads. Several entries in one project share its compilation. A listed entry opts its project into compilation even if the host never imports it; omitted entries remain demand-driven. A preparation failure is reported when that module is loaded, so it does not fail an unrelated project's load.
 
 ## Path aliases
@@ -349,9 +350,11 @@ Other bundlers watch small signal files beside a project record, below the host 
 
 The adapter exempts these files from webpack's and Rspack's `watchOptions.ignored` and from the `chokidar.ignored` of a Vite build. Filters that name exactly what a session watches stay as you wrote them: webpack's `WatchIgnorePlugin`, and `watch.include` and `watch.exclude` of Rollup, Rolldown and a Vite build. If you set one, let the records directory through it. Otherwise a changed type does not rebuild the modules that import it.
 
-For webpack and Rspack, include the bundler configuration in cache build dependencies so changing adapter options invalidates cached modules: `cache.buildDependencies.config` for webpack and `cache.buildDependencies` for Rspack.
+For webpack and Rspack, include the bundler configuration in cache build dependencies so changing adapter options invalidates cached modules: `cache.buildDependencies.config` for webpack and `cache.buildDependencies` for Rspack. A Rollup build that is given the cache of a previous build needs no such setting.
 
-Project records normally live under the host's `node_modules/.cache/ttsc/unplugin`. If that location is unwritable, the adapter can use private system storage where the bundler permits it. A temporary path that points into a project is skipped. Turbopack requires the record within its root. Farm keeps its records in the same `node_modules/.cache/ttsc/unplugin`. Its watcher ignores `node_modules`, so in `farm start` and `farm watch` the adapter asks Farm to update the dependent modules each time a record changes. Its fallback must share the root's drive, because Farm 1 cannot relate a watch file on another drive to its root. `ttsc clean` removes the records of the project and the compiles that a restarted session would adopt. Stop the bundler first: a running session keeps its compile in memory, and Farm's watcher does not hear the removal. To rebuild every module, clear the bundler's own cache as well. Without writable record storage, the adapter keeps the module out of persistent caches where the host supports that and refuses watch mode where it cannot track compiler inputs.
+Project records normally live under the host's `node_modules/.cache/ttsc/unplugin`. If that location is unwritable, or holds records that this user cannot write, the adapter can use private system storage where the bundler permits it. A temporary path that points into a project is skipped. Turbopack requires the record within its root. Farm keeps its records in the same `node_modules/.cache/ttsc/unplugin`. Its watcher ignores `node_modules`, so in `farm start` and `farm watch` the adapter asks Farm to update the dependent modules each time a record changes. Its fallback must share the root's drive, because Farm 1 cannot relate a watch file on another drive to its root. `ttsc clean` removes the records of the project and the compiles that a restarted session would adopt. Stop the bundler first: a running session keeps its compile in memory, and Farm's watcher does not hear the removal. To rebuild every module, clear the bundler's own cache as well. Without writable record storage, the adapter keeps the module out of persistent caches where the host supports that and refuses watch mode where it cannot track compiler inputs.
+
+Records that an earlier build wrote as another user, such as root in a container, can become impossible to update. If a compiler input changed since, a webpack, Rspack or Farm build with a persistent cache fails at the start instead of restoring stale modules. Next.js on Turbopack and Rollup transform the modules again. With a hand-written Turbopack rule, or a `turbopack.root` other than the directory Next starts in, the loader only prints a warning. To repair it, remove `node_modules/.cache/ttsc/unplugin` or make it writable.
 
 ### What the snapshot covers
 
@@ -370,6 +373,8 @@ Some runtimes cannot observe all plugin input reads. A coherent local result can
 ### Program membership
 
 Root-file discovery follows the effective TypeScript-Go configuration, including inherited `files`, `include`, `exclude`, `allowJs`, `resolveJsonModule`, and `${configDir}` substitutions. Imports and plugin dependencies remain tracked outside that root-file selection.
+
+A new root file can declare a global that any module uses. A watching build therefore transforms every module of the project again. A watching Vite server does so at the next request of each module and sends no HMR update.
 
 An explicit `exclude`, including an empty array, replaces TypeScript's implicit output-directory exclusions. Exclude emitted JavaScript directories when `allowJs` would otherwise admit them into the project.
 
@@ -409,6 +414,10 @@ If a successful compile has no output for a requested module, the adapter passes
 Transform caches and source-plugin binary caches are independent. Persisting `.next/cache` does not preserve compiled Go plugins. See [Build cache](/docs/ttsc/cache), and run `ttsc prepare` from the same project directory the bundler builds.
 
 Large validated transform generations store emitted source and maps under `node_modules/.cache/ttsc/temp`. Each delivery reads only its module. Where the filesystem permits it, ttsc unlinks the file immediately and reads it through its open descriptor. Otherwise it removes the named file when the generation is retired or the worker exits normally. If there is no writable installation cache, ttsc tries project-safe system temporary storage.
+
+## Hosts without an adapter
+
+`@ttsc/unplugin/api` exports what the adapters are built on, for a host that has none. `@ttsc/metro` uses it. It contains the transform (`transformTtsc`, `resolveOptions`), the cache lifecycle, the rule that decides which files belong to a project, and the project records. These exports can change in any release, so pin the version of `@ttsc/unplugin` if you build on them.
 
 ## CLI or bundler?
 

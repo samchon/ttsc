@@ -125,17 +125,21 @@ export interface ITtscLintNextjsRules {
   "nextjs/no-head-import-in-document"?: TtscLintRuleSetting;
 
   /**
-   * Prefer `next/link` for anchors whose static href starts with a single `/`
-   * and contains no dot, without `target="_blank"` or `download`. This native
-   * path heuristic does not resolve routes.
+   * Prefer `next/link` for internal anchors with a static `href`. An `href` is
+   * internal when it starts with a single `/` and contains no dot. The rule
+   * does not look up the routes.
+   *
+   * An anchor with `target="_blank"` or `download` is not reported. Neither is
+   * a link to `/api`.
    *
    * @reference https://nextjs.org/docs/messages/no-html-link-for-pages
    */
   "nextjs/no-html-link-for-pages"?: TtscLintRuleSetting;
 
   /**
-   * Prefer `next/image` over raw `<img>` elements outside a `<picture>`
-   * ancestor.
+   * Prefer `next/image` over raw `<img>` elements. An `<img>` inside
+   * `<picture>` is not reported, nor one in the files that draw an image for
+   * the app router, such as `app/opengraph-image.tsx`.
    *
    * @reference https://nextjs.org/docs/messages/no-img-element
    */

@@ -13,9 +13,10 @@ import { SourceBuildCacheLayout } from "../../../../../packages/ttsc/src/plugin/
 /**
  * Verifies that managed runtime control files stay within the qualified run.
  *
- * 1. Refuse a linked hint store, then publish a prebuild manifest on the ordinary
- *    store. Preserve outside bytes behind both hard-linked and symbolic
- *    manifest names.
+ * 1. Remember nothing when the run, the store or the store after its write no
+ *    longer qualifies. Refuse a linked hint store, then publish a prebuild
+ *    manifest on the ordinary store. Preserve outside bytes behind both
+ *    hard-linked and symbolic manifest names.
  * 2. Refresh an owner record without changing another hard link to the old inode,
  *    and publish none into a run that stopped qualifying meanwhile.
  * 3. Claim an inherited run beside its running owner, beside one that ended and
@@ -75,11 +76,37 @@ export async function test_managed_runtime_controls_preserve_link_targets(): Pro
     fs.mkdirSync(run, { recursive: true });
     fs.writeFileSync(external, "outside bytes");
     RuntimeDependencyPrebuild.note(run, config, canChange);
+    // The store is asked about before the write and again before the rename. A
+    // file written in between stays, since nothing may be removed there either.
+    for (const [answers, left] of [
+      [[false], undefined],
+      [[true, false], undefined],
+      [[true, true, false], [".tmp"]],
+    ] as const) {
+      const rest: boolean[] = [...answers];
+      RuntimeDependencyPrebuild.remember({
+        ...params,
+        runDirs: [run],
+        completed: true,
+        canChange: () => rest.shift() ?? true,
+      });
+      assert.deepEqual(
+        fs.existsSync(store)
+          ? fs.readdirSync(store).map((name) => path.extname(name))
+          : undefined,
+        left,
+        JSON.stringify(answers),
+      );
+    }
     RuntimeDependencyPrebuild.remember({
       ...params,
       runDirs: [run],
       completed: true,
     });
+    assert.equal(
+      fs.readdirSync(store).filter((name) => name.endsWith(".json")).length,
+      1,
+    );
 
     fs.renameSync(store, externalStore);
     fs.symlinkSync(externalStore, store, "junction");

@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { CaseReceipts } from "../../../utils/src/CaseReceipts";
+import { OpenWork } from "../../../utils/src/OpenWork";
 import { GoBoundary } from "../internal/GoBoundary";
 import { InstalledSdk } from "../internal/InstalledSdk";
 import { installedSdkBoundaries } from "../internal/installedSdkBoundaries";
@@ -152,7 +153,13 @@ export async function runCandidateBoundaries(
       | { skip: string }
       | Promise<void | false | { skip: string }>,
   ): Promise<void> => {
-    if (!elsewhere.has(id)) await receipts.run(id, operation);
+    if (elsewhere.has(id)) return;
+    const ended = OpenWork.begin(`case ${id}`);
+    try {
+      await receipts.run(id, operation);
+    } finally {
+      ended();
+    }
   };
   const consumer = fs.mkdtempSync(path.join(os.tmpdir(), "ttsc-cli-smoke-"));
   let installed: InstalledSdk.Workspace | undefined;
@@ -527,11 +534,11 @@ export async function runCandidateBoundaries(
           await run("graph.native-lifetimes", async () => {
             const test =
               await import("../boundaries/test_e2e_graph_native_lifetimes");
-            const { TtscGraphLinePeer } = sdk.requireInstalled(
-              path.join(sdk.graph, "lib", "model", "TtscGraphLinePeer.js"),
+            const { TtscGraphPeer } = sdk.requireInstalled(
+              path.join(sdk.graph, "lib", "model", "TtscGraphPeer.js"),
             );
             await test.test_e2e_graph_native_lifetimes(
-              TtscGraphLinePeer.open,
+              TtscGraphPeer.open,
               target,
             );
           });
@@ -581,6 +588,12 @@ export async function runCandidateBoundaries(
         const { test_metro_worker_preserves_compiler_project_roots } =
           await import("../boundaries/test_metro_worker_preserves_compiler_project_roots");
         await test_metro_worker_preserves_compiler_project_roots();
+      });
+      // After the Metro cases, whose plugin builds compiled its Go packages.
+      await run("compiler.mapped-drive-config", async () => {
+        const { case_compiler_mapped_drive_config } =
+          await import("../boundaries/case_compiler_mapped_drive_config");
+        return case_compiler_mapped_drive_config();
       });
     }
     if (selected === "linux-x64-typescript-7.1") {
@@ -644,10 +657,13 @@ export async function runCandidateBoundaries(
   } catch (error) {
     failures.push(error);
   } finally {
+    const joined = OpenWork.begin(`companion process of ${cell}`);
     try {
       await joinCompanion?.();
     } catch (error) {
       failures.push(error);
+    } finally {
+      joined();
     }
     try {
       await BatchWorkspace.close();

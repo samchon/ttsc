@@ -1,7 +1,7 @@
 import path from "node:path";
 
 import { normalizeGraphInputObservation } from "../envelope/normalizeGraphInputObservation";
-import { createHostPathIdentityContext } from "../filesystem/createHostPathIdentityContext";
+import { createWatchPathIdentityContext } from "../filesystem/createWatchPathIdentityContext";
 import { sameHostInputRealpath } from "../inputs/sameHostInputRealpath";
 import type { TtscWatchInputBaseline } from "./TtscWatchInputBaseline";
 import type { TtscWatchInputEvidence } from "./TtscWatchInputEvidence";
@@ -58,7 +58,7 @@ export function watchInputEvidenceMatchesBaseline(
       sameHostInputRealpath(
         evidence.state.realpath,
         broad.realpath.ok ? broad.realpath.path : null,
-        createHostPathIdentityContext(),
+        createWatchPathIdentityContext(),
       )
     );
   }
@@ -74,7 +74,7 @@ export function watchInputEvidenceMatchesBaseline(
     evidence.state.observation,
   );
   if (observation === undefined) return false;
-  let identities: ReturnType<typeof createHostPathIdentityContext> | undefined;
+  let identities: ReturnType<typeof createWatchPathIdentityContext> | undefined;
   for (const predicate of observation.nativePredicates ?? []) {
     const current = broad?.nativePredicates?.[predicate.kind];
     if (
@@ -84,7 +84,7 @@ export function watchInputEvidenceMatchesBaseline(
       !sameHostInputRealpath(
         predicate.realpath,
         current.realpath,
-        (identities ??= createHostPathIdentityContext()),
+        (identities ??= createWatchPathIdentityContext()),
       )
     ) {
       return false;
@@ -154,7 +154,7 @@ export function watchInputEvidenceMatchesBaseline(
       !sameHostInputRealpath(
         observation.realpath.path,
         broad.realpath.path,
-        identities ?? createHostPathIdentityContext(),
+        identities ?? createWatchPathIdentityContext(),
       )
     ) {
       return false;

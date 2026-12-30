@@ -20,9 +20,8 @@ import (
 //     nodes the parser counted, and nothing left after the last walk.
 //  2. Give each binding rule an empty list and a checker that cannot answer.
 //     Require silence, because a rule that walks for itself asks the checker.
-//  3. Build the tables of the security, React, solid and prefer-readonly rules
-//     from the list of a file, then from an empty one, and require them empty
-//     too (#2524).
+//  3. Build the tables of the security, solid and prefer-readonly rules from the
+//     list of a file, then from an empty one, and require them empty too (#2524).
 //  4. Check two `var` declarations of one file. Require both fixes, then none
 //     once the names the first one left are emptied.
 //
@@ -31,7 +30,7 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases Interleaved kinds expose a merge by kind, the second walk a list of its own, and the emptied tables a rule that still walks.
 // @evidence contracts/testing.md#execution-ownership Virtual files and direct calls need no Program or process.
 func TestWholeFileRulesShareTheNodesOfAFile(t *testing.T) {
-  seen, scopes := map[string]*fileNodes{}, map[string]*shadowCollector{}
+  seen, scopes := map[string]*fileNodes{}, map[string]*lexicalScopes{}
   var order []shimast.Kind
   record := func(name string, typed bool) *passRule {
     return &passRule{name: name, typed: typed, check: func(ctx *Context, node *shimast.Node) {
@@ -114,7 +113,7 @@ func TestWholeFileRulesShareTheNodesOfAFile(t *testing.T) {
   }
 
   file = parseTSXFile(t, "/virtual/tables.tsx", "import fs from 'fs';\nfs = 1;\nclass A {\n  private b = 1;\n  c() { this.b = 2; }\n}\nconst d = <A e=\"f\" />;\n")
-  tables := func(nodes *fileNodes) [4]int {
+  tables := func(nodes *fileNodes) [3]int {
     ctx := &Context{
       File:     file,
       Checker:  new(shimchecker.Checker),
@@ -124,12 +123,12 @@ func TestWholeFileRulesShareTheNodesOfAFile(t *testing.T) {
     if len(nodes.nodes) == 0 {
       writes = len(preferReadonlyWrittenFields(ctx))
     }
-    return [4]int{len(securityWrittenBindings(ctx)), len(ctx.reactDeclaredNames()), len(collectSolidState(&Context{File: file, fileMemo: ctx.fileMemo}).jsxAttrs), writes}
+    return [3]int{len(writtenBindings(ctx)), len(collectSolidState(&Context{File: file, fileMemo: ctx.fileMemo}).jsxAttrs), writes}
   }
-  if got, want := tables(newFileNodes(file)), [4]int{1, 3, 1, 0}; got != want {
+  if got, want := tables(newFileNodes(file)), [3]int{1, 1, 0}; got != want {
     t.Errorf("the tables of the file hold %v, want %v", got, want)
   }
-  if got := tables(&fileNodes{}); got != [4]int{} {
+  if got := tables(&fileNodes{}); got != [3]int{} {
     t.Errorf("a table was built from another walk: %v", got)
   }
 

@@ -36,13 +36,13 @@ func TestDocumentationRegionsReachActualGraphConsumers(t *testing.T) {
       if scenario.diagnostic == "" {
         assertNoProblems(t, messages)
       } else {
-        assertReportedAmong(t, messages, scenario.diagnostic)
+        assertProblemContains(t, messages, scenario.diagnostic)
       }
     })
   }
   t.Run("review", func(t *testing.T) {
     messages := runReviewRule(t, "claim.ts", "/**\n * @evidence spec.md Actual reason.\n * @evidenceReview spec.md\n * ~~~text\n * example only\n * ~~~\n */\nexport function run(): void {}")
-    assertReportedAmong(t, messages, "description is empty")
+    assertProblemContains(t, messages, "description is empty")
   })
   t.Run("markdown-host", func(t *testing.T) {
     markdown, problems := scanProjectMarkdown("claim.md", "# Claim\n<!--\n@evidence spec.md Actual reason.\n~~~text\nexample only\n~~~\n@evidenceReview spec.md Actual review.\n-->\n")

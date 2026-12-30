@@ -1,14 +1,8 @@
 package main
 
 import (
-  "go/ast"
-  "go/parser"
-  "go/token"
-  "go/types"
   "slices"
   "testing"
-
-  "golang.org/x/tools/go/packages"
 )
 
 // TestFunctionCoverageFollowsAliases verifies that Go aliases cannot hide
@@ -39,20 +33,13 @@ func Walk([]Visit)
 func Lookup() Index
 func Forwarded(any)
 `
-  fset := token.NewFileSet()
-  file, err := parser.ParseFile(fset, "core.go", upstream, 0)
-  if err != nil {
-    t.Fatal(err)
-  }
-  pkg, err := (&types.Config{}).Check(internalPrefix+"core", fset, []*ast.File{file}, nil)
-  if err != nil {
-    t.Fatal(err)
-  }
+  checked := upstreamPackages{}
+  checked.check(t, "core", upstream)
   surface := shimSurface{
     reachable: reachable{"core": {"Node": true, "Table": true}},
     functions: reachable{"core": {"Forwarded": true}},
   }
-  findings, _ := analyze(surface, map[string]*packages.Package{"core": {Types: pkg}}, nil, nil)
+  findings, _ := analyze(surface, checked, nil, nil)
   var got []string
   for _, item := range findings {
     got = append(got, findingKey(item))

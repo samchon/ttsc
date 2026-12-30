@@ -115,6 +115,7 @@ function buildPlatformPackage(cwd, system = NATIVE) {
     );
     if (npmOs !== "win32") fs.chmodSync(path.join(bin, name), 0o755);
   }
+  if (!graph) refuseLinkedCompiler(path.join(bin, `ttsc${exe}`));
 
   const executables = commands.map(([name]) => `./bin/${name}`);
   if (!graph) {
@@ -143,6 +144,16 @@ function buildPlatformPackage(cwd, system = NATIVE) {
       executableFiles: executables,
     };
     save();
+  }
+
+  // Helper processes rest beside every watch and plugin build, and the compiler
+  // would triple the memory of each (samchon/ttsc#2902). Go records in a program
+  // the modules that were linked into it.
+  function refuseLinkedCompiler(helper) {
+    const linked = out("go", ["version", "-m", helper], { cwd: source });
+    const compiler = /^\s*dep\s+(github\.com\/microsoft\/\S+)/m.exec(linked);
+    if (compiler)
+      throw new Error(`the platform helper links the compiler: ${compiler[1]}`);
   }
 
   // A release operator supplies the exact manifest bytes and their

@@ -9,14 +9,17 @@ import { type IGraphScene, createSceneGraph } from "../internal/resolverGraph";
  *
  * 1. Tour two published payment functions and compare every nearby path, test and
  *    answer anchor in order, with and without tests.
- * 2. Fill the nearby and the test list to their limit and one past it, and require
- *    only the cut answer to say it is truncated.
+ * 2. Fill the nearby and the test list to their limit and one past it, rank one
+ *    seed too many, and require only the cut answer to say it is truncated,
+ *    whatever the question matches (#4018).
  * 3. Rank small graphs that differ in one fact each, and compare the entrypoints
  *    and the flows.
+ * 4. Call a function from a test file outside every declaration, and ask about a
+ *    function that nothing ranks.
  *
  * @evidence contracts/testing.md#behavioral-verification The real runTour over the real memory index answers every row, and the rows compare the public result: entrypoints, flows, nearby paths, tests, answer anchors and the truncation mark.
  * @evidence contracts/testing.md#independent-expectations Each graph is written as declarations and relations, and every expected list is written by hand from the documented order: callers first, a stage at a time, the nearest test first, half the seeds for the caller's names.
- * @evidence contracts/testing.md#distinguishing-cases Every ranking row holds a rival that wins when its one fact is ignored: a second named symbol, a restated name, an ignored or external caller, an abstract and a concrete base, a wide, a popular and a mixed function, a member of a published class, an underscore name, a flow inside a longer one, a flow that ends in a hub, a closure and a property that runs nothing. Both list limits are met exactly and exceeded by one.
+ * @evidence contracts/testing.md#distinguishing-cases Every ranking row holds a rival that wins when its one fact is ignored: a second named symbol, a restated name, an ignored or external caller, an abstract and a concrete base, a wide, a popular and a mixed function, a member of a published class, an underscore name, a flow inside a longer one, a flow that ends in a hub, a closure, a property that runs nothing, a fifth flow and calls out of the project. Both list limits are met exactly and exceeded by one. A function with two callers has more references than a search for entrypoints would show for it, and its tour is whole.
  * @evidence contracts/testing.md#execution-ownership An exported unit entry over in-process graph memory; it starts no compiler, producer, server or process. Extraction of these relations from TypeScript belongs to the native units.
  */
 export function test_ttscgraph_tour_orders_what_surrounds_its_seeds(): void {
@@ -109,7 +112,13 @@ export function test_ttscgraph_tour_orders_what_surrounds_its_seeds(): void {
   });
   // Whole tables are compared, so one wrong row hides none of the others.
   const limits: { label: string; counts: number[]; truncated?: boolean }[] = [];
-  const cuts = [
+  const cuts: {
+    label: string;
+    scene: IScene;
+    question?: string;
+    counts: number[];
+    truncated?: boolean;
+  }[] = [
     { label: "ten nearby", scene: crowd, counts: [10, 0, 14] },
     {
       label: "eleven nearby",
@@ -125,9 +134,46 @@ export function test_ttscgraph_tour_orders_what_surrounds_its_seeds(): void {
       counts: [3, 8, 12],
       truncated: true,
     },
+    // The tour holds both callers, however the question finds their function.
+    ...["Explain everything", "What does core do?"].map((question) => ({
+      label: `two callers, ${question}`,
+      scene: {
+        nodes: [
+          "src/core.ts#core:function",
+          "src/use.ts#first:function",
+          "src/use.ts#second:function",
+        ],
+        edges: [
+          "src/core.ts exports core",
+          "first calls core",
+          "second calls core",
+        ],
+      },
+      question,
+      counts: [2, 0, 3],
+    })),
+    {
+      label: "six seeds",
+      scene: {
+        nodes: range(6, "seed").flatMap((name) => [
+          `src/${name}.ts#${name}:function`,
+          `src/use.ts#${name}User:function`,
+        ]),
+        edges: range(6, "seed").flatMap((name) => [
+          `src/${name}.ts exports ${name}`,
+          `${name}User calls ${name}`,
+        ]),
+      },
+      counts: [5, 0, 10],
+      truncated: true,
+    },
   ];
-  for (const { label, scene } of cuts) {
-    const { nearby, tests, answerAnchors, truncated } = tour(scene);
+  for (const { label, scene, question } of cuts) {
+    const { nearby, tests, answerAnchors, truncated } = tour(
+      scene,
+      {},
+      question,
+    );
     limits.push({
       label,
       counts: [nearby.length, tests.length, answerAnchors.length],
@@ -138,6 +184,22 @@ export function test_ttscgraph_tour_orders_what_surrounds_its_seeds(): void {
     limits,
     cuts.map(({ label, counts, truncated }) => ({ label, counts, truncated })),
   );
+
+  // A test file that calls at its top level has a line and no declaration.
+  const top = tour({
+    nodes: ["src/core.ts#core:function", "src/leaf.ts#leaf:function"],
+    edges: [
+      "src/core.ts exports core",
+      "core calls leaf",
+      "test/top.ts calls core",
+    ],
+  });
+  assert.deepEqual(labels(top.tests), ["calls top.ts"]);
+
+  // Nothing publishes or calls it, so only the question names it.
+  const asked = { nodes: ["src/a.ts#alpha:function"], edges: [] };
+  assert.deepEqual(names(tour(asked, {}, "What does alpha do?")), ["alpha"]);
+  assert.deepEqual(names(tour(asked)), []);
 
   const hub = {
     nodes: ["src/hub.ts#hub:function", "src/main.ts#main:function"],
@@ -184,6 +246,41 @@ interface IRanking extends IScene {
 }
 
 const RANKINGS: IRanking[] = [
+  {
+    label: "four flows are told, the widest first",
+    nodes: [5, 4, 3, 2, 1].flatMap((count) => [
+      `src/run${count}.ts#run${count}:function`,
+      ...range(count, `step${count}`).map(
+        (name) => `src/${name}.ts#${name}:function`,
+      ),
+    ]),
+    edges: [5, 4, 3, 2, 1].flatMap((count) => [
+      `src/run${count}.ts exports run${count}`,
+      ...range(count, `step${count}`).map(
+        (name) => `run${count} calls ${name}`,
+      ),
+    ]),
+    entrypoints: ["run5", "run4", "run3", "run2", "run1"],
+    flows: ["run5", "run4", "run3", "run2"],
+  },
+  {
+    label: "a call out of the project is no reach",
+    nodes: [
+      "src/x.ts#outside:function",
+      "src/y.ts#inside:function",
+      "src/z.ts#work:function",
+      ["node_modules/a/index.d.ts#first:function", { external: true }],
+      ["node_modules/b/index.d.ts#second:function", { external: true }],
+    ],
+    edges: [
+      "src/x.ts exports outside",
+      "src/y.ts exports inside",
+      "outside calls first",
+      "outside calls second",
+      "inside calls work",
+    ],
+    entrypoints: ["inside"],
+  },
   {
     label: "the caller's names take half the seeds",
     ask: ["alphaPart", "partAlpha"],
@@ -414,15 +511,16 @@ const RANKINGS: IRanking[] = [
   },
 ];
 
-/** Tour one scene with a question no declaration matches. */
+/** Tour one scene, with a question no declaration matches unless one is given. */
 function tour(
   scene: IScene,
   props: Partial<ITtscGraphTour.IRequest> = {},
+  question = "Explain everything",
 ): ITtscGraphTour {
   return runTour(
     createSceneGraph(scene),
     { type: "tour", reinterpretations: [], ...props },
-    "Explain everything",
+    question,
   ).result;
 }
 

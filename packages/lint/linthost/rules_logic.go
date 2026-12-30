@@ -24,13 +24,7 @@ func (noExtraBooleanCast) Check(ctx *Context, node *shimast.Node) {
   switch node.Kind {
   case shimast.KindCallExpression:
     call := node.AsCallExpression()
-    if call == nil {
-      return
-    }
-    if !readsBareGlobal(ctx, call.Expression, "Boolean") {
-      return
-    }
-    if call.QuestionDotToken != nil {
+    if !readsBareGlobal(ctx, call.Expression, "Boolean") || call.QuestionDotToken != nil {
       return
     }
     if !isInBooleanContext(node) && !isBooleanCallArgument(ctx, node) {
@@ -41,16 +35,12 @@ func (noExtraBooleanCast) Check(ctx *Context, node *shimast.Node) {
     // arguments produce `undefined → false`, and multi-arg calls signal the
     // author may be passing through an unrelated value as the second slot.
     // Spread arguments hide the runtime shape, so skip those as well.
-    if call.Arguments == nil || len(call.Arguments.Nodes) != 1 {
+    arguments := call.Arguments.Nodes
+    if len(arguments) != 1 || arguments[0].Kind == shimast.KindSpreadElement {
       ctx.Report(node, message)
       return
     }
-    arg := call.Arguments.Nodes[0]
-    if arg == nil || arg.Kind == shimast.KindSpreadElement {
-      ctx.Report(node, message)
-      return
-    }
-    reportBooleanCastFix(ctx, node, arg, message)
+    reportBooleanCastFix(ctx, node, arguments[0], message)
   case shimast.KindPrefixUnaryExpression:
     outer := node.AsPrefixUnaryExpression()
     if outer == nil || outer.Operator != shimast.KindExclamationToken {
@@ -93,24 +83,17 @@ func (noExtraBooleanCast) Check(ctx *Context, node *shimast.Node) {
 //
 // A cast that begins a statement holds its place there. Where the operand
 // would read as part of the line before, a block or a declaration, the rule
-// reports alone (#2372).
+// reports alone (#2372). It does so as well where the source lacks the operand,
+// as in `if (!! ) {}`, whose node has no width.
 func reportBooleanCastFix(ctx *Context, node, inner *shimast.Node, message string) {
-  if inner == nil {
-    ctx.Report(node, message)
-    return
-  }
   src := ctx.File.Text()
   keepStart := shimscanner.SkipTrivia(src, inner.Pos())
   keepEnd := inner.End()
-  if keepStart < 0 || keepStart >= keepEnd || keepEnd > len(src) {
+  if keepStart >= keepEnd {
     ctx.Report(node, message)
     return
   }
   editPos := shimscanner.SkipTrivia(src, node.Pos())
-  if editPos < 0 || editPos >= node.End() || node.End() > len(src) {
-    ctx.Report(node, message)
-    return
-  }
   text := src[keepStart:keepEnd]
   if floor, bounded := booleanContextPrecedenceFloor(node); bounded &&
     shimast.GetExpressionPrecedence(inner) <= floor {
@@ -121,8 +104,8 @@ func reportBooleanCastFix(ctx *Context, node, inner *shimast.Node, message strin
     ctx.Report(node, message)
     return
   }
-  if hasCommentBetween(src, editPos, keepStart) ||
-    hasCommentBetween(src, keepEnd, node.End()) {
+  if hasCommentBetween(ctx, editPos, keepStart) ||
+    hasCommentBetween(ctx, keepEnd, node.End()) {
     ctx.ReportSuggestion(
       node,
       message,
@@ -149,9 +132,6 @@ func reportBooleanCastFix(ctx *Context, node, inner *shimast.Node, message strin
 // ternary beyond it.
 func booleanContextPrecedenceFloor(node *shimast.Node) (shimast.OperatorPrecedence, bool) {
   parent := node.Parent
-  if parent == nil {
-    return shimast.OperatorPrecedenceInvalid, false
-  }
   switch parent.Kind {
   case shimast.KindPrefixUnaryExpression:
     prefix := parent.AsPrefixUnaryExpression()
@@ -167,74 +147,6 @@ func booleanContextPrecedenceFloor(node *shimast.Node) (shimast.OperatorPreceden
   return shimast.OperatorPrecedenceInvalid, false
 }
 
-// isInBooleanContext walks up the parent chain to determine whether the
-// expression's value is consumed as a boolean (test of an if/while/for/
-// ternary, or operand of `!`).
-func isInBooleanContext(node *shimast.Node) bool {
-  parent := node.Parent
-  for parent != nil && parent.Kind == shimast.KindParenthesizedExpression {
-    parent = parent.Parent
-  }
-  if parent == nil {
-    return false
-  }
-  switch parent.Kind {
-  case shimast.KindIfStatement:
-    return parent.AsIfStatement().Expression == skipParents(node)
-  case shimast.KindWhileStatement:
-    return parent.AsWhileStatement().Expression == skipParents(node)
-  case shimast.KindDoStatement:
-    return parent.AsDoStatement().Expression == skipParents(node)
-  case shimast.KindForStatement:
-    return parent.AsForStatement().Condition == skipParents(node)
-  case shimast.KindConditionalExpression:
-    return parent.AsConditionalExpression().Condition == skipParents(node)
-  case shimast.KindPrefixUnaryExpression:
-    return parent.AsPrefixUnaryExpression().Operator == shimast.KindExclamationToken
-  }
-  return false
-}
-
-// isBooleanCallArgument reports whether `node` is the first argument of a
-// built-in `Boolean(...)` call or `new Boolean(...)`. A shadowed converter can
-// observe the difference between a boolean argument and its original value.
-func isBooleanCallArgument(ctx *Context, node *shimast.Node) bool {
-  outer := skipParents(node)
-  if outer == nil || outer.Parent == nil {
-    return false
-  }
-  parent := outer.Parent
-  var callee *shimast.Node
-  var arguments *shimast.NodeList
-  switch parent.Kind {
-  case shimast.KindCallExpression:
-    if call := parent.AsCallExpression(); call != nil {
-      callee, arguments = call.Expression, call.Arguments
-    }
-  case shimast.KindNewExpression:
-    if construct := parent.AsNewExpression(); construct != nil {
-      callee, arguments = construct.Expression, construct.Arguments
-    }
-  default:
-    return false
-  }
-  return arguments != nil && len(arguments.Nodes) > 0 && arguments.Nodes[0] == outer &&
-    readsBareGlobal(ctx, callee, "Boolean")
-}
-
-// skipParents walks up through any wrapping ParenthesizedExpression nodes and
-// returns the outermost parenthesized wrapper. This is the inverse of
-// stripParens: where stripParens descends into the canonical inner expression,
-// skipParents climbs up to the outermost paren so that structural parent
-// comparisons (e.g. "is this expression the test of an if?") resolve against
-// the node the parser actually attached as a child, not the inner form.
-func skipParents(node *shimast.Node) *shimast.Node {
-  for node != nil && node.Parent != nil && node.Parent.Kind == shimast.KindParenthesizedExpression {
-    node = node.Parent
-  }
-  return node
-}
-
 // noUnsafeNegation: `!a in b` and `!a instanceof b` — the parser
 // applies the negation to `a`, not to the whole comparison.
 // https://eslint.org/docs/latest/rules/no-unsafe-negation
@@ -244,22 +156,15 @@ func (noUnsafeNegation) Name() string           { return "no-unsafe-negation" }
 func (noUnsafeNegation) Visits() []shimast.Kind { return []shimast.Kind{shimast.KindBinaryExpression} }
 func (noUnsafeNegation) Check(ctx *Context, node *shimast.Node) {
   expr := node.AsBinaryExpression()
-  if expr == nil || expr.OperatorToken == nil {
-    return
-  }
   switch expr.OperatorToken.Kind {
   case shimast.KindInKeyword, shimast.KindInstanceOfKeyword:
   default:
     return
   }
-  if expr.Left == nil || expr.Left.Kind != shimast.KindPrefixUnaryExpression {
-    return
+  if expr.Left.Kind == shimast.KindPrefixUnaryExpression &&
+    expr.Left.AsPrefixUnaryExpression().Operator == shimast.KindExclamationToken {
+    ctx.Report(node, "Unexpected negating the left operand of a relational operator.")
   }
-  prefix := expr.Left.AsPrefixUnaryExpression()
-  if prefix == nil || prefix.Operator != shimast.KindExclamationToken {
-    return
-  }
-  ctx.Report(node, "Unexpected negating the left operand of a relational operator.")
 }
 
 // eqeqeq: enforce `===` / `!==`. Default mode matches ESLint's `always`
@@ -271,9 +176,6 @@ func (eqeqeq) Name() string           { return "eqeqeq" }
 func (eqeqeq) Visits() []shimast.Kind { return []shimast.Kind{shimast.KindBinaryExpression} }
 func (eqeqeq) Check(ctx *Context, node *shimast.Node) {
   expr := node.AsBinaryExpression()
-  if expr == nil || expr.OperatorToken == nil {
-    return
-  }
   switch expr.OperatorToken.Kind {
   case shimast.KindEqualsEqualsToken:
     reportEqeqeq(ctx, expr.OperatorToken, expr, "Expected '===' and instead saw '=='.", "===")
@@ -290,9 +192,6 @@ func (eqeqeq) Check(ctx *Context, node *shimast.Node) {
 // behavior change rather than being discarded.
 func reportEqeqeq(ctx *Context, operator *shimast.Node, expr *shimast.BinaryExpression, message, replacement string) {
   pos, end := tokenRange(ctx.File, operator)
-  if pos < 0 {
-    pos, end = operator.Pos(), operator.End()
-  }
   edit := TextEdit{Pos: pos, End: end, Text: replacement}
   if isEqeqeqAutoFixSafe(expr) {
     ctx.ReportRangeFix(pos, end, message, edit)
@@ -308,22 +207,11 @@ func reportEqeqeq(ctx *Context, operator *shimast.Node, expr *shimast.BinaryExpr
 }
 
 func isEqeqeqAutoFixSafe(expr *shimast.BinaryExpression) bool {
-  if expr == nil {
-    return false
-  }
-  left := stripParens(expr.Left)
-  right := stripParens(expr.Right)
-  if left == nil || right == nil {
-    return false
-  }
-  leftKind := comparableLiteralKind(left)
-  return leftKind != "" && leftKind == comparableLiteralKind(right)
+  leftKind := comparableLiteralKind(stripParens(expr.Left))
+  return leftKind != "" && leftKind == comparableLiteralKind(stripParens(expr.Right))
 }
 
 func comparableLiteralKind(node *shimast.Node) string {
-  if node == nil {
-    return ""
-  }
   switch node.Kind {
   case shimast.KindStringLiteral, shimast.KindTypeOfExpression:
     return "string"
@@ -362,9 +250,6 @@ func (useIsNaN) Check(ctx *Context, node *shimast.Node) {
     return
   }
   expr := node.AsBinaryExpression()
-  if expr == nil || expr.OperatorToken == nil {
-    return
-  }
   if !isComparisonOperator(expr.OperatorToken.Kind) {
     return
   }
@@ -389,23 +274,17 @@ func (validTypeof) Name() string           { return "valid-typeof" }
 func (validTypeof) Visits() []shimast.Kind { return []shimast.Kind{shimast.KindBinaryExpression} }
 func (validTypeof) Check(ctx *Context, node *shimast.Node) {
   expr := node.AsBinaryExpression()
-  if expr == nil || expr.OperatorToken == nil {
-    return
-  }
   if !isEqualityOperator(expr.OperatorToken.Kind) {
     return
   }
   left := stripParens(expr.Left)
   right := stripParens(expr.Right)
   var literal *shimast.Node
-  if left != nil && left.Kind == shimast.KindTypeOfExpression {
+  if left.Kind == shimast.KindTypeOfExpression {
     literal = right
-  } else if right != nil && right.Kind == shimast.KindTypeOfExpression {
+  } else if right.Kind == shimast.KindTypeOfExpression {
     literal = left
   } else {
-    return
-  }
-  if literal == nil {
     return
   }
   // `typeof x === undefined` compares a type name with the value undefined, so
@@ -436,9 +315,6 @@ func (noCompareNegZero) Name() string           { return "no-compare-neg-zero" }
 func (noCompareNegZero) Visits() []shimast.Kind { return []shimast.Kind{shimast.KindBinaryExpression} }
 func (noCompareNegZero) Check(ctx *Context, node *shimast.Node) {
   expr := node.AsBinaryExpression()
-  if expr == nil || expr.OperatorToken == nil {
-    return
-  }
   if !isComparisonOperator(expr.OperatorToken.Kind) {
     return
   }
@@ -504,40 +380,6 @@ func (noCondAssign) Check(ctx *Context, node *shimast.Node) {
   }
 }
 
-func isAssignmentExpression(node *shimast.Node) bool {
-  if node == nil || node.Kind != shimast.KindBinaryExpression {
-    return false
-  }
-  expr := node.AsBinaryExpression()
-  if expr == nil || expr.OperatorToken == nil {
-    return false
-  }
-  return isAssignmentOperator(expr.OperatorToken.Kind)
-}
-
-func isAssignmentOperator(kind shimast.Kind) bool {
-  switch kind {
-  case shimast.KindEqualsToken,
-    shimast.KindPlusEqualsToken,
-    shimast.KindMinusEqualsToken,
-    shimast.KindAsteriskEqualsToken,
-    shimast.KindAsteriskAsteriskEqualsToken,
-    shimast.KindSlashEqualsToken,
-    shimast.KindPercentEqualsToken,
-    shimast.KindLessThanLessThanEqualsToken,
-    shimast.KindGreaterThanGreaterThanEqualsToken,
-    shimast.KindGreaterThanGreaterThanGreaterThanEqualsToken,
-    shimast.KindAmpersandEqualsToken,
-    shimast.KindBarEqualsToken,
-    shimast.KindCaretEqualsToken,
-    shimast.KindAmpersandAmpersandEqualsToken,
-    shimast.KindBarBarEqualsToken,
-    shimast.KindQuestionQuestionEqualsToken:
-    return true
-  }
-  return false
-}
-
 // noConstantCondition: `if (true)`, `while (1)`, `if (literal)`. Often
 // the result of leftover debug code or a typo.
 // https://eslint.org/docs/latest/rules/no-constant-condition
@@ -601,9 +443,6 @@ func loopYields(node *shimast.Node) bool {
 // always truthy. This is ESLint's `isConstant`.
 func isConstantExpression(ctx *Context, node *shimast.Node, condition bool) bool {
   node = stripParens(node)
-  if node == nil {
-    return false
-  }
   switch node.Kind {
   case
     shimast.KindNumericLiteral,
@@ -692,9 +531,6 @@ func isConstantExpression(ctx *Context, node *shimast.Node, condition bool) bool
 // `&&`: `true` for the first, `false` or a `void` expression for the second.
 func decidesLogicalExpression(node *shimast.Node, operator shimast.Kind) bool {
   node = stripParens(node)
-  if node == nil {
-    return false
-  }
   switch node.Kind {
   case shimast.KindTrueKeyword:
     return operator == shimast.KindBarBarToken

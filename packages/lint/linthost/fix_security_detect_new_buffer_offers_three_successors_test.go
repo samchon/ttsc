@@ -54,16 +54,16 @@ func TestFixSecurityDetectNewBufferOffersThreeSuccessors(t *testing.T) {
   for index, want := range expected {
     suggestion := finding.Suggestions[index]
     if suggestion.Title != want.title {
-      t.Fatalf("suggestion %d title = %q, want %q", index, suggestion.Title, want.title)
+      t.Errorf("suggestion %d title = %q, want %q", index, suggestion.Title, want.title)
     }
     rewritten, applied := applyFindingFixesToText(source, []*Finding{{Fix: suggestion.Edits}})
     if applied != 2 || rewritten != want.result {
-      t.Fatalf("suggestion %d: applied=%d\nwant %q\ngot  %q", index, applied, want.result, rewritten)
+      t.Errorf("suggestion %d: applied=%d\nwant %q\ngot  %q", index, applied, want.result, rewritten)
     }
   }
   automatic, applied := applyFindingFixesToText(source, findings)
   if applied != 0 || automatic != source {
-    t.Fatalf("automatic edits changed source: applied=%d source=%q", applied, automatic)
+    t.Errorf("automatic edits changed source: applied=%d source=%q", applied, automatic)
   }
 
   commented := "const buffer = new /* user chooses the allocation */ Buffer(input);\nconsole.log(buffer);\n"
@@ -78,14 +78,14 @@ func TestFixSecurityDetectNewBufferOffersThreeSuccessors(t *testing.T) {
   } {
     rewritten, applied := applyFindingFixesToText(commented, []*Finding{{Fix: commentedFindings[0].Suggestions[index].Edits}})
     if applied != 2 || rewritten != want {
-      t.Fatalf("commented suggestion %d: applied=%d\nwant %q\ngot  %q", index, applied, want, rewritten)
+      t.Errorf("commented suggestion %d: applied=%d\nwant %q\ngot  %q", index, applied, want, rewritten)
     }
   }
 
   returned := "function read(input) {\n  return new // allocation\n    Buffer(input);\n}\n"
   _, _, returnedFindings := runRuleFindingsSnapshot(t, "security/detect-new-buffer", returned, nil)
   if len(returnedFindings) != 1 || len(returnedFindings[0].Suggestions) != 0 {
-    t.Fatalf("returned call = %+v, want one finding without a suggestion", returnedFindings)
+    t.Errorf("returned call = %+v, want one finding without a suggestion", returnedFindings)
   }
 
   assertRuleSkipsSource(

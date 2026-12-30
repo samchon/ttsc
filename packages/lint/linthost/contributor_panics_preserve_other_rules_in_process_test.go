@@ -44,7 +44,7 @@ func TestContributorPanicsPreserveOtherRulesInProcess(t *testing.T) {
     originalMetadataPanicContributor{}, originalCheckPanicContributor{}, originalHealthyContributor{},
   }, &refused)
   if want := "@ttsc/lint: contributor linthost.originalMetadataPanicContributor metadata panicked: metadata boom; dropping contributor entry\n"; refused.String() != want {
-    t.Fatalf("installation warned %q, want %q", refused.String(), want)
+    t.Errorf("installation warned %q, want %q", refused.String(), want)
   }
   for _, bombSeverity := range []Severity{SeverityError, SeverityOff} {
     engine := rules.newEngine(RuleConfig{
@@ -61,27 +61,27 @@ func TestContributorPanicsPreserveOtherRulesInProcess(t *testing.T) {
       wantCount = 2
     }
     if len(findings) != wantCount {
-      t.Fatalf("bomb severity %v findings=%+v, want %d", bombSeverity, findings, wantCount)
+      t.Errorf("bomb severity %v findings=%+v, want %d", bombSeverity, findings, wantCount)
     }
     seen := map[string]*Finding{}
     for _, finding := range findings {
       if finding.Severity != SeverityError {
-        t.Fatalf("original fixture must report error: %+v", finding)
+        t.Errorf("original fixture must report error: %+v", finding)
       }
       if seen[finding.Rule] != nil {
-        t.Fatalf("duplicate finding for %s", finding.Rule)
+        t.Errorf("duplicate finding for %s", finding.Rule)
       }
       seen[finding.Rule] = finding
     }
     if seen["broken/healthy"] == nil || seen["broken/healthy"].Message != "healthy contributor ran" || seen["no-var"] == nil {
-      t.Fatalf("healthy contributor and builtin must survive: %+v", findings)
+      t.Errorf("healthy contributor and builtin must survive: %+v", findings)
     }
     if bombSeverity == SeverityError {
       if seen["broken/check-panic"] == nil || !strings.Contains(seen["broken/check-panic"].Message, "panicked") || !strings.Contains(seen["broken/check-panic"].Message, "check boom") {
-        t.Fatalf("original Check panic must be recovered visibly: %+v", findings)
+        t.Errorf("original Check panic must be recovered visibly: %+v", findings)
       }
     } else if seen["broken/check-panic"] != nil {
-      t.Fatalf("disabled bomb must not report: %+v", findings)
+      t.Errorf("disabled bomb must not report: %+v", findings)
     }
   }
 }

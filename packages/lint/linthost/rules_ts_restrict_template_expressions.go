@@ -3,8 +3,9 @@
 // non-string-friendly types silently render as `"[object Object]"`,
 // `"null"`, or `"undefined"`. The rule requires each embedded expression
 // to be statically known as `string`, `number`, `bigint`, `boolean`, or
-// a union of those — anything else (object types, `null`, `undefined`,
-// `void`) must be converted explicitly at the call site.
+// a union of those, or as a library object that prints its content (`RegExp`,
+// `Error`, `URL`, `URLSearchParams`). Anything else (other objects, `null`,
+// `undefined`, `void`) must be converted explicitly at the call site.
 // typescript-eslint:
 // https://typescript-eslint.io/rules/restrict-template-expressions/
 package linthost
@@ -19,8 +20,7 @@ import (
 //
 // `any` / `unknown` / `never` pass through on purpose. They propagate
 // from generic helpers and a strict rejection would explode the
-// false-positive volume; the upstream rule makes the same choice
-// behind its `allowAny` / `allowNever` options, which default to true.
+// false-positive volume.
 type restrictTemplateExpressions struct{}
 
 func (restrictTemplateExpressions) Name() string {
@@ -39,7 +39,10 @@ func (restrictTemplateExpressions) Check(ctx *Context, node *shimast.Node) {
   }
   for _, span := range node.AsTemplateExpression().TemplateSpans.Nodes {
     value := span.Expression()
-    if typeIsAlwaysOf(ctx.Checker, ctx.Checker.GetTypeAtLocation(value), restrictTemplateExpressionsAccepted) {
+    if typeDescends(ctx.Checker, ctx.Checker.GetTypeAtLocation(value), func(part *shimchecker.Type) bool {
+      return part.Flags()&restrictTemplateExpressionsAccepted != 0 ||
+        typeIsLibraryInstance(ctx.Checker, part, "Error", "RegExp", "URL", "URLSearchParams")
+    }) {
       continue
     }
     ctx.Report(value, "Template interpolations must be string-like (`string`, `number`, `bigint`, or `boolean`) — convert the value explicitly to avoid coercing to `\"[object Object]\"`, `\"null\"`, or `\"undefined\"`.")

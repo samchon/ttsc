@@ -11,6 +11,7 @@ import { captureCompilerArguments } from "../../../../packages/unplugin/src/core
 import { resolveCompilerEnvironment } from "../../../../packages/unplugin/src/core/transform/tsconfig/resolveCompilerEnvironment";
 import { MISSING_INPUT_STATE } from "../../../../packages/unplugin/src/core/transform/validation/MISSING_INPUT_STATE";
 import { readProjectMembershipPolicy } from "../../../../packages/unplugin/src/core/tsconfig/readProjectMembershipPolicy";
+import { TestFailureLedger } from "../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../utils/src/TestProject";
 
 /**
@@ -94,6 +95,7 @@ export function test_project_record_proofs_cover_offline_restart_edits(): void {
     undefined,
     "repeated unchanged validation is reusable",
   );
+  const ledger = new TestFailureLedger();
   for (const [relative, changed] of [
     [
       "tsconfig.json",
@@ -108,29 +110,40 @@ export function test_project_record_proofs_cover_offline_restart_edits(): void {
     ["dependency/input.txt", "SECOND"],
     ["external/shape.d.ts", "declare const external: number;\n"],
   ]) {
-    const file = path.join(root, relative!);
-    const before = fs.readFileSync(file);
-    fs.writeFileSync(file, changed!);
-    assert.equal(projectRecordMoved(record), file, relative);
-    fs.writeFileSync(file, before);
-    assert.equal(
-      projectRecordMoved(record),
-      undefined,
-      `${relative} restoration`,
-    );
+    ledger.row(`edit ${relative!}`, () => {
+      const file = path.join(root, relative!);
+      const before = fs.readFileSync(file);
+      try {
+        fs.writeFileSync(file, changed!);
+        assert.equal(projectRecordMoved(record), file, relative);
+      } finally {
+        fs.writeFileSync(file, before);
+      }
+      assert.equal(
+        projectRecordMoved(record),
+        undefined,
+        `${relative} restoration`,
+      );
+    });
   }
   for (const relative of ["dependency/input.txt", "dependency"]) {
-    const original = path.join(root, relative);
-    const moved = original + ".moved";
-    fs.renameSync(original, moved);
-    assert.equal(
-      projectRecordMoved(record),
-      path.join(root, "dependency/input.txt"),
-      relative,
-    );
-    fs.renameSync(moved, original);
-    assert.equal(projectRecordMoved(record), undefined);
+    ledger.row(`move ${relative}`, () => {
+      const original = path.join(root, relative);
+      const moved = original + ".moved";
+      fs.renameSync(original, moved);
+      try {
+        assert.equal(
+          projectRecordMoved(record),
+          path.join(root, "dependency/input.txt"),
+          relative,
+        );
+      } finally {
+        fs.renameSync(moved, original);
+      }
+      assert.equal(projectRecordMoved(record), undefined);
+    });
   }
+  ledger.throwIfFailed("offline project record edit or move proofs failed");
   const missing = path.join(root, "dependency/later.txt");
   fs.writeFileSync(missing, "THIRD");
   assert.equal(

@@ -6,12 +6,12 @@ import "testing"
 // boundary independently from structurally array-like user APIs.
 //
 //  1. Cover dot, static computed, template, and optional access on mutable,
-//     readonly, tuple, union, intersection, and constrained receivers.
+//     readonly, tuple, union, intersection, constrained and indexed receivers.
 //  2. Keep dynamic keys and Promise-aware numeric-indexed APIs clean.
 //  3. Require one diagnostic when predicate and void-argument analysis overlap.
 //
 // @evidence contracts/testing.md#behavioral-verification Native-array predicates must be distinguished from structurally similar Promise-aware APIs.
-// @evidence contracts/testing.md#independent-expectations Authored markers fix twelve diagnostics and require one diagnostic at the overlapping predicate/void-callback boundary.
+// @evidence contracts/testing.md#independent-expectations Authored markers fix every diagnostic and require one diagnostic at the overlapping predicate/void-callback boundary.
 // @evidence contracts/testing.md#distinguishing-cases Static dot/computed/template/optional access, readonly/tuple/union/intersection/constrained arrays are paired with dynamic keys and Promise-aware structural or readonly overloads.
 // @evidence contracts/testing.md#execution-ownership TestNoMisusedPromisesNativeArrayPredicates executes the in-process check command over a real Program/Checker; disposable fixture configuration feeds that operation without a compiler child, installation or native plugin build.
 func TestNoMisusedPromisesNativeArrayPredicates(t *testing.T) {
@@ -79,6 +79,17 @@ function checkConstrained<T extends readonly number[]>(values: T): void {
   values.every(async value => value > 0);
 }
 
+function checkIndexed<T extends { list: number[] }>(from: T): void {
+  // expect: typescript/no-misused-promises error
+  from["list"].some(async value => value > 0);
+}
+
+// The checker resolves the access above at once and leaves this type open.
+function checkDeclaredIndexed<T extends { list: number[] }>(list: T["list"]): void {
+  // expect: typescript/no-misused-promises error
+  list.some(async value => value > 0);
+}
+
 type ArrayWithVoidFilter = number[] & {
   filter(predicate: (value: number) => void): number[];
 };
@@ -86,6 +97,6 @@ declare const overlapping: ArrayWithVoidFilter;
 // expect: typescript/no-misused-promises error
 overlapping.filter(async value => { void value; });
 
-void [mutable, readonlyValues, tuple, maybeValues, promiseAware, promiseAwareReadonly, union, intersection, checkConstrained, overlapping];
+void [mutable, readonlyValues, tuple, maybeValues, promiseAware, promiseAwareReadonly, union, intersection, checkConstrained, checkIndexed, checkDeclaredIndexed, overlapping];
 `, nil)
 }

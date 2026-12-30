@@ -47,7 +47,9 @@ export interface ITtscLintFormat {
 
   /**
    * Prefer single-quoted strings. Mirrors Prettier's `singleQuote`. `false`
-   * means double quotes (Prettier's default).
+   * prefers double quotes (Prettier's default). A string takes the other quote
+   * when that needs fewer escapes, and strings of JSX attributes are left
+   * alone.
    *
    * @default false
    */
@@ -82,10 +84,10 @@ export interface ITtscLintFormat {
    * quotes from a key that is a valid identifier (`{ "foo": 1 }` becomes `{
    * foo: 1 }`), keeping them on non-identifier or numeric keys (`"bar-baz"`,
    * `"123"`). `"consistent"` quotes every object-literal identifier key when a
-   * sibling requires quotes. `"preserve"` never changes quoting. Non-ASCII and
-   * escaped keys retain their quoted spelling under the conservative identifier
-   * policy; `"__proto__"` follows the same quoting policy as other ASCII
-   * names.
+   * sibling requires quotes, and removes quotes like `"as-needed"` when none
+   * does. `"preserve"` never changes quoting. Non-ASCII and escaped keys retain
+   * their quoted spelling under the conservative identifier policy;
+   * `"__proto__"` follows the same quoting policy as other ASCII names.
    *
    * @default "as-needed"
    */
@@ -154,9 +156,9 @@ export interface ITtscLintFormat {
    * JSDoc tag normalization. On by default like the rest of the format set;
    * pass `false` to disable, or an object to customize.
    *
-   * Today it only rewrites tag synonyms (`@return` → `@returns`, `@arg` →
-   * `@param`, ...); tag sorting, `@param` column alignment, and description
-   * wrapping are on the roadmap.
+   * It only renames tag synonyms (`@return` → `@returns`, `@arg` → `@param`,
+   * ...). The order of the tags, types, descriptions and columns stay as
+   * written.
    *
    * @default true
    */

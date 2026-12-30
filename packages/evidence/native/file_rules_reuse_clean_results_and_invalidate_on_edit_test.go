@@ -75,21 +75,28 @@ func TestFileRulesReuseCleanResultsAndInvalidateOnEdit(t *testing.T) {
     return reporter.messages
   }
 
+  shared := newFileRuleCleanCache()
+  options := newDocumentedOptionsCache()
+  singular := singularRule{cache: shared}
+  documented := documentedRule{cache: shared, options: options}
+  todo := todoRule{cache: shared}
+  review := reviewRule{cache: shared}
+
   // Symbol-mask precision: documented type + undocumented function on one SourceFile.
   mixed := parseTestSourceFile(t, "src/Mixed.ts", "/** Documented interface. */\nexport interface Mixed {}\nexport function helper(): void {}\n")
-  if msgs := checkFile(documentedRule{}, mixed, `{"symbol":"type"}`); len(msgs) != 0 {
+  if msgs := checkFile(documented, mixed, `{"symbol":"type"}`); len(msgs) != 0 {
     t.Fatalf("expected clean type-only documented check, got %v", msgs)
   }
-  if msgs := checkFile(documentedRule{}, mixed, `{"symbol":"type"}`); len(msgs) != 0 {
+  if msgs := checkFile(documented, mixed, `{"symbol":"type"}`); len(msgs) != 0 {
     t.Fatalf("expected repeated clean type-only documented check, got %v", msgs)
   }
-  if msgs := checkFile(documentedRule{}, mixed, `{"symbol":"function"}`); len(msgs) == 0 {
+  if msgs := checkFile(documented, mixed, `{"symbol":"function"}`); len(msgs) == 0 {
     t.Fatal("cached type-only clean check falsely skipped undocumented function")
   }
 
   // Clean checks cache; edited SourceFile invalidates and reports findings.
   cleanFile := parseTestSourceFile(t, "src/Widget.ts", "/** Widget contract.\n * @evidence docs/spec.md#widget Covered.\n * @evidenceReview docs/spec.md#widget Verified widget.\n */\nexport interface Widget {}\n")
-  for _, r := range []rule.Rule{singularRule{}, documentedRule{}, todoRule{}, reviewRule{}} {
+  for _, r := range []rule.Rule{singular, documented, todo, review} {
     if msgs := checkFile(r, cleanFile, ""); len(msgs) != 0 {
       t.Fatalf("%s reported on clean file: %v", r.Name(), msgs)
     }
@@ -97,42 +104,37 @@ func TestFileRulesReuseCleanResultsAndInvalidateOnEdit(t *testing.T) {
       t.Fatalf("%s reported on cached clean file: %v", r.Name(), msgs)
     }
   }
-  if !fileRuleCache.isSingularClean(cleanFile) ||
-    !fileRuleCache.isTodoClean(cleanFile) ||
-    !fileRuleCache.isReviewClean(cleanFile) {
-    t.Fatal("expected clean file to populate fileRuleCache")
+  if !shared.isSingularClean(cleanFile) ||
+    !shared.isTodoClean(cleanFile) ||
+    !shared.isReviewClean(cleanFile) {
+    t.Fatal("expected clean file to populate shared fileRuleCleanCache")
   }
 
   dirtySingular := parseTestSourceFile(t, "src/Widget.ts", "export interface Widget {}\nexport interface Extra {}\n")
-  if msgs := checkFile(singularRule{}, dirtySingular, ""); len(msgs) == 0 {
+  if msgs := checkFile(singular, dirtySingular, ""); len(msgs) == 0 {
     t.Fatal("edited file with two exports failed to report singular diagnostic")
   }
   dirtyTodo := parseTestSourceFile(t, "src/Widget.ts", "/** @TODO finish me */\nexport interface Widget {}\n")
-  if msgs := checkFile(todoRule{}, dirtyTodo, ""); len(msgs) == 0 {
+  if msgs := checkFile(todo, dirtyTodo, ""); len(msgs) == 0 {
     t.Fatal("edited file with @TODO failed to report todo diagnostic")
   }
   dirtyReview := parseTestSourceFile(t, "src/Widget.ts", "/** @evidence docs/spec.md#widget Unreviewed. */\nexport interface Widget {}\n")
-  if msgs := checkFile(reviewRule{}, dirtyReview, ""); len(msgs) == 0 {
+  if msgs := checkFile(review, dirtyReview, ""); len(msgs) == 0 {
     t.Fatal("edited file with unreviewed @evidence failed to report review diagnostic")
   }
 
   // Weak-key GC reclamation: checked clean SourceFiles must not stay strongly pinned.
   weakRef := func() weak.Pointer[shimast.SourceFile] {
     ephemeral := parseTestSourceFile(t, "src/Ephemeral.ts", "/** Ephemeral.\n * @evidence docs/spec.md#ephemeral Covered.\n * @evidenceReview docs/spec.md#ephemeral Read it.\n */\nexport interface Ephemeral {}\n")
-    for _, r := range []rule.Rule{singularRule{}, documentedRule{}, todoRule{}, reviewRule{}} {
+    for _, r := range []rule.Rule{singular, documented, todo, review} {
       if msgs := checkFile(r, ephemeral, ""); len(msgs) != 0 {
         t.Fatalf("%s failed on ephemeral file: %v", r.Name(), msgs)
       }
     }
     return weak.Make(ephemeral)
   }()
-  for range 5 {
-    runtime.GC()
-    if weakRef.Value() == nil {
-      break
-    }
-  }
+  runtime.GC()
   if weakRef.Value() != nil {
-    t.Fatal("fileRuleCache strongly retained a dropped SourceFile across GC")
+    t.Fatal("shared fileRuleCleanCache strongly retained a dropped SourceFile across GC")
   }
 }

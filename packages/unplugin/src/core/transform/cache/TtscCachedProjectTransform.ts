@@ -3,10 +3,12 @@ import type { ITtscCompilerTransformation } from "ttsc";
 import type { ITtscProjectMembershipPolicy } from "../../tsconfig/ITtscProjectMembershipPolicy";
 import type { TtscCompilerMembershipHint } from "../generation/TtscCompilerMembershipHint";
 import type { TtscGenerationProofFailure } from "../generation/TtscGenerationProofFailure";
+import type { TtscOvertakenState } from "../generation/TtscOvertakenState";
 import type { TtscProjectDirectorySnapshot } from "../project/TtscProjectDirectorySnapshot";
 import type { TtscProjectMutationTracker } from "../tracker/TtscProjectMutationTracker";
 import type { TtscCompilerArgumentsWitness } from "../tsconfig/TtscCompilerArgumentsWitness";
 import type { TtscHostInputValidation } from "../validation/TtscHostInputValidation";
+import type { GenerationAuthority } from "./GenerationAuthority";
 
 /**
  * A single entry in the project transform cache.
@@ -48,10 +50,14 @@ import type { TtscHostInputValidation } from "../validation/TtscHostInputValidat
  */
 export interface TtscCachedProjectTransform {
   /**
-   * Coherent captured output whose disk freshness was lost; never shared or
-   * persisted.
+   * Explicit delivery and reuse authority of this generation.
+   *
+   * Replaces correlated optional completion/delivery flags with one exhaustive
+   * state variant so illegal combinations are unrepresentable and every
+   * consumer agrees on spill, predecessor, pass-sharing, persistence, and
+   * eviction boundaries.
    */
-  snapshotDeliveryOnly?: boolean;
+  authority: GenerationAuthority;
 
   /**
    * Borrowed generation-owned classifier, absent without a captured native
@@ -160,24 +166,25 @@ export interface TtscCachedProjectTransform {
   membershipPolicy: ITtscProjectMembershipPolicy;
 
   /**
-   * Native resolved spellings whose divergence warning has been attempted in
-   * this generation. Recording precedes stderr writing; distinct physical
-   * aliases may retain separate keys, and stream failure does not remove one.
+   * What this generation has told its host already, each with the pass it was
+   * told in and its subjects (`admitReport`).
+   *
+   * - `diagnostics`: the messages of a successful compile. They describe one
+   *   compile of one program, so they belong to the generation and not to a
+   *   delivery (samchon/ttsc#1304).
+   * - `divergence`: modules that arrived with another text than their file has,
+   *   once for each generation, by resolved spelling.
+   * - `missingOutput`: modules that the program does not contain, by the spelling
+   *   of the delivery.
+   *
+   * Aliases of one file are separate subjects.
    */
-  divergentDeliveryReported?: Set<string>;
-
-  /**
-   * Supplied file spellings whose missing-output warning was attempted in the
-   * recorded epoch. Keys are added before stderr writing and cleared on epoch
-   * change; physical aliases are not deduplicated by this reporting set.
-   */
-  missingOutputReported?: Set<string>;
-
-  /**
-   * The pass {@link missingOutputReported} belongs to; a new pass clears the
-   * set.
-   */
-  missingOutputEpoch?: number;
+  reported?: {
+    [report in "diagnostics" | "divergence" | "missingOutput"]?: {
+      epoch: number | undefined;
+      keys: Set<string>;
+    };
+  };
 
   /**
    * The project config this generation compiled, so a module the program does
@@ -260,30 +267,14 @@ export interface TtscCachedProjectTransform {
   projectHeldStill?: boolean;
 
   /**
-   * Combined reusable-generation proof: stable project/config observations,
-   * compiler graph proofs, complete external authority, successful adoption
-   * comparison and universal manifest admission. A complete walk alone does not
-   * set this flag; false cannot authorize narrow or first-delivery reuse.
+   * The state before the compile, set only on an error that is told although
+   * the project moved during its last attempt. A host is handed this state, so
+   * it finds the difference and asks again (samchon/ttsc#4035). A terminal
+   * unstable generation goes without it: that error is repeated without a
+   * compile until the later state changes, and asking again would only repeat
+   * it.
    */
-  projectSnapshotComplete?: boolean;
-
-  /**
-   * A locally admitted answer with incomplete host observations cannot be
-   * retained for shared or persistent reuse. A separately admitted coherent
-   * local success may share first deliveries only in its explicit nonwatching
-   * pass (passDeliveryOnly). Successful answers need only explicit unavailable
-   * observations; diagnostic admission keeps its existing current-verdict
-   * policy. This flag never grants admission itself.
-   */
-  freshDeliveryOnly?: boolean;
-
-  /**
-   * Coherent local success whose only missing authority is host observation.
-   * WARNING (#1713): this grants neither persistent nor pooled reuse. The
-   * common proof owner requires an explicit nonwatching pass, a recorded
-   * source, first delivery and actual host-cache withdrawal on every delivery.
-   */
-  passDeliveryOnly?: boolean;
+  overtaken?: TtscOvertakenState;
 
   /** Absolute path to the directory that owns the tsconfig. */
   projectRoot: string;
@@ -311,26 +302,6 @@ export interface TtscCachedProjectTransform {
    * shortcut.
    */
   deliveryEpoch?: number;
-
-  /**
-   * Whether this generation's non-error diagnostic reporting was attempted, and
-   * the epoch of the last attempt. The reporter records these before formatting
-   * and writing; they do not certify successful stream output.
-   *
-   * The diagnostics describe one compile of one program, so they belong to the
-   * generation rather than to a delivery; a pass that reuses a retained
-   * generation still attempts them once, because a build's warnings are part of
-   * what that build reports (samchon/ttsc#1304). The two fields are separate so
-   * a persistent host, whose epoch is `undefined`, still attempts the first
-   * time. A synchronous formatting or stream failure does not reset the state.
-   */
-  diagnosticsReported?: boolean;
-
-  /**
-   * The pass the diagnostic report was last attempted in; see
-   * {@link diagnosticsReported}.
-   */
-  diagnosticsEpoch?: number;
 
   /**
    * Admitted module-selection checkpoints, keyed by filesystem identity.

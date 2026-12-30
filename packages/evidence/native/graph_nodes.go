@@ -5,9 +5,6 @@ import "github.com/samchon/ttsc/packages/lint/rule"
 // PendingGraphInputs names the sources whose change can make GraphNodes return
 // an artifact it withholds now. No input means that the set is complete.
 func (graphRule) PendingGraphInputs(ctx *rule.GraphContext) []rule.ProjectInput {
-  if ctx == nil {
-    return nil
-  }
   cycle, published := ctx.State.(*graphCycleState)
   if !published || cycle == nil {
     return nil
@@ -61,9 +58,6 @@ func pendingGraphInputs(declared graphConfig, active graphConfig) []rule.Project
 // An inactive claim's references are not loaded, so their artifacts are missing
 // until PendingGraphInputs' sources give the claim a host.
 func (graphRule) GraphNodes(ctx *rule.GraphContext) []rule.GraphNode {
-  if ctx == nil {
-    return nil
-  }
   cycle, published := ctx.State.(*graphCycleState)
   if !published || cycle == nil {
     return nil
@@ -81,9 +75,6 @@ func (graphRule) GraphNodes(ctx *rule.GraphContext) []rule.GraphNode {
     corpus.Swagger,
   } {
     for _, inventory := range inventories {
-      if inventory == nil {
-        continue
-      }
       for _, unit := range inventory.Units {
         if unit != nil {
           addresses[unit.ID] = unit.Target
@@ -92,23 +83,14 @@ func (graphRule) GraphNodes(ctx *rule.GraphContext) []rule.GraphNode {
     }
   }
 
-  selected := selectedCompletionUnits(
-    corpus.Config,
-    corpus.Markdown,
-    corpus.Prisma,
-    corpus.Swagger,
-    false,
-  )
+  selected := corpus.selectedUnits(false)
   nodes := make([]rule.GraphNode, 0, len(selected))
   for _, unit := range selected {
-    // No withdrawal check here on purpose. `selectedCompletionUnits` already
+    // No withdrawal check here on purpose. `selectedUnits` already
     // excludes a unit that named the tag it hid itself behind, so a second check
     // would be a branch nothing can reach — and an unreachable guard reads as a
     // load-bearing one to the next author, who then trusts it instead of the
     // selection that actually enforces it.
-    if unit == nil {
-      continue
-    }
     kind, ok := graphNodeKindOf(unit)
     if !ok {
       continue

@@ -1,6 +1,6 @@
 {
   "name": "@ttsc/banner",
-  "version": "0.41.2",
+  "version": "0.41.3",
   "description": "First-party ttsc plugin that adds package-documentation JSDoc banners during emit.",
   "main": "lib/index.js",
   "types": "lib/index.d.ts",
@@ -29,7 +29,7 @@
   "files": [
     "README.md",
     "driver/banner.go",
-    "driver/config_evaluation.cjs",
+    "driver/config_reader.cjs",
     "lib",
     "src",
     "go.mod",
@@ -37,6 +37,9 @@
     "plugin/main.go",
     "!**/*_test.go"
   ],
+  "peerDependencies": {
+    "ttsc": "workspace:^"
+  },
   "devDependencies": {
     "@wrtnlabs/evidence": "catalog:samchon",
     "@types/node": "catalog:utils",

@@ -16,6 +16,7 @@ import (
  *  1. Materialize one mixed-case method and parameterized OpenAPI path.
  *  2. Inspect the resulting evidence unit.
  *  3. Assert its target is the whitespace-free canonical operation identity.
+ *  4. Give paths that a target cannot hold and require the refusal.
  *
  * @evidence contracts/testing.md#behavioral-verification swaggerOperationUnit uppercases POST and preserves /Members/{memberId}/ and readable text.
  * @evidence contracts/testing.md#independent-expectations Literal method/path and explicit expected target define canonicalization.
@@ -35,5 +36,11 @@ func TestSwaggerOperationMaterializesCanonicalTarget(t *testing.T) {
   }
   if !strings.Contains(unit.Readable, "POST /Members/{memberId}/") {
     t.Fatalf("operation description = %q", unit.Readable)
+  }
+  for _, path := range []string{"", "Members", "/Members list"} {
+    unit, problem := swaggerOperationUnit("api/openapi.yaml", swaggerOperation{Method: "post", Path: path})
+    if unit != nil || !strings.Contains(problem, "contains operation path '"+path+"', which cannot form") {
+      t.Errorf("path %q: unit %v, problem %q", path, unit, problem)
+    }
   }
 }

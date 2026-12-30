@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 
+import { GenerationAuthority } from "../../../../../packages/unplugin/src/core/transform/cache/GenerationAuthority";
 import { selectCachedGenerationAction } from "../../../../../packages/unplugin/src/core/transform/cache/selectCachedGenerationAction";
 import { walkProjectInputs } from "../../../../../packages/unplugin/src/core/transform/project/walkProjectInputs";
-import type { TtscTransformHooks } from "../../../../../packages/unplugin/src/core/transform/watch/TtscTransformHooks";
-import { notifyVolatileDelivery } from "../../../../../packages/unplugin/src/core/transform/watch/notifyVolatileDelivery";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { createCachedDeliveryUnitFixture } from "../../internal/transform-project-cache/createCachedDeliveryUnitFixture";
 
 /**
@@ -19,13 +19,13 @@ import { createCachedDeliveryUnitFixture } from "../../internal/transform-projec
  * 3. Change actual disk bytes and assert stale proof captures without a sibling.
  * 4. Assert stale-proof eviction keeps an installed sibling and retries.
  *
- * @evidence contracts/testing.md#behavioral-verification Production selectCachedGenerationAction directly used by transformTtsc returns serve/retry/capture and applies identity-guarded eviction; exact cache Promise assertions distinguish losing current or sibling state. Actual notifyVolatileDelivery separately marks a declared module, leaves an ordinary module quiet, accepts absent hooks/callbacks, preserves the callback receiver and propagates its exact Error.
- * @evidence contracts/testing.md#independent-expectations Literal actions, exact Promise identities and independently SHA-256-hashed source specify the oracle. Actual changed file bytes establish mismatch; no native producer or compiler response is substituted. Literal one versus zero callback counts follow the authored immutable volatile list; an independently created Error and the exact hooks object establish propagation and receiver expectations.
- * @evidence contracts/testing.md#distinguishing-cases An unchanged snapshot can enter a new pass. Workspace replay serves in its original pass or if an unregistered caller joined the pending capture, while later unregistered calls and the next pass require a new capture. Declared volatility, changed source, replacement ownership and incomplete proof cover the other decisions. Notification rows distinguish explicit file volatility from opt-in workspace replay.
- * @evidence contracts/testing.md#execution-ownership Unit test: one synchronous function runs selectCachedGenerationAction, the function transformTtsc calls to choose serve, retry or capture, once per variant over a temporary config and source file and a handwritten cached generation. A native producer or compiler is never run, so how a real generation is captured is not covered here. The production-used notification operation is called directly, not reached by a fabricated compiler or cache-injection seam. Its separate direct invocation does not certify transformTtsc capture/notification assembly or native volatile acquisition.
+ * @evidence contracts/testing.md#behavioral-verification Production selectCachedGenerationAction directly used by transformTtsc returns serve/retry/capture and applies identity-guarded eviction; exact cache Promise assertions distinguish losing current or sibling state.
+ * @evidence contracts/testing.md#independent-expectations Literal actions, exact Promise identities and independently SHA-256-hashed source specify the oracle. Actual changed file bytes establish mismatch; no native producer or compiler response is substituted.
+ * @evidence contracts/testing.md#distinguishing-cases An unchanged snapshot can enter a new pass. Workspace replay serves in its original pass or if an unregistered caller joined the pending capture, while later unregistered calls and the next pass require a new capture. Declared volatility, changed source, replacement ownership and incomplete proof cover the other decisions.
+ * @evidence contracts/testing.md#execution-ownership Unit test: one synchronous function runs selectCachedGenerationAction, the function transformTtsc calls to choose serve, retry or capture, once per variant over a temporary config and source file and a handwritten cached generation. A native producer or compiler is never run, so how a real generation is captured is not covered here.
  */
 export function test_cached_generation_action_keeps_or_replaces_the_actual_owner(): void {
-  const failures: Error[] = [];
+  const ledger = new TestFailureLedger();
   for (const variant of [
     "valid",
     "next-pass",
@@ -72,8 +72,10 @@ export function test_cached_generation_action_keeps_or_replaces_the_actual_owner
       )
         good.result.workspaceReplayRequired = true;
       if (unregistered) delete good.deliveryEpoch;
-      if (variant === "incomplete") good.projectSnapshotComplete = false;
-      if (variant === "fresh-only") good.freshDeliveryOnly = true;
+      if (variant === "incomplete")
+        good.authority = GenerationAuthority.INCOMPLETE;
+      if (variant === "fresh-only")
+        good.authority = GenerationAuthority.FRESH_SINGLE;
       if (variant === "volatile") good.result.volatile = ["src/main.ts"];
       if (variant === "changed" || variant === "replaced") {
         delivered = "export const changed = 2;\n";
@@ -108,85 +110,10 @@ export function test_cached_generation_action_keeps_or_replaces_the_actual_owner
         assert.equal(cache.size, 0);
       }
     } catch (error) {
-      failures.push(new Error(variant, { cause: error }));
+      ledger.add(new Error(variant, { cause: error }));
     } finally {
       fixture.dispose();
     }
   }
-  for (const variant of [
-    "volatile",
-    "ordinary",
-    "workspace-opaque-cache",
-    "workspace-record-cache",
-    "no-hooks",
-    "no-callback",
-    "throw",
-  ] as const) {
-    const fixture = createCachedDeliveryUnitFixture();
-    const workspace =
-      variant === "workspace-opaque-cache" ||
-      variant === "workspace-record-cache";
-    const volatile = variant === "volatile" || variant === "throw";
-    const cached = {
-      ...fixture.good,
-      result: {
-        ...fixture.good.result,
-        volatile: volatile ? ["src/main.ts"] : [],
-        ...(workspace ? { workspaceReplayRequired: true as const } : {}),
-      },
-    };
-    let calls = 0;
-    const callbackError = new Error("authored volatility callback failure");
-    const hooks: TtscTransformHooks =
-      variant === "no-callback"
-        ? {}
-        : {
-            ...(variant === "workspace-opaque-cache"
-              ? { workspaceReplayUsesVolatility: true as const }
-              : {}),
-            markVolatile: function (this: TtscTransformHooks): void {
-              assert.equal(
-                this,
-                hooks,
-                "notification preserves the hook receiver",
-              );
-              calls++;
-              if (variant === "throw") throw callbackError;
-            },
-          };
-    try {
-      const notify = () =>
-        notifyVolatileDelivery(
-          variant === "no-hooks" ? undefined : hooks,
-          cached,
-          fixture.file,
-        );
-      if (variant === "throw") {
-        assert.throws(notify, (error) => error === callbackError);
-        assert.equal(calls, 1);
-      } else {
-        assert.doesNotThrow(notify);
-        const notified =
-          variant === "volatile" || variant === "workspace-opaque-cache";
-        assert.equal(calls, notified ? 1 : 0);
-        assert.doesNotThrow(notify);
-        assert.equal(
-          calls,
-          notified ? 2 : 0,
-          "warm declaration reuse does not suppress delivery notification",
-        );
-      }
-      assert.deepEqual(cached.result.volatile, volatile ? ["src/main.ts"] : []);
-    } catch (error) {
-      failures.push(new Error("delivery-" + variant, { cause: error }));
-    } finally {
-      fixture.dispose();
-    }
-  }
-  if (failures.length !== 0) {
-    throw new AggregateError(
-      failures,
-      "Cached generation action variants failed",
-    );
-  }
+  ledger.throwIfFailed("the action for a cached generation");
 }

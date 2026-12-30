@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
+import { nativeRealpath } from "../../../internal/pathIdentity/nativeRealpath";
 import { resolveNodeBinary } from "../../../internal/resolveNodeBinary";
 import { runtimeExecutableIdentity } from "../../../internal/runtimeExecutableIdentity";
 import { RuntimeFilesystem } from "../../../launcher/internal/runtime/RuntimeFilesystem";
@@ -217,7 +218,7 @@ export namespace RuntimeBuildInputs {
     // the store selects from it.
     let library: string | undefined;
     try {
-      library = path.dirname(fs.realpathSync.native(execution.tsgo.binary));
+      library = path.dirname(nativeRealpath(execution.tsgo.binary));
     } catch {
       /* Its files keep each project's own record. */
     }
@@ -418,7 +419,7 @@ export namespace RuntimeBuildInputs {
     const identity = (): string | undefined => {
       hostObservations = new Map();
       try {
-        if (process.env.TTSC_PLUGIN_DESCRIPTOR_LOAD === "1")
+        if (environmentValue("TTSC_PLUGIN_DESCRIPTOR_LOAD") === "1")
           return refuse("descriptor-bootstrap");
         const node =
           execution.nativePlugins.length === 0
@@ -444,6 +445,7 @@ export namespace RuntimeBuildInputs {
             RuntimeFilesystem.realpathWitness(directory) !== directory ||
             !loadNativeHostPath().pluginSourceStateHolds(directory, state, {
               projectRoot: execution.projectRoot,
+              readEnvironment: options.edges?.goEnvironment,
             })
           )
             return refuse("plugin-source-proof-changed");

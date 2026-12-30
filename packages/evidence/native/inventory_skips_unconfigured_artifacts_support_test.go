@@ -18,7 +18,6 @@ func decodeInventoryConfig(t *testing.T, root string, raw string) graphConfig {
   if len(problems) != 0 {
     t.Fatalf("configuration must decode cleanly, got: %v", problems)
   }
-  config.bridge = noProcess
   resolveGraphBases(root, &config)
   return config
 }

@@ -25,7 +25,7 @@ import (
 //  3. Assert the dangling parent was cleared, not fabricated and not fatal.
 //
 // @evidence contracts/testing.md#behavioral-verification dropUnusableGraphNodes removes empty addresses and unsupported kinds, keeps the first of duplicate addresses in original order, preserves a published parent link and clears an unpublished Prisma parent without discarding its child or changing kind, readable text, source position or alias values.
-// @evidence contracts/testing.md#independent-expectations Literal valid identities/kinds, the first-writer policy and resolvable-parent requirement define the complete expected survivor address sequence and parent fields. A literal complete node table separately requires kind, text, file, line and alias preservation during the parent repair; the expected set is authored rather than copied from a second filter call.
+// @evidence contracts/testing.md#independent-expectations Literal valid identities/kinds, the first-writer policy and resolvable-parent requirement define the authored table of survivors. It compares every node whole and in order, so address, kind, text, file, line, aliases and parent are each required.
 // @evidence contracts/testing.md#distinguishing-cases A valid document and child sit beside an empty-address section, invalid-kind section, duplicate child with different readable text and valid Prisma column with a missing parent, separating discard, duplicate precedence and repair behavior.
 // @evidence contracts/testing.md#execution-ownership The actual native graph-node filter runs directly on authored GraphNode values in the Go process. Address strings are functional identity inputs without document existence checks, graph indexing hosts, native build or consumer installation.
 func TestGraphNodesDropsWhatAConsumerCannotIndex(t *testing.T) {
@@ -63,36 +63,6 @@ func TestGraphNodesDropsWhatAConsumerCannotIndex(t *testing.T) {
     {Address: "prisma:Sale.price", Kind: publicrule.GraphNodePrismaColumn, Readable: "price", File: "schema.prisma", Line: 3, Aliases: []string{"alternate-price"}},
   }
   if !reflect.DeepEqual(kept, wantNodes) {
-    t.Fatalf("filter lost artifact meaning or failed its repair: got=%#v want=%#v", kept, wantNodes)
-  }
-  addresses := make([]string, 0, len(kept))
-  for _, node := range kept {
-    addresses = append(addresses, node.Address)
-  }
-  want := []string{"docs/a.md", "docs/a.md#y", "prisma:Sale.price"}
-  if len(addresses) != len(want) {
-    t.Fatalf("kept %v, want %v", addresses, want)
-  }
-  for index, address := range want {
-    if addresses[index] != address {
-      t.Fatalf("kept %v, want %v", addresses, want)
-    }
-  }
-
-  byAddress := map[string]publicrule.GraphNode{}
-  for _, node := range kept {
-    byAddress[node.Address] = node
-  }
-  if byAddress["docs/a.md#y"].Readable != "" {
-    t.Fatalf("the second node under one address won; the first writer has to")
-  }
-  if byAddress["docs/a.md#y"].Parent != "docs/a.md" {
-    t.Fatalf("a parent that was published lost its link: %q", byAddress["docs/a.md#y"].Parent)
-  }
-  if byAddress["prisma:Sale.price"].Parent != "" {
-    t.Fatalf(
-      "a parent naming no published node survived as %q; it must be cleared rather than fabricated",
-      byAddress["prisma:Sale.price"].Parent,
-    )
+    t.Errorf("filter lost artifact meaning or failed its repair: got=%#v want=%#v", kept, wantNodes)
   }
 }

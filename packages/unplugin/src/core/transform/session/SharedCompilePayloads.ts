@@ -2,9 +2,10 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type { ITtscCompilerTransformation } from "ttsc";
+import { ProcessIdentity } from "ttsc/internal/process";
 
 import { TtscSharedPayloadError } from "../errors/TtscSharedPayloadError";
-import { ProcessOwner } from "../utils/ProcessOwner";
+import { WireSchema } from "../utils/WireSchema";
 
 /**
  * The content-addressed module texts and source maps of a shared compile store
@@ -49,8 +50,6 @@ export namespace SharedCompilePayloads {
   /** Directory of the payloads inside a store. */
   const DIRECTORY = "payloads";
 
-  const CONTENT_KEY = /^[0-9a-f]{64}$/;
-
   /** The extra component distinguishes complete payloads from partial writes. */
   const RETIRED =
     /^([0-9a-f]{64})\.retired\.[^.]+\.[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.tmp$/;
@@ -74,7 +73,7 @@ export namespace SharedCompilePayloads {
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Nothing is retained.
    */
   export function isKey(value: unknown): value is string {
-    return typeof value === "string" && CONTENT_KEY.test(value);
+    return WireSchema.isSha256Digest(value);
   }
 
   /**
@@ -387,7 +386,7 @@ export namespace SharedCompilePayloads {
 
   /** `<file>.<owner>.<uuid>.tmp`, which names its writer for reclamation. */
   function temporary(file: string): string {
-    return `${file}.${ProcessOwner.name()}.${crypto.randomUUID()}.tmp`;
+    return `${file}.${ProcessIdentity.name()}.${crypto.randomUUID()}.tmp`;
   }
 
   async function put(

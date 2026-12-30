@@ -15,6 +15,7 @@ import (
   "sort"
   "strings"
 
+  "github.com/samchon/ttsc/packages/ttsc/internal/hexutil"
   "github.com/samchon/ttsc/packages/ttsc/internal/packageartifacts"
 )
 
@@ -214,11 +215,14 @@ func sealActionsOf(tuple packageartifacts.Tuple, opts sealOptions, output io.Wri
     }
     hash := sha256.New()
     count, copyErr := io.CopyN(io.MultiWriter(entry, hash), body, value.Size)
-    closeErr := body.Close()
-    if copyErr != nil || closeErr != nil || count != value.Size || hex.EncodeToString(hash.Sum(nil)) != outputID {
+    failure := errors.Join(copyErr, body.Close())
+    if failure == nil && hex.EncodeToString(hash.Sum(nil)) != outputID {
+      failure = errBodyDamaged
+    }
+    if failure != nil {
       writer.Close()
       stage.Close()
-      return fmt.Errorf("recorded body %s failed verification: %w", outputID, errors.Join(copyErr, closeErr))
+      return fmt.Errorf("recorded body %s failed verification: %w", outputID, failure)
     }
     decodedBytes += count
     if decodedBytes > packageartifacts.MaxPackDecodedBytes {
@@ -256,15 +260,8 @@ func sealActionsOf(tuple packageartifacts.Tuple, opts sealOptions, output io.Wri
   if _, err := packageartifacts.ParseTrustedManifest(manifestRaw, manifestDigest); err != nil {
     return fmt.Errorf("publisher manifest rejected: %w", err)
   }
-  finalPack := filepath.Join(opts.outputDir, packFile)
-  if err := os.Link(stage.Name(), finalPack); err != nil {
-    if !errors.Is(err, os.ErrExist) {
-      return err
-    }
-    existing, hashErr := hashFile(finalPack, packageartifacts.MaxPackBytes)
-    if hashErr != nil || existing != packRaw {
-      return errors.New("existing publisher pack differs from sealed bytes")
-    }
+  if err := publishPack(stage.Name(), packFile, packRaw, "existing publisher pack differs from sealed bytes"); err != nil {
+    return err
   }
   manifestFile, err := os.OpenFile(filepath.Join(opts.outputDir, "manifest.json"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
   if err != nil {
@@ -283,6 +280,26 @@ func sealActionsOf(tuple packageartifacts.Tuple, opts sealOptions, output io.Wri
     DecodedBytes    int64  `json:"decodedBytes"`
     CompressedBytes int64  `json:"compressedBytes"`
   }{manifestDigest, packFile, len(manifest.Actions), decodedBytes, packRaw.length})
+}
+
+// publishPack gives the finished pack at stage its name in the same folder. A
+// pack that an earlier run left under this name must hold the same bytes, or the
+// refusal is conflict.
+func publishPack(stage, name string, finished fileDigest, conflict string) error {
+  directory := filepath.Dir(stage)
+  folder, err := os.OpenRoot(directory)
+  if err != nil {
+    return err
+  }
+  defer folder.Close()
+  if err := publishNew(folder, filepath.Base(stage), name); !errors.Is(err, os.ErrExist) {
+    return err
+  }
+  existing, err := hashFile(filepath.Join(directory, name), packageartifacts.MaxPackBytes)
+  if err != nil || existing != finished {
+    return errors.New(conflict)
+  }
+  return nil
 }
 
 func readRecordedMappings(store *artifactStore) (map[string]mapping, error) {
@@ -419,13 +436,5 @@ func hashFile(filename string, limit int64) (fileDigest, error) {
 func digestBytes(value []byte) string { sum := sha256.Sum256(value); return hex.EncodeToString(sum[:]) }
 
 func validPackName(value string) bool {
-  if value == "" || len(value) > 80 {
-    return false
-  }
-  for _, char := range value {
-    if !strings.ContainsRune("abcdefghijklmnopqrstuvwxyz0123456789-", char) {
-      return false
-    }
-  }
-  return true
+  return hexutil.IsLowerAlphaNumDash(value, 80)
 }

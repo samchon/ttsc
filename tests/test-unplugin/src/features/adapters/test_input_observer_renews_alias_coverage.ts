@@ -4,6 +4,7 @@ import path from "node:path";
 
 import { hostToolDirectory } from "../../../../../packages/unplugin/src/core/bridge/hostToolDirectory";
 import { createInputObserver } from "../../../../../packages/unplugin/src/core/observer/createInputObserver";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { observerWaves } from "../../internal/observerWaves";
 
@@ -74,45 +75,58 @@ export async function test_input_observer_renews_alias_coverage(): Promise<void>
   );
   try {
     observer.open(project, false);
+    const ledger = new TestFailureLedger();
     for (const event of ["rename", "anonymous", "change"]) {
-      const link = path.join(external, "sub");
-      const files = ["a.ts", "b.ts"].map((name) =>
-        exists(path.join(link, name)),
-      );
-      observer.replace(other, [exists(path.join(external, "other.ts"))]);
-      if (event !== "rename") fs.mkdirSync(link);
-      observer.replace(owner, files);
-      observer.replace(other, files);
-      if (event !== "rename") fs.rmdirSync(link);
-      fs.symlinkSync(target, link, kind);
-      const notify = watches.get(external)!;
-      const before = opens;
-      for (let i = 0; i < 100; ++i)
-        notify(
-          event === "change" ? "change" : "rename",
-          event === "anonymous" ? null : "sub",
+      await ledger.rowAsync(`external link ${event}`, async () => {
+        const link = path.join(external, "sub");
+        const actual = path.join(target, "a.ts");
+        const files = ["a.ts", "b.ts"].map((name) =>
+          exists(path.join(link, name)),
         );
-      await observerWaves();
-      assert.ok(watches.has(target), "external link target stayed unwatched");
-      assert.equal(opens - before, 1, "one target for both siblings");
-      assert.equal(watches.get(external), notify);
-      assert.equal(pollers, 1);
-      assert.deepEqual(reports, []);
-      observer.forget(other);
-      const actual = path.join(target, "a.ts");
-      fs.writeFileSync(actual, "created");
-      poll();
-      assert.deepEqual(reports, [], "the healthy target was polled");
-      watches.get(target)!("rename", "a.ts");
-      await observerWaves();
-      assert.deepEqual(reports.splice(0), [owner]);
-      assert.ok(watches.has(target), "the second sibling needs coverage");
-      observer.forget(owner);
-      assert.equal(watches.size, 1);
-      assert.equal(pollers, 0);
-      fs.unlinkSync(actual);
-      fs.unlinkSync(link);
+        try {
+          observer.replace(other, [exists(path.join(external, "other.ts"))]);
+          if (event !== "rename") fs.mkdirSync(link);
+          observer.replace(owner, files);
+          observer.replace(other, files);
+          if (event !== "rename") fs.rmdirSync(link);
+          fs.symlinkSync(target, link, kind);
+          const notify = watches.get(external)!;
+          const before = opens;
+          for (let i = 0; i < 100; ++i)
+            notify(
+              event === "change" ? "change" : "rename",
+              event === "anonymous" ? null : "sub",
+            );
+          await observerWaves();
+          assert.ok(
+            watches.has(target),
+            "external link target stayed unwatched",
+          );
+          assert.equal(opens - before, 1, "one target for both siblings");
+          assert.equal(watches.get(external), notify);
+          assert.equal(pollers, 1);
+          assert.deepEqual(reports, []);
+          observer.forget(other);
+          fs.writeFileSync(actual, "created");
+          poll();
+          assert.deepEqual(reports, [], "the healthy target was polled");
+          watches.get(target)!("rename", "a.ts");
+          await observerWaves();
+          assert.deepEqual(reports.splice(0), [owner]);
+          assert.ok(watches.has(target), "the second sibling needs coverage");
+          observer.forget(owner);
+          assert.equal(watches.size, 1);
+          assert.equal(pollers, 0);
+        } finally {
+          observer.forget(other);
+          observer.forget(owner);
+          reports.length = 0;
+          fs.rmSync(actual, { force: true });
+          fs.rmSync(link, { force: true, recursive: true });
+        }
+      });
     }
+    ledger.throwIfFailed("external link renewal event rows failed");
 
     const leaf = path.join(project, "leaf.ts");
     const remote = path.join(target, "remote.ts");

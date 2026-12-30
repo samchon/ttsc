@@ -1,11 +1,11 @@
 import type fs from "node:fs";
 import path from "node:path";
 
+import { attemptEach } from "../../../system/process/attemptEach";
 import type { DirectoryWatcher } from "./DirectoryWatcher";
 import type { FilesystemWatch } from "./FilesystemWatch";
 import { ParentWatches } from "./ParentWatches";
 import { abortWatch } from "./abortWatch";
-import { visitWatchGroup } from "./visitWatchGroup";
 
 /**
  * Let a Windows watch end with an error when its directory is removed or moved
@@ -18,6 +18,10 @@ import { visitWatchGroup } from "./visitWatchGroup";
  * case the watch hears nothing of a directory that takes the place, so it is
  * closed and told as failed once, which every owner answers by looking at the
  * place again.
+ *
+ * A directory renamed in letter case alone keeps its watch. The listener hears
+ * a `rename` with the directory's new name, as other systems tell a watch of
+ * its own directory (samchon/ttsc#3689).
  *
  * Every other event names an entry relative to the watched directory. A failure
  * before the caller can subscribe rejects the open itself (#3333).
@@ -49,7 +53,7 @@ export function endWatchWithDirectory(
     const close = (): void => {
       if (closed) return;
       closed = true;
-      visitWatchGroup([watcher], (handle) => handle.close(), release);
+      attemptEach([watcher], (handle) => handle.close(), release);
     };
     const end = (
       error: Error = Object.assign(
@@ -64,10 +68,12 @@ export function endWatchWithDirectory(
         failure ??= error;
         return;
       }
-      visitWatchGroup(owners, (report) => report(error), close);
+      attemptEach(owners, (report) => report(error), close);
     };
     // Opened first, so no move falls between the two.
-    const release = parents.follow(String(location), end);
+    const release = parents.follow(String(location), end, (name) => {
+      if (!opening && !closed) listener("rename", name);
+    });
     let watcher: DirectoryWatcher;
     try {
       watcher = native(location, options, (event, name) => {

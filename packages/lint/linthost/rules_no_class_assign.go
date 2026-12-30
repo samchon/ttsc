@@ -13,31 +13,25 @@ func (noClassAssign) Name() string           { return "no-class-assign" }
 func (noClassAssign) Visits() []shimast.Kind { return []shimast.Kind{shimast.KindSourceFile} }
 func (noClassAssign) NeedsTypeChecker() bool { return true }
 func (noClassAssign) Check(ctx *Context, node *shimast.Node) {
-  checkImmutableBindingAssign(ctx, node, []shimast.Kind{
+  checkImmutableBindingAssign(ctx, []shimast.Kind{
     shimast.KindClassDeclaration,
     shimast.KindClassExpression,
-  }, noClassAssignDeclarationName, "class")
+  }, "class")
 }
 
 // checkImmutableBindingAssign rejects writes to bindings introduced by
-// declarations of kinds whose name is extracted by declarationName (used by both
-// no-class-assign and no-func-assign). Tracking declared names lets the write
-// pass skip checker symbol lookups on identifiers that cannot match any target.
+// declarations of kinds (used by both no-class-assign and no-func-assign).
+// Tracking declared names lets the write pass skip checker symbol lookups on
+// identifiers that cannot match any target.
 func checkImmutableBindingAssign(
   ctx *Context,
-  node *shimast.Node,
   kinds []shimast.Kind,
-  declarationName func(*shimast.Node) *shimast.Node,
   kindLabel string,
 ) {
-  if ctx == nil || ctx.Checker == nil || node == nil {
-    return
-  }
-
   symbols := make(map[*shimast.Symbol]struct{})
   names := make(map[string]struct{})
   forEachFileNodeOf(ctx, kinds, func(child *shimast.Node) {
-    name := declarationName(child)
+    name := child.Name()
     if name == nil {
       return
     }
@@ -53,12 +47,8 @@ func checkImmutableBindingAssign(
     return
   }
 
-  reported := make(map[*shimast.Node]struct{})
   forEachFileNodeOf(ctx, writeKinds, func(child *shimast.Node) {
     for _, target := range writeTargetIdentifiers(child) {
-      if _, duplicate := reported[target]; duplicate {
-        continue
-      }
       text := identifierText(target)
       if _, possible := names[text]; !possible {
         continue
@@ -67,30 +57,9 @@ func checkImmutableBindingAssign(
       if _, match := symbols[symbol]; !match {
         continue
       }
-      reported[target] = struct{}{}
       ctx.Report(target, "'"+text+"' is a "+kindLabel+".")
     }
   })
-}
-
-// noClassAssignDeclarationName returns the value-binding name introduced by a
-// class declaration or named class expression. Anonymous expressions and
-// anonymous default-export declarations introduce no writable local name.
-func noClassAssignDeclarationName(node *shimast.Node) *shimast.Node {
-  if node == nil {
-    return nil
-  }
-  switch node.Kind {
-  case shimast.KindClassDeclaration:
-    if declaration := node.AsClassDeclaration(); declaration != nil {
-      return declaration.Name()
-    }
-  case shimast.KindClassExpression:
-    if expression := node.AsClassExpression(); expression != nil {
-      return expression.Name()
-    }
-  }
-  return nil
 }
 
 func init() {

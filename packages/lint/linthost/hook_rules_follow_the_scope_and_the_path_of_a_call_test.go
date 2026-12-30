@@ -52,6 +52,31 @@ func TestHookRulesFollowTheScopeAndThePathOfACall(t *testing.T) {
     {"function C() { let n = 1; const x = /a/; useEffect(() => { n; x; }, []); }", `"n", "x"`},
     {"function C(p) { const T = p.t; const div = p.d; return useMemo(() => <T><div /></T>, []); }", `"T"`},
     {"useEffect(() => { a; }, []);", ""},
+    {"function C(p) { const x = f(); useEffect(() => { x; }, []); }", `"x"`},
+    {"function C(p) { useEffect(() => { p; }, p.deps); useEffect(p.run, []); }", ""},
+    // An entry covers its own member and what lies below it.
+    {"function C(p) { useEffect(() => { p.a; p.b; }, [p.a]); }", `"p.b"`},
+    {"function C(p) { useEffect(() => { p.a.b; p?.c!.d; p['e']; p.r.current; }, [p.a, p.c.d, p.e, p.r]); }", ""},
+    {"function C(p) { useEffect(() => { p.a; }, [p.a.b]); }", `"p.a"`},
+    {"function C(p) { useEffect(() => { p.b; f(p); p.c; }, [p.a]); }", `"p"`},
+    {"function C(p) { useEffect(() => { p.b.c; p.b; p.ab; }, [p.a]); }", `"p.ab", "p.b"`},
+    {"function C(p) { useEffect(() => { p.run(); }, [p.run]); useEffect(() => { p.run(); }, [p]); }", ""},
+    {"function C(p) { useEffect(() => { p.run(); }, [p.a]); }", `"p"`},
+    {"function C(p) { useEffect(() => { const { a, b: c } = p; }, [p.a, p.b]); }", ""},
+    {"function C(p) { useEffect(() => { const { a, b: c } = p; }, [p.a]); }", `"p.b"`},
+    {"function C(p) { useEffect(() => { const { a, ...c } = p; }, [p.a]); }", `"p"`},
+    {"function C(p, i) { useEffect(() => { p[i]; p.a; }, [p[i]]); }", ""},
+    {"function C(p, i) { useEffect(() => { p[i]; }, [p.a, i]); }", `"p"`},
+    // A key that only the running code knows stands for every member.
+    {"function C(p, i) { useEffect(() => { p.a; i; }, [f(), f().a, p[i].b]); }", ""},
+    {"function C(p) { useEffect(() => { const {} = p; }, []); }", `"p"`},
+    // A read of `current` depends on its object, which may be a ref. An entry
+    // that lists it covers that member alone.
+    {"function C(p) { useEffect(() => { p.current; p.size; }, [p.current]); }", `"p.size"`},
+    {"function C(p) { useEffect(() => { p.a.current.b; p.a.size; }, [p.a.current]); }", `"p.a.size"`},
+    {"function C(p) { useEffect(() => { p.current.a; p.current.run(); const { current } = p; const { b } = p.current; }, [p.current]); }", ""},
+    {"function C(p) { useEffect(() => { p.current.a; p.current.run(); }, [p.size]); }", `"p"`},
+    {"function C(p) { useEffect(() => { const { current, a } = p; }, []); }", `"p"`},
   } {
     var got, want []string
     for _, finding := range run("react/exhaustive-deps", row.source) {
@@ -72,7 +97,8 @@ func TestHookRulesFollowTheScopeAndThePathOfACall(t *testing.T) {
   }{
     {"tanstack-query/exhaustive-deps", query + "const L = 1; function C(id) { useQuery({ queryKey: ['a'], queryFn: ({ signal }) => fetch(L, { signal, headers: { id: 1 } }).then((r) => r.json()) }); }", nil},
     {"tanstack-query/exhaustive-deps", query + "function C(b, a) { useQuery({ queryKey: [], queryFn: () => f(b, a, b) }); }", []string{"b", "a"}},
-    {"tanstack-query/exhaustive-deps", query + "function C(o, id) { useQuery({ queryKey: [o.id], queryFn: () => f(o, { id }) }); }", []string{"id"}},
+    {"tanstack-query/exhaustive-deps", query + "function C(o, id) { useQuery({ queryKey: [o.id], queryFn: () => f(o, { id }) }); }", []string{"o", "id"}},
+    {"tanstack-query/exhaustive-deps", query + "function C(o) { useQuery({ queryKey: [o.a], queryFn: () => { const { a, b } = o; return f(a, b); } }); }", []string{"o"}},
     {"tanstack-query/exhaustive-deps", query + "function C(o) { useQuery({ queryKey: [o.id], queryFn: function g(o) { return g(o); } }); }", nil},
 
     {"react/rules-of-hooks", "function C() { if (useA()) {} useB() ? 1 : 2; switch (useC()) {} for (let i = useD(); ; ) {} for (const x of useE()) {} useF() && a; useG()?.b; }", nil},
@@ -94,6 +120,9 @@ func TestHookRulesFollowTheScopeAndThePathOfACall(t *testing.T) {
     {"react/rules-of-hooks", "const useA = ((a) => useB(a)) as UseA; UI.useC = () => useD(0); function f({ useE = () => useF() }) {} UI.c = () => useG();", []string{"useG()"}},
     {"react/rules-of-hooks", "function setup(app) { app.useGlobalPipes(a); React.useState(0); useState(0); }", []string{"React.useState(0)", "useState(0)"}},
 
+    // A function that is no callback and returns an element is a component.
+    {"react/component-hook-factories", "function C() { const row = () => { useA(); return <li />; }; return a.map((b) => { useB(); return <li />; }); }", []string{"() => { useA(); return <li />; }"}},
+
     // A method does not run while the component around it renders.
     {"react/set-state-in-render", "function C() { const [, setA] = useState(0); const o = { reset() { setA(0); } }; setA(1); }", []string{"setA(1)"}},
     {"react/refs", "function C() { const r = useRef(null); useImperativeHandle(ref, () => ({ focus() { r.current.focus(); } })); const o = { get a() { return r.current; } }; r.current; }", []string{"r.current"}},
@@ -109,9 +138,17 @@ func TestHookRulesFollowTheScopeAndThePathOfACall(t *testing.T) {
     {"react/refs", "function C() { const r = useRef(null), s = useRef(null); if (r.current === null) r.current = f(); if (null != s.current) {} else { s.current = 1; } }", nil},
     {"react/refs", "function C() { const r = useRef(null), s = useRef(null); if (r.current == undefined) { r.current = 1; (r.current) = 2; s.current = 3; r.current.x = 4; r.current += 5; } }", []string{"r.current", "s.current", "r.current", "r.current"}},
     {"react/refs", "function C() { const r = useRef(null); if (!r.current) r.current = 1; if (r.current === 0) {} if (r.current === null && a) {} const e = r.current === null; while (r.current === null) {} if (-r.current) r.current = 2; }", []string{"r.current", "r.current", "r.current", "r.current", "r.current", "r.current", "r.current"}},
+    {"react/refs", "function C(a) { const r = useRef(null); if (a) r.current = 1; }", []string{"r.current"}},
+    {"react/immutability", "function C(p) { f().x = 1; this.x = 2; p = 3; }", nil},
     {"react/immutability", "function C(p) { const [{ x }, setX] = useState(f); const s = useState(g); x.y = 1; s.a = 2; p.b++; --p.c; setX.d = 3; }", []string{"x.y = 1", "s.a = 2", "p.b++", "--p.c"}},
+    // A loop and a pattern write too. The compiler of upstream gives up at a
+    // logical assignment, `for await` and a target behind a type assertion.
+    {"react/immutability", "function C(p) { for (p.a of b) {} for (p.b in b) {} [p.c, , [p.d], ...p.e] = b; ({ k: p.f, l: p.g = 1, m: [p.h] } = b); for ([p.i = 1] of b) {} }", []string{"p.a", "p.b", "p.c", "p.d", "p.e", "p.f", "p.g", "p.h", "p.i"}},
+    {"react/immutability", "function C(p) { (p as any).a = 1; (p.b) = 2; p.c += 3; }", []string{"(p as any).a = 1", "(p.b) = 2", "p.c += 3"}},
+    {"react/immutability", "async function C(p) { p.a ||= 1; p.b &&= 1; p.c ??= 1; (p.d as any) = 1; p.e! = 1; p.f!++; [p.g as any] = b; for await (p.h of b) {} }", nil},
+    {"react/immutability", "function C(p) { ({ [k]: p.a, [k]: [p.b], ...p.d } = b); ([p.g] as any) = b; [q.a, { [p.c]: c }, d = p.d] = b; for (const x of p.e) {} for (q[p.f] of b) {} }", nil},
     {"react/refs", "function C() { const r = useRef(0); (r as any).current; r!.current = 1; f(() => r.current); q.current; }", []string{"(r as any).current", "r!.current"}},
-    {"react/use-memo", "function C() { useMemo(() => { f({ a() { return 1; } }); }, []); useMemo(() => { return 1; }, []); useMemo(() => 1, []); }", []string{"() => { f({ a() { return 1; } }); }"}},
+    {"react/use-memo", "function C() { useMemo(() => { f({ a() { return 1; } }); }, []); useMemo(() => { return 1; }, []); useMemo(() => 1, []); useMemo(f, []); }", []string{"() => { f({ a() { return 1; } }); }"}},
   } {
     var got []string
     for _, finding := range run(row.rule, row.source) {
@@ -119,6 +156,32 @@ func TestHookRulesFollowTheScopeAndThePathOfACall(t *testing.T) {
     }
     if !reflect.DeepEqual(got, row.want) {
       t.Errorf("%s on %q reports %q, want %q", row.rule, row.source, got, row.want)
+    }
+  }
+
+  for _, row := range []struct {
+    key, reads string
+    missing    []string
+  }{
+    // An entry covers its own member and what lies below it.
+    {"o.id", "o.id, o.id.x, o.name, o.name", []string{"o.name"}},
+    {"o.id", "o.a, o, o.b", []string{"o"}},
+    {"o", "o.a, o", nil},
+    {"o.page.current, `${o.a}`, o.list.join()", "o.page.current, o.page.size, o.a, o.list", []string{"o.page.size"}},
+    // A key holds no code, but what the code is given belongs in it.
+    {"", "o.load(1), o.a.get().b, new o(), 1 instanceof o, run(1)", nil},
+    {"", "new A(o.a), o.b instanceof A, run(o.c)", []string{"o.a", "o.b", "o.c"}},
+  } {
+    source := query + "function C(o, run) { useQuery({ queryKey: [" + row.key + "], queryFn: () => f(" + row.reads + ") }); }"
+    var got, want []string
+    for _, finding := range run("tanstack-query/exhaustive-deps", source) {
+      got = append(got, finding.Message)
+    }
+    for _, name := range row.missing {
+      want = append(want, "TanStack Query queryKey is missing dependency `"+name+"` used by queryFn.")
+    }
+    if !reflect.DeepEqual(got, want) {
+      t.Errorf("the key [%s] with the reads %s gives %q, want %q", row.key, row.reads, got, want)
     }
   }
 

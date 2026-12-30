@@ -46,7 +46,7 @@ func (preferReduceTypeParameter) Check(ctx *Context, node *shimast.Node) {
   if len(call.Arguments.Nodes) != 2 {
     return
   }
-  receiver, method, ok := promisePropertyAccessParts(call.Expression)
+  receiver, method, ok := memberParts(call.Expression)
   if !ok || method != "reduce" {
     return
   }

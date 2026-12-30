@@ -32,6 +32,7 @@ import (
   "fmt"
   "math"
   "regexp"
+  "slices"
   "sort"
   "strconv"
   "strings"
@@ -65,10 +66,9 @@ type browserslistBrowser struct {
 // engine consumes it.
 type browserslistDataSet struct {
   constants      polyfillBrowserslistConstants
-  agentOrder     []string
+  agents         []*browserslistBrowser
   data           map[string]*browserslistBrowser
-  usageOrder     []string
-  usageGlobal    map[string]float64
+  usage          *browserslistStats
   versionAliases map[string]map[string]string
   nodeVersions   []string
   schedule       map[string]polyfillNodeScheduleEntry
@@ -90,23 +90,23 @@ func browserslistData() *browserslistDataSet {
     set := &browserslistDataSet{
       constants:      artifact.Browserslist,
       data:           map[string]*browserslistBrowser{},
-      usageGlobal:    map[string]float64{},
+      usage:          &browserslistStats{usage: map[string]float64{}},
       versionAliases: map[string]map[string]string{},
       nodeVersions:   artifact.NodeVersions,
       schedule:       artifact.NodeSchedule,
       e2c:            map[string]string{},
     }
     for _, agent := range artifact.Agents {
-      set.agentOrder = append(set.agentOrder, agent.Name)
-      set.data[agent.Name] = &browserslistBrowser{
+      browser := &browserslistBrowser{
         name:        agent.Name,
         versions:    agent.Versions,
         released:    agent.Released,
         releaseDate: agent.ReleaseDate,
       }
+      set.agents = append(set.agents, browser)
+      set.data[agent.Name] = browser
       for _, usage := range agent.Usage {
-        set.usageOrder = append(set.usageOrder, agent.Name+" "+usage.Version)
-        set.usageGlobal[agent.Name+" "+usage.Version] = usage.Usage
+        set.usage.set(agent.Name+" "+usage.Version, usage.Usage)
       }
       aliases := map[string]string{}
       for _, full := range agent.Versions {
@@ -118,9 +118,6 @@ func browserslistData() *browserslistDataSet {
         }
       }
       set.versionAliases[agent.Name] = aliases
-    }
-    if set.versionAliases["firefox"] == nil {
-      set.versionAliases["firefox"] = map[string]string{}
     }
     set.versionAliases["firefox"]["esr"] = artifact.Browserslist.FirefoxEsr
     for _, pair := range artifact.ElectronToChromium {
@@ -170,66 +167,59 @@ type browserslistQueryDef struct {
 }
 
 var (
-  browserslistAndPattern = regexp.MustCompile(`(?i)^\s+and\s+(.*)`)
-  browserslistOrPattern  = regexp.MustCompile(`(?i)^(?:,\s*|\s+or\s+)(.*)`)
+  browserslistAndPattern = browserslistPattern(`(?i)^\s+and\s+(.*)`)
+  browserslistOrPattern  = browserslistPattern(`(?i)^(?:,\s*|\s+or\s+)(.*)`)
 )
+
+// browserslistPattern compiles a pattern of upstream's. Its `\s` is that of
+// JavaScript, which knows more than the spaces of ASCII: a query copied from a
+// page can hold a no-break space.
+func browserslistPattern(pattern string) *regexp.Regexp {
+  return regexp.MustCompile(strings.ReplaceAll(pattern, `\s`, `[\s\v\p{Zs}\x{2028}\x{2029}\x{feff}]`))
+}
 
 // --- JS numeric semantics -------------------------------------------------
 
-// jsParseInt mirrors JS parseInt(string): parse an optionally signed decimal
-// integer prefix; NaN when no digits lead the (trimmed) string.
+// jsParseInt mirrors parseInt for text without a sign or a leading space: the
+// number of the digits it starts with, or NaN.
 func jsParseInt(s string) float64 {
-  s = strings.TrimSpace(s)
-  i := 0
-  if i < len(s) && (s[i] == '+' || s[i] == '-') {
-    i++
+  value, digits := 0.0, 0
+  for ; digits < len(s) && s[digits] >= '0' && s[digits] <= '9'; digits++ {
+    value = value*10 + float64(s[digits]-'0')
   }
-  start := i
-  for i < len(s) && s[i] >= '0' && s[i] <= '9' {
-    i++
-  }
-  if i == start {
+  if digits == 0 {
     return math.NaN()
-  }
-  value := 0.0
-  negative := s[0] == '-'
-  for _, ch := range s[start:i] {
-    value = value*10 + float64(ch-'0')
-  }
-  if negative {
-    return -value
   }
   return value
 }
 
-// jsParseFloat mirrors JS parseFloat(string): parse a decimal float prefix;
-// NaN when no numeric prefix exists.
+// jsParseFloat mirrors parseFloat for text without a sign, an exponent or a
+// leading space: the decimal number it starts with, or NaN.
 func jsParseFloat(s string) float64 {
-  s = strings.TrimSpace(s)
-  end := 0
-  seenDigit := false
-  seenDot := false
-  for end < len(s) {
-    ch := s[end]
-    if ch >= '0' && ch <= '9' {
+  end, seenDigit, seenDot := 0, false, false
+  for ; end < len(s); end++ {
+    if s[end] >= '0' && s[end] <= '9' {
       seenDigit = true
-    } else if ch == '.' && !seenDot {
+    } else if s[end] == '.' && !seenDot {
       seenDot = true
-    } else if (ch == '+' || ch == '-') && end == 0 {
-      // sign
     } else {
       break
     }
-    end++
   }
   if !seenDigit {
     return math.NaN()
   }
-  value, err := strconv.ParseFloat(strings.TrimSuffix(s[:end], "."), 64)
-  if err != nil {
-    return math.NaN()
-  }
+  // The only error left is a number beyond the range, which is infinite here as
+  // it is in JavaScript.
+  value, _ := strconv.ParseFloat(s[:end], 64)
   return value
+}
+
+// browserslistCount reads how many versions a query asks for, or a part of its
+// date. No list is as long as the limit and no release as late, so a greater
+// number would answer the same, and an int might not hold it.
+func browserslistCount(digits string) int {
+  return int(min(jsParseInt(digits), 1_000_000))
 }
 
 // jsCompare mirrors browserslist's compare(): NaN comparisons yield 0.
@@ -483,35 +473,17 @@ func browserslistFilterJumps(ctx *browserslistContext, list []string, name strin
   switch name {
   case "android":
     released := ctx.data.data["chrome"].released
-    index := -1
-    for i, version := range released {
-      if version == ctx.data.constants.AndroidEvergreenFirst {
-        index = i
-        break
-      }
-    }
-    jump = len(released) - index
+    jump = len(released) - slices.Index(released, ctx.data.constants.AndroidEvergreenFirst)
   case "op_mob":
     released := ctx.data.data["op_mob"].released
-    latest := ""
-    if len(released) > 0 {
-      latest = released[len(released)-1]
-    }
-    jump = int(browserslistGetMajor(latest)) - ctx.data.constants.OpMobBlinkFirst + 1
+    jump = int(browserslistGetMajor(released[len(released)-1])) - ctx.data.constants.OpMobBlinkFirst + 1
   default:
     return list
   }
   if nVersions <= jump {
-    if len(list) == 0 {
-      return list
-    }
-    return list[len(list)-1:]
+    return list[max(len(list)-1, 0):]
   }
-  start := len(list) + jump - 1 - nVersions
-  if start < 0 {
-    start = 0
-  }
-  return list[start:]
+  return list[max(len(list)+jump-1-nVersions, 0):]
 }
 
 // browserslistFilterByYear mirrors filterByYear over the ordered release
@@ -519,11 +491,7 @@ func browserslistFilterJumps(ctx *browserslistContext, list []string, name strin
 func browserslistFilterByYear(ctx *browserslistContext, sinceMs float64) []string {
   since := sinceMs / 1000
   var selected []string
-  for _, name := range ctx.data.agentOrder {
-    data := browserslistByName(ctx, name)
-    if data == nil {
-      continue
-    }
+  for _, data := range ctx.data.agents {
     for _, entry := range data.releaseDate {
       if entry.Date >= since {
         selected = append(selected, data.name+" "+entry.Version)
@@ -629,7 +597,7 @@ func browserslistResolveNodes(nodes []*browserslistQueryNode, ctx *browserslistC
       name, version, found := strings.Cut(item, " ")
       if found && version == "0" {
         data := browserslistByName(ctx, name)
-        if data == nil || len(data.versions) == 0 {
+        if data == nil {
           return nil, newBrowserslistError("Unknown browser %s", name)
         }
         array[i] = name + " " + data.versions[0]
@@ -732,7 +700,7 @@ func browserslistUsageSource(ctx *browserslistContext, custom bool) (*browsersli
     }
     return ctx.custom, nil
   }
-  return &browserslistStats{usage: ctx.data.usageGlobal, order: ctx.data.usageOrder}, nil
+  return ctx.data.usage, nil
 }
 
 func browserslistPopularitySelect(custom bool) func(*browserslistContext, *browserslistQueryNode) ([]string, error) {
@@ -768,7 +736,7 @@ func browserslistPopularitySelect(custom bool) func(*browserslistContext, *brows
   }
 }
 
-var browserslistMyStatsPattern = regexp.MustCompile(`(?i)^my\s+stats$`)
+var browserslistMyStatsPattern = browserslistPattern(`(?i)^my\s+stats$`)
 
 func browserslistCoverSelect(ctx *browserslistContext, node *browserslistQueryNode) ([]string, error) {
   coverage := jsParseFloat(node.matches[0])
@@ -821,18 +789,18 @@ func browserslistNodeQuery(ctx *browserslistContext, node *browserslistQueryNode
 }
 
 func browserslistSinceQuery(ctx *browserslistContext, node *browserslistQueryNode) ([]string, error) {
-  year := int(jsParseInt(node.matches[0]))
+  year := browserslistCount(node.matches[0])
   // Date.UTC treats two-digit years as 1900-based.
   if year >= 0 && year <= 99 {
     year += 1900
   }
   month := 1
   if len(node.matches) > 1 && node.matches[1] != "" {
-    month = int(jsParseInt(node.matches[1]))
+    month = browserslistCount(node.matches[1])
   }
   day := 1
   if len(node.matches) > 2 && node.matches[2] != "" {
-    day = int(jsParseInt(node.matches[2]))
+    day = browserslistCount(node.matches[2])
   }
   since := time.Date(year, time.Month(month), day, 0, 0, 0, 0, time.UTC)
   return browserslistFilterByYear(ctx, float64(since.UnixMilli())), nil
@@ -849,15 +817,11 @@ func init() {
   browserslistQueries = []browserslistQueryDef{
     {
       name: "last_major_versions",
-      re:   regexp.MustCompile(`(?i)^last\s+(\d+)\s+major\s+versions?$`),
+      re:   browserslistPattern(`(?i)^last\s+(\d+)\s+major\s+versions?$`),
       selectFn: func(ctx *browserslistContext, node *browserslistQueryNode) ([]string, error) {
-        count := int(jsParseInt(node.matches[0]))
+        count := browserslistCount(node.matches[0])
         var selected []string
-        for _, name := range ctx.data.agentOrder {
-          data := browserslistByName(ctx, name)
-          if data == nil {
-            continue
-          }
+        for _, data := range ctx.data.agents {
           list := browserslistGetMajorVersions(data.released, count)
           list = browserslistNameMapper(data.name, list)
           list = browserslistFilterJumps(ctx, list, data.name, count)
@@ -868,15 +832,11 @@ func init() {
     },
     {
       name: "last_versions",
-      re:   regexp.MustCompile(`(?i)^last\s+(\d+)\s+versions?$`),
+      re:   browserslistPattern(`(?i)^last\s+(\d+)\s+versions?$`),
       selectFn: func(ctx *browserslistContext, node *browserslistQueryNode) ([]string, error) {
-        count := int(jsParseInt(node.matches[0]))
+        count := browserslistCount(node.matches[0])
         var selected []string
-        for _, name := range ctx.data.agentOrder {
-          data := browserslistByName(ctx, name)
-          if data == nil {
-            continue
-          }
+        for _, data := range ctx.data.agents {
           list := browserslistLastSlice(data.released, count)
           list = browserslistNameMapper(data.name, list)
           list = browserslistFilterJumps(ctx, list, data.name, count)
@@ -887,9 +847,9 @@ func init() {
     },
     {
       name: "last_electron_major_versions",
-      re:   regexp.MustCompile(`(?i)^last\s+(\d+)\s+electron\s+major\s+versions?$`),
+      re:   browserslistPattern(`(?i)^last\s+(\d+)\s+electron\s+major\s+versions?$`),
       selectFn: func(ctx *browserslistContext, node *browserslistQueryNode) ([]string, error) {
-        count := int(jsParseInt(node.matches[0]))
+        count := browserslistCount(node.matches[0])
         valid := browserslistGetMajorVersions(ctx.data.e2cOrder, count)
         result := make([]string, len(valid))
         for i, version := range valid {
@@ -900,17 +860,17 @@ func init() {
     },
     {
       name: "last_node_major_versions",
-      re:   regexp.MustCompile(`(?i)^last\s+(\d+)\s+node\s+major\s+versions?$`),
+      re:   browserslistPattern(`(?i)^last\s+(\d+)\s+node\s+major\s+versions?$`),
       selectFn: func(ctx *browserslistContext, node *browserslistQueryNode) ([]string, error) {
-        count := int(jsParseInt(node.matches[0]))
+        count := browserslistCount(node.matches[0])
         return browserslistNameMapper("node", browserslistGetMajorVersions(ctx.data.nodeVersions, count)), nil
       },
     },
     {
       name: "last_browser_major_versions",
-      re:   regexp.MustCompile(`(?i)^last\s+(\d+)\s+(\w+)\s+major\s+versions?$`),
+      re:   browserslistPattern(`(?i)^last\s+(\d+)\s+(\w+)\s+major\s+versions?$`),
       selectFn: func(ctx *browserslistContext, node *browserslistQueryNode) ([]string, error) {
-        count := int(jsParseInt(node.matches[0]))
+        count := browserslistCount(node.matches[0])
         data, err := browserslistCheckName(ctx, node.matches[1])
         if err != nil {
           return nil, err
@@ -922,9 +882,9 @@ func init() {
     },
     {
       name: "last_electron_versions",
-      re:   regexp.MustCompile(`(?i)^last\s+(\d+)\s+electron\s+versions?$`),
+      re:   browserslistPattern(`(?i)^last\s+(\d+)\s+electron\s+versions?$`),
       selectFn: func(ctx *browserslistContext, node *browserslistQueryNode) ([]string, error) {
-        count := int(jsParseInt(node.matches[0]))
+        count := browserslistCount(node.matches[0])
         versions := browserslistLastSlice(ctx.data.e2cOrder, count)
         result := make([]string, len(versions))
         for i, version := range versions {
@@ -935,17 +895,17 @@ func init() {
     },
     {
       name: "last_node_versions",
-      re:   regexp.MustCompile(`(?i)^last\s+(\d+)\s+node\s+versions?$`),
+      re:   browserslistPattern(`(?i)^last\s+(\d+)\s+node\s+versions?$`),
       selectFn: func(ctx *browserslistContext, node *browserslistQueryNode) ([]string, error) {
-        count := int(jsParseInt(node.matches[0]))
+        count := browserslistCount(node.matches[0])
         return browserslistNameMapper("node", browserslistLastSlice(ctx.data.nodeVersions, count)), nil
       },
     },
     {
       name: "last_browser_versions",
-      re:   regexp.MustCompile(`(?i)^last\s+(\d+)\s+(\w+)\s+versions?$`),
+      re:   browserslistPattern(`(?i)^last\s+(\d+)\s+(\w+)\s+versions?$`),
       selectFn: func(ctx *browserslistContext, node *browserslistQueryNode) ([]string, error) {
-        count := int(jsParseInt(node.matches[0]))
+        count := browserslistCount(node.matches[0])
         data, err := browserslistCheckName(ctx, node.matches[1])
         if err != nil {
           return nil, err
@@ -957,16 +917,12 @@ func init() {
     },
     {
       name: "unreleased_versions",
-      re:   regexp.MustCompile(`(?i)^unreleased\s+versions$`),
+      re:   browserslistPattern(`(?i)^unreleased\s+versions$`),
       selectFn: func(ctx *browserslistContext, node *browserslistQueryNode) ([]string, error) {
         var selected []string
-        for _, name := range ctx.data.agentOrder {
-          data := browserslistByName(ctx, name)
-          if data == nil {
-            continue
-          }
+        for _, data := range ctx.data.agents {
           for _, version := range data.versions {
-            if !browserslistContains(data.released, version) {
+            if !slices.Contains(data.released, version) {
               selected = append(selected, data.name+" "+version)
             }
           }
@@ -976,14 +932,14 @@ func init() {
     },
     {
       name: "unreleased_electron_versions",
-      re:   regexp.MustCompile(`(?i)^unreleased\s+electron\s+versions?$`),
+      re:   browserslistPattern(`(?i)^unreleased\s+electron\s+versions?$`),
       selectFn: func(ctx *browserslistContext, node *browserslistQueryNode) ([]string, error) {
         return nil, nil
       },
     },
     {
       name: "unreleased_browser_versions",
-      re:   regexp.MustCompile(`(?i)^unreleased\s+(\w+)\s+versions?$`),
+      re:   browserslistPattern(`(?i)^unreleased\s+(\w+)\s+versions?$`),
       selectFn: func(ctx *browserslistContext, node *browserslistQueryNode) ([]string, error) {
         data, err := browserslistCheckName(ctx, node.matches[0])
         if err != nil {
@@ -991,7 +947,7 @@ func init() {
         }
         var selected []string
         for _, version := range data.versions {
-          if !browserslistContains(data.released, version) {
+          if !slices.Contains(data.released, version) {
             selected = append(selected, data.name+" "+version)
           }
         }
@@ -1000,7 +956,7 @@ func init() {
     },
     {
       name: "last_years",
-      re:   regexp.MustCompile(`(?i)^last\s+((\d+\.)?\d+)\s+years?$`),
+      re:   browserslistPattern(`(?i)^last\s+((\d+\.)?\d+)\s+years?$`),
       selectFn: func(ctx *browserslistContext, node *browserslistQueryNode) ([]string, error) {
         years := jsParseFloat(node.matches[0])
         nowMs := float64(ctx.opts.now().UnixMilli())
@@ -1009,22 +965,22 @@ func init() {
     },
     {
       name:     "since_y",
-      re:       regexp.MustCompile(`(?i)^since (\d+)$`),
+      re:       browserslistPattern(`(?i)^since (\d+)$`),
       selectFn: browserslistSinceQuery,
     },
     {
       name:     "since_y_m",
-      re:       regexp.MustCompile(`(?i)^since (\d+)-(\d+)$`),
+      re:       browserslistPattern(`(?i)^since (\d+)-(\d+)$`),
       selectFn: browserslistSinceQuery,
     },
     {
       name:     "since_y_m_d",
-      re:       regexp.MustCompile(`(?i)^since (\d+)-(\d+)-(\d+)$`),
+      re:       browserslistPattern(`(?i)^since (\d+)-(\d+)-(\d+)$`),
       selectFn: browserslistSinceQuery,
     },
     {
       name: "baseline",
-      re: regexp.MustCompile(
+      re: browserslistPattern(
         `(?i)^baseline\s+(?:(\d+)|(newly|widely)\s+available(?:\s+on\s+(\d{4}-\d{2}-\d{2}))?)?(\s+with\s+downstream)?(\s+including\s+kaios)?$`),
       selectFn: func(ctx *browserslistContext, node *browserslistQueryNode) ([]string, error) {
         return nil, newBrowserslistError(
@@ -1033,17 +989,17 @@ func init() {
     },
     {
       name:     "popularity",
-      re:       regexp.MustCompile(`^(>=?|<=?)\s*(\d+|\d+\.\d+|\.\d+)%$`),
+      re:       browserslistPattern(`^(>=?|<=?)\s*(\d+|\d+\.\d+|\.\d+)%$`),
       selectFn: browserslistPopularitySelect(false),
     },
     {
       name:     "popularity_in_my_stats",
-      re:       regexp.MustCompile(`^(>=?|<=?)\s*(\d+|\d+\.\d+|\.\d+)%\s+in\s+my\s+stats$`),
+      re:       browserslistPattern(`^(>=?|<=?)\s*(\d+|\d+\.\d+|\.\d+)%\s+in\s+my\s+stats$`),
       selectFn: browserslistPopularitySelect(true),
     },
     {
       name: "popularity_in_config_stats",
-      re:   regexp.MustCompile(`^(>=?|<=?)\s*(\d+|\d+\.\d+|\.\d+)%\s+in\s+(\S+)\s+stats$`),
+      re:   browserslistPattern(`^(>=?|<=?)\s*(\d+|\d+\.\d+|\.\d+)%\s+in\s+(\S+)\s+stats$`),
       selectFn: func(ctx *browserslistContext, node *browserslistQueryNode) ([]string, error) {
         return nil, newBrowserslistError(
           "Package-provided usage statistics are not supported by the ttsc browserslist port")
@@ -1051,7 +1007,7 @@ func init() {
     },
     {
       name: "popularity_in_place",
-      re:   regexp.MustCompile(`^(>=?|<=?)\s*(\d+|\d+\.\d+|\.\d+)%\s+in\s+((alt-)?\w\w)$`),
+      re:   browserslistPattern(`^(>=?|<=?)\s*(\d+|\d+\.\d+|\.\d+)%\s+in\s+((alt-)?\w\w)$`),
       selectFn: func(ctx *browserslistContext, node *browserslistQueryNode) ([]string, error) {
         return nil, newBrowserslistError(
           "Regional usage data is not supported by the ttsc browserslist port")
@@ -1059,21 +1015,21 @@ func init() {
     },
     {
       name: "cover",
-      re:   regexp.MustCompile(`(?i)^cover\s+(\d+|\d+\.\d+|\.\d+)%$`),
+      re:   browserslistPattern(`(?i)^cover\s+(\d+|\d+\.\d+|\.\d+)%$`),
       selectFn: func(ctx *browserslistContext, node *browserslistQueryNode) ([]string, error) {
         return browserslistCoverSelect(ctx, node)
       },
     },
     {
       name: "cover_in",
-      re:   regexp.MustCompile(`(?i)^cover\s+(\d+|\d+\.\d+|\.\d+)%\s+in\s+(my\s+stats|(alt-)?\w\w)$`),
+      re:   browserslistPattern(`(?i)^cover\s+(\d+|\d+\.\d+|\.\d+)%\s+in\s+(my\s+stats|(alt-)?\w\w)$`),
       selectFn: func(ctx *browserslistContext, node *browserslistQueryNode) ([]string, error) {
         return browserslistCoverSelect(ctx, node)
       },
     },
     {
       name: "cover_config",
-      re:   regexp.MustCompile(`(?i)^cover\s+(\d+|\d+\.\d+|\.\d+)%\s+in\s+(\S+)\s+stats$`),
+      re:   browserslistPattern(`(?i)^cover\s+(\d+|\d+\.\d+|\.\d+)%\s+in\s+(\S+)\s+stats$`),
       selectFn: func(ctx *browserslistContext, node *browserslistQueryNode) ([]string, error) {
         return nil, newBrowserslistError(
           "Package-provided usage statistics are not supported by the ttsc browserslist port")
@@ -1081,7 +1037,7 @@ func init() {
     },
     {
       name: "supports",
-      re:   regexp.MustCompile(`^(?:(fully|partially)\s+)?supports\s+([\w-]+)$`),
+      re:   browserslistPattern(`^(?:(fully|partially)\s+)?supports\s+([\w-]+)$`),
       selectFn: func(ctx *browserslistContext, node *browserslistQueryNode) ([]string, error) {
         return nil, newBrowserslistError(
           "`supports` queries are not supported by the ttsc browserslist port")
@@ -1089,7 +1045,7 @@ func init() {
     },
     {
       name: "electron_range",
-      re:   regexp.MustCompile(`(?i)^electron\s+([\d.]+)\s*-\s*([\d.]+)$`),
+      re:   browserslistPattern(`(?i)^electron\s+([\d.]+)\s*-\s*([\d.]+)$`),
       selectFn: func(ctx *browserslistContext, node *browserslistQueryNode) ([]string, error) {
         from := browserslistNormalizeElectron(node.matches[0])
         to := browserslistNormalizeElectron(node.matches[1])
@@ -1112,7 +1068,7 @@ func init() {
     },
     {
       name: "node_range",
-      re:   regexp.MustCompile(`(?i)^node\s+([\d.]+)\s*-\s*([\d.]+)$`),
+      re:   browserslistPattern(`(?i)^node\s+([\d.]+)\s*-\s*([\d.]+)$`),
       selectFn: func(ctx *browserslistContext, node *browserslistQueryNode) ([]string, error) {
         lower := browserslistSemverFilterLoose(">=", node.matches[0])
         upper := browserslistSemverFilterLoose("<=", node.matches[1])
@@ -1127,7 +1083,7 @@ func init() {
     },
     {
       name: "browser_range",
-      re:   regexp.MustCompile(`(?i)^(\w+)\s+([\d.]+)\s*-\s*([\d.]+)$`),
+      re:   browserslistPattern(`(?i)^(\w+)\s+([\d.]+)\s*-\s*([\d.]+)$`),
       selectFn: func(ctx *browserslistContext, node *browserslistQueryNode) ([]string, error) {
         data, err := browserslistCheckName(ctx, node.matches[0])
         if err != nil {
@@ -1155,7 +1111,7 @@ func init() {
     },
     {
       name: "electron_ray",
-      re:   regexp.MustCompile(`(?i)^electron\s*(>=?|<=?)\s*([\d.]+)$`),
+      re:   browserslistPattern(`(?i)^electron\s*(>=?|<=?)\s*([\d.]+)$`),
       selectFn: func(ctx *browserslistContext, node *browserslistQueryNode) ([]string, error) {
         version := browserslistNormalizeElectron(node.matches[1])
         filter := browserslistFloatFilter(node.matches[0], version)
@@ -1170,7 +1126,7 @@ func init() {
     },
     {
       name: "node_ray",
-      re:   regexp.MustCompile(`(?i)^node\s*(>=?|<=?)\s*([\d.]+)$`),
+      re:   browserslistPattern(`(?i)^node\s*(>=?|<=?)\s*([\d.]+)$`),
       selectFn: func(ctx *browserslistContext, node *browserslistQueryNode) ([]string, error) {
         filter := browserslistSemverFilter(node.matches[0], node.matches[1])
         var result []string
@@ -1184,7 +1140,7 @@ func init() {
     },
     {
       name: "browser_ray",
-      re:   regexp.MustCompile(`(?i)^(\w+)\s*(>=?|<=?)\s*([\d.]+|esr)$`),
+      re:   browserslistPattern(`(?i)^(\w+)\s*(>=?|<=?)\s*([\d.]+|esr)$`),
       selectFn: func(ctx *browserslistContext, node *browserslistQueryNode) ([]string, error) {
         version := node.matches[2]
         data, err := browserslistCheckName(ctx, node.matches[0])
@@ -1209,21 +1165,21 @@ func init() {
     },
     {
       name: "firefox_esr",
-      re:   regexp.MustCompile(`(?i)^(firefox|ff|fx)\s+esr$`),
+      re:   browserslistPattern(`(?i)^(firefox|ff|fx)\s+esr$`),
       selectFn: func(ctx *browserslistContext, node *browserslistQueryNode) ([]string, error) {
         return []string{"firefox " + ctx.data.constants.FirefoxEsr}, nil
       },
     },
     {
       name: "opera_mini_all",
-      re:   regexp.MustCompile(`(?i)(operamini|op_mini)\s+all`),
+      re:   browserslistPattern(`(?i)(operamini|op_mini)\s+all`),
       selectFn: func(ctx *browserslistContext, node *browserslistQueryNode) ([]string, error) {
         return []string{"op_mini all"}, nil
       },
     },
     {
       name: "electron_version",
-      re:   regexp.MustCompile(`(?i)^electron\s+([\d.]+)$`),
+      re:   browserslistPattern(`(?i)^electron\s+([\d.]+)$`),
       selectFn: func(ctx *browserslistContext, node *browserslistQueryNode) ([]string, error) {
         version := browserslistNormalizeElectron(node.matches[0])
         chrome, ok := ctx.data.e2c[version]
@@ -1235,22 +1191,22 @@ func init() {
     },
     {
       name:     "node_major_version",
-      re:       regexp.MustCompile(`(?i)^node\s+(\d+)$`),
+      re:       browserslistPattern(`(?i)^node\s+(\d+)$`),
       selectFn: browserslistNodeQuery,
     },
     {
       name:     "node_minor_version",
-      re:       regexp.MustCompile(`(?i)^node\s+(\d+\.\d+)$`),
+      re:       browserslistPattern(`(?i)^node\s+(\d+\.\d+)$`),
       selectFn: browserslistNodeQuery,
     },
     {
       name:     "node_patch_version",
-      re:       regexp.MustCompile(`(?i)^node\s+(\d+\.\d+\.\d+)$`),
+      re:       browserslistPattern(`(?i)^node\s+(\d+\.\d+\.\d+)$`),
       selectFn: browserslistNodeQuery,
     },
     {
       name: "current_node",
-      re:   regexp.MustCompile(`(?i)^current\s+node$`),
+      re:   browserslistPattern(`(?i)^current\s+node$`),
       selectFn: func(ctx *browserslistContext, node *browserslistQueryNode) ([]string, error) {
         return nil, newBrowserslistError(
           "`current node` is not supported by the ttsc browserslist port: the lint host does not run inside Node.js")
@@ -1258,17 +1214,12 @@ func init() {
     },
     {
       name: "maintained_node",
-      re:   regexp.MustCompile(`(?i)^maintained\s+node\s+versions$`),
+      re:   browserslistPattern(`(?i)^maintained\s+node\s+versions$`),
       selectFn: func(ctx *browserslistContext, node *browserslistQueryNode) ([]string, error) {
         now := ctx.opts.now().UnixMilli()
         var queries []string
         for key, schedule := range ctx.data.schedule {
-          start, startErr := browserslistParseScheduleDate(schedule.Start)
-          end, endErr := browserslistParseScheduleDate(schedule.End)
-          if startErr != nil || endErr != nil {
-            continue
-          }
-          if now < end && now > start && browserslistIsEolReleased(ctx, key) {
+          if now < browserslistScheduleDate(schedule.End) && now > browserslistScheduleDate(schedule.Start) && browserslistIsEolReleased(ctx, key) {
             queries = append(queries, "node "+strings.TrimPrefix(key, "v"))
           }
         }
@@ -1277,21 +1228,21 @@ func init() {
     },
     {
       name: "phantomjs_1_9",
-      re:   regexp.MustCompile(`(?i)^phantomjs\s+1.9$`),
+      re:   browserslistPattern(`(?i)^phantomjs\s+1.9$`),
       selectFn: func(ctx *browserslistContext, node *browserslistQueryNode) ([]string, error) {
         return []string{"safari 5"}, nil
       },
     },
     {
       name: "phantomjs_2_1",
-      re:   regexp.MustCompile(`(?i)^phantomjs\s+2.1$`),
+      re:   browserslistPattern(`(?i)^phantomjs\s+2.1$`),
       selectFn: func(ctx *browserslistContext, node *browserslistQueryNode) ([]string, error) {
         return []string{"safari 6"}, nil
       },
     },
     {
       name: "browser_version",
-      re:   regexp.MustCompile(`(?i)^(\w+)\s+(tp|[\d.]+)$`),
+      re:   browserslistPattern(`(?i)^(\w+)\s+(tp|[\d.]+)$`),
       selectFn: func(ctx *browserslistContext, node *browserslistQueryNode) ([]string, error) {
         version := node.matches[1]
         if strings.EqualFold(version, "tp") {
@@ -1322,14 +1273,14 @@ func init() {
     },
     {
       name: "browserslist_config",
-      re:   regexp.MustCompile(`(?i)^browserslist config$`),
+      re:   browserslistPattern(`(?i)^browserslist config$`),
       selectFn: func(ctx *browserslistContext, node *browserslistQueryNode) ([]string, error) {
         return browserslistResolve(nil, false, ctx.opts)
       },
     },
     {
       name: "extends",
-      re:   regexp.MustCompile(`(?i)^extends (.+)$`),
+      re:   browserslistPattern(`(?i)^extends (.+)$`),
       selectFn: func(ctx *browserslistContext, node *browserslistQueryNode) ([]string, error) {
         return nil, newBrowserslistError(
           "`extends` queries are not supported by the ttsc browserslist port: shareable configs are JavaScript modules")
@@ -1337,7 +1288,7 @@ func init() {
     },
     {
       name: "defaults",
-      re:   regexp.MustCompile(`(?i)^defaults$`),
+      re:   browserslistPattern(`(?i)^defaults$`),
       selectFn: func(ctx *browserslistContext, node *browserslistQueryNode) ([]string, error) {
         return browserslistResolveNodes(
           browserslistParseQueries(ctx.data.constants.Defaults), ctx)
@@ -1345,7 +1296,7 @@ func init() {
     },
     {
       name: "dead",
-      re:   regexp.MustCompile(`(?i)^dead$`),
+      re:   browserslistPattern(`(?i)^dead$`),
       selectFn: func(ctx *browserslistContext, node *browserslistQueryNode) ([]string, error) {
         return browserslistResolveNodes(
           browserslistParseQueries(ctx.data.constants.Dead), ctx)
@@ -1353,7 +1304,7 @@ func init() {
     },
     {
       name: "unknown",
-      re:   regexp.MustCompile(`(?i)^(\w+)$`),
+      re:   browserslistPattern(`(?i)^(\w+)$`),
       selectFn: func(ctx *browserslistContext, node *browserslistQueryNode) ([]string, error) {
         return nil, browserslistUnknownQueryError(ctx, node)
       },
@@ -1361,25 +1312,13 @@ func init() {
   }
 }
 
+// browserslistLastSlice mirrors list.slice(-count), which keeps the whole list
+// for a count of zero.
 func browserslistLastSlice(list []string, count int) []string {
-  if count >= len(list) {
-    return list
-  }
-  if count <= 0 {
-    // JS slice(-0) returns the whole array; negative counts cannot occur
-    // because the capture is \d+.
+  if count == 0 || count >= len(list) {
     return list
   }
   return list[len(list)-count:]
-}
-
-func browserslistContains(list []string, item string) bool {
-  for _, candidate := range list {
-    if candidate == item {
-      return true
-    }
-  }
-  return false
 }
 
 var browserslistDigitOrDotPattern = regexp.MustCompile(`[\d.]+`)
@@ -1388,12 +1327,11 @@ func browserslistHasDigitOrDot(version string) bool {
   return browserslistDigitOrDotPattern.MatchString(version)
 }
 
-func browserslistParseScheduleDate(value string) (int64, error) {
-  parsed, err := time.Parse("2006-01-02", value)
-  if err != nil {
-    return 0, err
-  }
-  return parsed.UnixMilli(), nil
+// browserslistScheduleDate mirrors Date.parse for a date of the release schedule,
+// whose generator writes no other text.
+func browserslistScheduleDate(value string) int64 {
+  parsed, _ := time.Parse(time.DateOnly, value)
+  return parsed.UnixMilli()
 }
 
 func browserslistIsEolReleased(ctx *browserslistContext, name string) bool {

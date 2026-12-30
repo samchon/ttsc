@@ -1,0 +1,161 @@
+{
+  "answers": {
+    "//server/team/work/a.ts": "\\\\server\\team\\work\\a.ts",
+    "C:\\": "C:\\",
+    "C:\\links": "C:\\links",
+    "C:\\links\\a.ts": "\\\\server\\team\\work\\b.ts",
+    "C:\\links\\drive": "D:\\project",
+    "C:\\links\\share": "\\\\server\\team\\work",
+    "C:\\links\\share\\a.ts": "\\\\server\\team\\work\\a.ts",
+    "C:\\project": "C:\\project",
+    "X:\\closed\\a.ts": "\\\\server\\team\\closed\\a.ts",
+    "Y:\\": "\\\\SERVER\\Team\\",
+    "Y:\\work\\a.ts": "\\\\server\\team\\work\\a.ts",
+    "Z:/project/linked": "\\\\server\\team\\work\\store\\item",
+    "Z:\\": "\\\\server\\team\\work",
+    "Z:\\project": "\\\\server\\team\\work\\project",
+    "Z:\\project\\linked": "\\\\server\\team\\work\\store\\item",
+    "Z:\\project\\linked\\a.ts": "\\\\server\\team\\work\\store\\item\\a.ts",
+    "Z:\\project\\local": "D:\\project",
+    "Z:\\project\\outside": "\\\\server\\team\\workshop",
+    "Z:\\project\\outside\\a.ts": "\\\\server\\team\\workshop\\a.ts",
+    "\\\\?\\C:\\project": "C:\\project",
+    "\\\\?\\UNC\\server\\team\\work": "\\\\server\\team\\work",
+    "\\\\?\\Z:\\project": "\\\\server\\team\\work\\project",
+    "\\\\server\\team\\work\\a.ts": "\\\\server\\team\\work\\a.ts",
+    "z:/project/../store": "\\\\server\\team\\work\\store",
+    "z:\\PROJECT": "\\\\server\\team\\work\\project"
+  },
+  "cases": [
+    {
+      "name": "a local folder",
+      "path": "C:\\project",
+      "expected": "C:\\project",
+      "asked": ["C:\\project"]
+    },
+    {
+      "name": "an extended path of a local folder",
+      "path": "\\\\?\\C:\\project",
+      "expected": "C:\\project",
+      "asked": ["\\\\?\\C:\\project"]
+    },
+    {
+      "name": "a link to another drive",
+      "path": "C:\\links\\drive",
+      "expected": "D:\\project",
+      "asked": ["C:\\links\\drive"]
+    },
+    {
+      "name": "a mapped drive",
+      "path": "Z:\\",
+      "expected": "Z:\\",
+      "asked": ["Z:\\", "Z:\\"]
+    },
+    {
+      "name": "a folder on it",
+      "path": "Z:\\project",
+      "expected": "Z:\\project",
+      "asked": ["Z:\\project", "Z:\\"]
+    },
+    {
+      "name": "another letter case",
+      "path": "z:\\PROJECT",
+      "expected": "Z:\\project",
+      "asked": ["z:\\PROJECT", "Z:\\"]
+    },
+    {
+      "name": "an extended path",
+      "path": "\\\\?\\Z:\\project",
+      "expected": "Z:\\project",
+      "asked": ["\\\\?\\Z:\\project", "Z:\\"]
+    },
+    {
+      "name": "a link within the drive",
+      "path": "Z:\\project\\linked",
+      "expected": "Z:\\store\\item",
+      "asked": ["Z:\\project\\linked", "Z:\\"]
+    },
+    {
+      "name": "a file below that link",
+      "path": "Z:\\project\\linked\\a.ts",
+      "expected": "Z:\\store\\item\\a.ts",
+      "asked": ["Z:\\project\\linked\\a.ts", "Z:\\"]
+    },
+    {
+      "name": "slashes",
+      "path": "Z:/project/linked",
+      "expected": "Z:\\store\\item",
+      "asked": ["Z:/project/linked", "Z:\\"]
+    },
+    {
+      "name": "a step upward",
+      "path": "z:/project/../store",
+      "expected": "Z:\\store",
+      "asked": ["z:/project/../store", "Z:\\"]
+    },
+    {
+      "name": "a link that leaves the drive for a folder whose name begins like the mapped one",
+      "path": "Z:\\project\\outside\\a.ts",
+      "expected": "Z:\\project\\outside\\a.ts",
+      "asked": [
+        "Z:\\project\\outside\\a.ts",
+        "Z:\\",
+        "Z:\\project",
+        "Z:\\project\\outside"
+      ]
+    },
+    {
+      "name": "a link to a local folder",
+      "path": "Z:\\project\\local",
+      "expected": "D:\\project",
+      "asked": ["Z:\\project\\local"]
+    },
+    {
+      "name": "a share answered in another case",
+      "path": "Y:\\work\\a.ts",
+      "expected": "Y:\\work\\a.ts",
+      "asked": ["Y:\\work\\a.ts", "Y:\\"]
+    },
+    {
+      "name": "folders closed to the user",
+      "path": "X:\\closed\\a.ts",
+      "expected": "X:\\closed\\a.ts",
+      "asked": ["X:\\closed\\a.ts", "X:\\", "X:\\closed"]
+    },
+    {
+      "name": "a local link to a share",
+      "path": "C:\\links\\share\\a.ts",
+      "expected": "C:\\links\\share\\a.ts",
+      "asked": [
+        "C:\\links\\share\\a.ts",
+        "C:\\",
+        "C:\\links",
+        "C:\\links\\share"
+      ]
+    },
+    {
+      "name": "a file that itself links to a share",
+      "path": "C:\\links\\a.ts",
+      "expected": "C:\\links\\a.ts",
+      "asked": ["C:\\links\\a.ts", "C:\\", "C:\\links"]
+    },
+    {
+      "name": "the share itself",
+      "path": "\\\\server\\team\\work\\a.ts",
+      "expected": "\\\\server\\team\\work\\a.ts",
+      "asked": ["\\\\server\\team\\work\\a.ts"]
+    },
+    {
+      "name": "the share in slashes",
+      "path": "//server/team/work/a.ts",
+      "expected": "\\\\server\\team\\work\\a.ts",
+      "asked": ["//server/team/work/a.ts"]
+    },
+    {
+      "name": "the extended share",
+      "path": "\\\\?\\UNC\\server\\team\\work",
+      "expected": "\\\\server\\team\\work",
+      "asked": ["\\\\?\\UNC\\server\\team\\work"]
+    }
+  ]
+}

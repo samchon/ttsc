@@ -21,7 +21,8 @@ const PROJECT_MEMBERSHIP_INPUTS = new WeakMap<
  * had, and a watching host never re-ran the modules whose generated code it
  * changes. This input carries that membership to the host: its path is the
  * project root, and its evidence is the walk's digest, every directory the walk
- * entered, and the policy it applied.
+ * entered, and the policy it applied. For an error that the project overtook it
+ * is the walk before the compile (`TtscOvertakenState`).
  *
  * Built once per recorded directory list, so every module of a generation hands
  * the host the same object.
@@ -38,7 +39,8 @@ const PROJECT_MEMBERSHIP_INPUTS = new WeakMap<
 export function projectMembershipInput(
   cached: TtscCachedProjectTransform,
 ): TtscWatchInput | undefined {
-  const directories = cached.projectDirectories;
+  const directories =
+    cached.overtaken?.projectDirectories ?? cached.projectDirectories;
   if (directories === undefined) return undefined;
   const memo = PROJECT_MEMBERSHIP_INPUTS.get(cached);
   if (memo !== undefined && memo.directories === directories) {

@@ -1,11 +1,15 @@
 package driver
 
 import (
+  "fmt"
   "os"
   "path/filepath"
+  "slices"
+  "strings"
 
   "github.com/microsoft/typescript-go/shim/tspath"
   "github.com/microsoft/typescript-go/shim/vfs/osvfs"
+  "github.com/samchon/ttsc/packages/ttsc/driver/configevaluations"
 )
 
 // ConfigDiscovery is the result of one upward config-file search: what it
@@ -151,7 +155,7 @@ func ReportRejectedConfigCandidates(candidates []ConfigCandidate, hashReporter, 
     var hash *string
     var realpath *string
     if candidate.Directory {
-      digest := observedDirectoryDigest
+      digest := configevaluations.DirectoryDigest
       hash = &digest
       if resolved, err := filepath.Abs(candidate.Path); err == nil {
         // Abs and Clean preserve aliases (Windows 8.3 names, symlinks, and
@@ -200,4 +204,95 @@ func ReportRejectedConfigCandidates(candidates []ConfigCandidate, hashReporter, 
       realpathReporter(candidate.Path, realpath)
     }
   }
+}
+
+// ValidatePluginEntryKeys rejects any tsconfig plugin-entry key in config that
+// is not present in allowed. When multiple unsupported keys exist, it always
+// reports the lexicographically smallest key so error output never depends on
+// Go map iteration order. Optional guidance is appended after a semicolon.
+//
+// @evidence contracts/common.md#principled-implementation Scanning all entry keys and selecting the lexicographically smallest unsupported key guarantees deterministic diagnostics independent of Go map iteration order.
+// @evidence contracts/common.md#clear-and-simple-design One shared helper owns tsconfig plugin-entry key validation while each plugin supplies its own pluginName, allowed key list and guidance text.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts Allowed keys and error guidance are caller policy with no hardcoded plugin names or special-cased keys.
+// @evidence contracts/common.md#meaningful-documentation Native prose explains deterministic key selection and optional guidance formatting under documentation-skill guidance.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation Key validation inspects in-memory strings with no filesystem, path or process boundary.
+// @evidence contracts/performance.md#efficient-algorithms A single pass over config checks membership in allowed without allocating a sorted key slice; cost is O(len(config) x len(allowed)) with zero heap allocations on valid entries.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work Validation inspects one caller-owned config map with no shared state or cache.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources No handles or state are retained beyond the returned error.
+func ValidatePluginEntryKeys(pluginName string, config map[string]any, allowed []string, guidance string) error {
+  unsupported := ""
+  found := false
+  for key := range config {
+    if slices.Contains(allowed, key) {
+      continue
+    }
+    if !found || key < unsupported {
+      unsupported = key
+      found = true
+    }
+  }
+  if !found {
+    return nil
+  }
+  if guidance == "" {
+    return fmt.Errorf("%s: tsconfig plugin entry contains unsupported key %q", pluginName, unsupported)
+  }
+  return fmt.Errorf("%s: tsconfig plugin entry contains unsupported key %q; %s", pluginName, unsupported, guidance)
+}
+
+// DiscoverSingleConfigFile walks upward from base via DiscoverConfigFile and
+// enforces single-match semantics: returning the sole match, an empty string
+// when no file matched up to the root, or an ambiguity error listing every
+// matching filename in the caller's names order. Rejected candidates are always
+// returned—including on ambiguity or miss—so callers can report them as host
+// inputs. Optional kind labels the config type in the ambiguity message (for
+// example "banner" or "strip").
+//
+// @evidence contracts/common.md#principled-implementation Delegates upward discovery to DiscoverConfigFile so ambiguity detection and rejected-candidate collection follow one rule across plugins.
+// @evidence contracts/common.md#clear-and-simple-design Returns the single match, rejected candidates and ambiguity error together without hiding probes behind an error path.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts Match ordering comes directly from caller-supplied names with no hardcoded plugin filenames or fallback guess.
+// @evidence contracts/common.md#meaningful-documentation Native prose states single-match, miss, ambiguity and always-returned probe contracts following documentation-skill guidance.
+// @evidence contracts/portability.md#os-neutral-implementation Delegates native upward traversal and statting to DiscoverConfigFile and formats basenames via filepath.Base without platform separator literals.
+// @evidence contracts/performance.md#efficient-algorithms Performs one DiscoverConfigFile walk plus one O(matches) basename slice only when the stopping directory is ambiguous.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work Delegates to DiscoverConfigFile and owns no cross-search cache.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Transfers candidate slices and path strings to the caller and retains no handles or history.
+func DiscoverSingleConfigFile(pluginName, kind, base string, names []string) (string, []ConfigCandidate, error) {
+  discovery := DiscoverConfigFile(base, names)
+  if len(discovery.Matches) > 1 {
+    matchedNames := make([]string, len(discovery.Matches))
+    for i, match := range discovery.Matches {
+      matchedNames[i] = filepath.Base(match)
+    }
+    label := "config files"
+    if kind != "" {
+      label = kind + " config files"
+    }
+    return "", discovery.Probed, fmt.Errorf(
+      "%s: multiple %s found in %s (%s); set \"configFile\" explicitly in the tsconfig plugin entry",
+      pluginName, label, discovery.Directory, strings.Join(matchedNames, ", "),
+    )
+  }
+  if len(discovery.Matches) == 1 {
+    return discovery.Matches[0], discovery.Probed, nil
+  }
+  return "", discovery.Probed, nil
+}
+
+// ResolvePluginConfigPath resolves a plugin entry's explicit configFile path.
+// Absolute paths are returned unchanged; relative paths are joined against
+// PluginConfigBaseDir(cwd, tsconfigPath).
+//
+// @evidence contracts/common.md#principled-implementation Preserves explicit absolute paths and anchors relative paths at the single PluginConfigBaseDir owner so generated temp tsconfigs do not misresolve relative entries.
+// @evidence contracts/common.md#clear-and-simple-design One helper unifies absolute-versus-relative configFile resolution across native plugins.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts Uses native filepath.IsAbs and PluginConfigBaseDir without OS heuristics or hardcoded layouts.
+// @evidence contracts/common.md#meaningful-documentation Native prose documents absolute pass-through and relative anchor precedence.
+// @evidence contracts/portability.md#os-neutral-implementation Native filepath.IsAbs and filepath.Join preserve Windows drive/UNC and POSIX absolute paths without separator literals.
+// @evidence contracts/performance.md#efficient-algorithms Absolute paths return immediately; relative paths invoke PluginConfigBaseDir and one filepath.Join without filesystem IO.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work Performs lexical path joining with no shared state or cache.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Returns the resolved path string to the caller and retains no resources.
+func ResolvePluginConfigPath(configPath, cwd, tsconfigPath string) string {
+  if filepath.IsAbs(configPath) {
+    return configPath
+  }
+  return filepath.Join(PluginConfigBaseDir(cwd, tsconfigPath), configPath)
 }

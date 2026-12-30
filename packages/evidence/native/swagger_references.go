@@ -2,6 +2,7 @@ package evidence
 
 import (
   "encoding/json"
+  "io"
   "net/url"
   "os"
   "path/filepath"
@@ -45,8 +46,8 @@ func referredSwaggerInputs(root string, config graphConfig) []rule.ProjectInput 
   for len(pending) != 0 {
     document := pending[0]
     pending = pending[1:]
-    content, err := os.ReadFile(document)
-    if err != nil || len(content) > swaggerDocumentLimit {
+    content, ok := readBoundedRegularFile(document, swaggerDocumentLimit)
+    if !ok {
       continue
     }
     for _, location := range swaggerReferredFiles(filepath.Dir(document), string(content)) {
@@ -62,6 +63,26 @@ func referredSwaggerInputs(root string, config graphConfig) []rule.ProjectInput 
     }
   }
   return inputs
+}
+
+// readBoundedRegularFile reads a regular file only while its size stays within
+// limit, checking file mode and size before allocating and bounding the read
+// itself against concurrent growth.
+func readBoundedRegularFile(path string, limit int64) ([]byte, bool) {
+  file, err := os.Open(path)
+  if err != nil {
+    return nil, false
+  }
+  defer func() { _ = file.Close() }()
+  info, err := file.Stat()
+  if err != nil || !info.Mode().IsRegular() || info.Size() > limit {
+    return nil, false
+  }
+  content, err := io.ReadAll(io.LimitReader(file, limit+1))
+  if err != nil || int64(len(content)) > limit {
+    return nil, false
+  }
+  return content, true
 }
 
 // swaggerReferredFiles lists the local files a document's text refers to,

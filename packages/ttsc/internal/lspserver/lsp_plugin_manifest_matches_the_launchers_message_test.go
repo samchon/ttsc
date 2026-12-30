@@ -4,7 +4,7 @@ import (
   "path/filepath"
   "testing"
 
-  "github.com/samchon/ttsc/packages/ttsc/internal/wirefixture"
+  "github.com/samchon/ttsc/packages/ttsc/driver/wirefixture"
 )
 
 // TestLSPPluginManifestMatchesTheLaunchersMessage verifies the host reads every

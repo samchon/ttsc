@@ -1,4 +1,4 @@
-import { HeldTerminationSignals } from "./HeldTerminationSignals";
+import { HeldTerminationSignals } from "../system/process/HeldTerminationSignals";
 
 /**
  * The pauses of one wait for a directory lock, which grow from one millisecond
@@ -24,10 +24,10 @@ import { HeldTerminationSignals } from "./HeldTerminationSignals";
  * @evidence contracts/portability.md#os-neutral-implementation The shared blocking wait behaves alike on every platform; a coarser system timer only lengthens a pause.
  * @evidence contracts/performance.md#efficient-algorithms A lock held for d milliseconds is asked about log2(d) times up to 50 milliseconds and once every 50 after that.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each wait starts with its own shortest pause.
- * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The closure holds one number and one four-byte cell.
+ * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The closure holds one number.
  */
 export function createLockPause(
-  sleep: (milliseconds: number) => void = blockingSleep(),
+  sleep: (milliseconds: number) => void = HeldTerminationSignals.sleep,
 ): (limit?: number) => void {
   let next = 1;
   return (limit = LONGEST_MS) => {
@@ -38,9 +38,3 @@ export function createLockPause(
 
 /** The longest time between two looks at a lock, in milliseconds. */
 const LONGEST_MS = 50;
-
-function blockingSleep(): (milliseconds: number) => void {
-  const cell = new Int32Array(new SharedArrayBuffer(4));
-  return (milliseconds) =>
-    void HeldTerminationSignals.wait(cell, 0, 0, milliseconds);
-}

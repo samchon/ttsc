@@ -13,11 +13,10 @@ import (
   "github.com/samchon/ttsc/packages/ttsc/test/contentmapper"
 )
 
-// TestLoadProgramRunsContentMappersUnderRunExternalCode verifies that on the
-// TypeScript 7.1 target a driver Program reads a content-mapped file through
-// the project's content mapper when `--runExternalCode` is forwarded, keeps
-// that mapper across a resident session's edit of the mapped file, and stops
-// it on Close.
+// TestLoadProgramRunsContentMappersUnderRunExternalCode verifies that a driver
+// Program reads a content-mapped file through the project's content mapper when
+// `--runExternalCode` is forwarded, keeps that mapper across a resident
+// session's edit of the mapped file, and stops it on Close.
 //
 // The mapper speaks the compiler's mapper protocol inside the test process; the
 // end-to-end suite runs a mapper as the process a project declares.
@@ -38,8 +37,8 @@ import (
 // @evidence contracts/testing.md#execution-ownership The owning driver unit loads in-process Programs over a private temporary project and answers for its own mapper; it closes every Program and Session it opens.
 func TestLoadProgramRunsContentMappersUnderRunExternalCode(t *testing.T) {
   runAlone(t)
-  root := writeContentMapperProject(t)
-  log := serveContentMapper()
+  root := contentmapper.WriteProject(t)
+  log := contentmapper.ServeColumn()
   options := driver.LoadProgramOptions{ForceEmit: true, TsgoArgs: []string{"--runExternalCode"}, StartContentMapper: log.Start}
 
   program, diags, err := driver.LoadProgram(root, "tsconfig.json", options)

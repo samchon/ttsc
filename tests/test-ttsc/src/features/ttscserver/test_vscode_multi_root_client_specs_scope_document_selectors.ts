@@ -28,7 +28,6 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * @evidence contracts/testing.md#execution-ownership Unit test discovered once under src/features/ttscserver; it calls the pure resolution helpers over files written to a TestProject.tmpdir, with a fake RelativePattern class, and starts no VS Code extension host, language client or child process.
  */
 export function test_vscode_multi_root_client_specs_scope_document_selectors() {
-  const repo = TestProject.WORKSPACE_ROOT;
   const workspace = TestProject.tmpdir("vscode-multi-root-");
   const left = path.join(workspace, "pkg[one]");
   const right = path.join(workspace, "right");

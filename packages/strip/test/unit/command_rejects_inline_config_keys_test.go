@@ -73,4 +73,17 @@ func TestCommandRejectsInlineConfigKeys(t *testing.T) {
       t.Fatalf("key %q: error %q does not mention strip.config", key, stderr)
     }
   }
+
+  // Multiple unsupported keys must report the lexicographically smallest key
+  // deterministically rather than depending on Go map iteration order.
+  for range 20 {
+    _, err := stripLoadStripConfigMap(
+      map[string]any{"transform": "@ttsc/strip", "zebra": 1, "alpha": 2, "middle": 3},
+      root,
+      filepath.Join(root, "tsconfig.json"),
+    )
+    if err == nil || !strings.Contains(err.Error(), `unsupported key "alpha"`) {
+      t.Fatalf("multi-key rejection must deterministically report alpha, got %v", err)
+    }
+  }
 }

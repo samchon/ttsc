@@ -1,4 +1,6 @@
+import { GenerationAuthority } from "../cache/GenerationAuthority";
 import type { TtscCachedProjectTransform } from "../cache/TtscCachedProjectTransform";
+import { GenerationTrackers } from "../tracker/GenerationTrackers";
 import type { TtscGenerationProof } from "./TtscGenerationProof";
 import { matchesCachedExternalInputs } from "./matchesCachedExternalInputs";
 import { matchesExternalInputRealpaths } from "./matchesExternalInputRealpaths";
@@ -61,7 +63,7 @@ export function matchesCompleteInputSnapshot(
 ): boolean {
   if (!nativeInputPredicatesHold(cached, proof)) return false;
   if (
-    cached.projectSnapshotComplete !== true ||
+    !GenerationAuthority.isReusable(cached) ||
     cached.projectDirectories === undefined
   ) {
     return false;
@@ -74,11 +76,7 @@ export function matchesCompleteInputSnapshot(
   // than the narrow path it stands in for. A plugin's source is proven by its
   // state here too, since no walk reads it (samchon/ttsc#1487).
   const hostValidation = cached.hostInputValidation;
-  const gap = [
-    cached.projectMutationTracker,
-    cached.hostInputMutationTracker,
-    cached.candidateMutationTracker,
-  ].some((tracker) => tracker?.unverified === true);
+  const gap = GenerationTrackers.hasUnverified(cached);
   const reading =
     gap && proof !== undefined ? { ...proof, frontier: undefined } : proof;
   if (
@@ -137,13 +135,7 @@ export function matchesCompleteInputSnapshot(
   // Recorded inputs were proven by replay or qualified metadata, closing the
   // current notification gap. Failed flags and recorded changes remain for
   // later notification admission to judge (samchon/ttsc#1425).
-  for (const tracker of [
-    cached.projectMutationTracker,
-    cached.hostInputMutationTracker,
-    cached.candidateMutationTracker,
-  ]) {
-    if (tracker !== undefined) tracker.unverified = false;
-  }
+  GenerationTrackers.clearUnverified(cached);
   // A tracker's silence says nothing for another member of the round.
   if (proof?.frontier !== undefined && !heard) proof.frontier.snapshot = true;
   return true;

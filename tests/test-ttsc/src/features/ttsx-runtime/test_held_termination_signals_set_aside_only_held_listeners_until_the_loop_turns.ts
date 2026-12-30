@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 
-import { HeldTerminationSignals } from "../../../../../packages/ttsc/src/internal/HeldTerminationSignals";
+import { HeldTerminationSignals } from "../../../../../packages/ttsc/src/system/process/HeldTerminationSignals";
 
 /**
  * Verifies a blocking wait sets aside exactly the held termination listeners,

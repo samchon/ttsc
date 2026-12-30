@@ -6,10 +6,13 @@ import (
   "os"
   "path/filepath"
   "reflect"
+  "slices"
   "testing"
 
   shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/inputledger"
 )
 
 // TestEmitProvenanceNamesOnlyProvenOwners verifies which outputs a build
@@ -47,12 +50,19 @@ func TestEmitProvenanceNamesOnlyProvenOwners(t *testing.T) {
     t.Fatalf("load: %v %v", diagnostics, err)
   }
   defer program.Close()
-  observer := program.inputObserver
-  observer.mergeObservation(observer.observationKey(root+"/src/changed.ts"), observedInput{proof: TransformInputObservation{ReadFile: &TransformInputReadObservation{OK: true, Hash: "another text"}}})
-  delete(observer.observations, observer.observationKey(root+"/src/lost.ts"))
-  delete(observer.observations, observer.observationKey(root+"/src/half.tsx"))
-
   native := func(name string) string { return filepath.FromSlash(root + "/" + name) }
+  // The compiler reads one source again with another text, and two sources are
+  // left out of what its ledger holds.
+  loaded, replay := program.inputObserver, inputledger.New(residentDisk(root))
+  write("src/changed.ts", "export const changed = 1;\n")
+  replay.ReadFile(shimtspath.RootedFilePathFromAbsolute(root + "/src/changed.ts"))
+  loaded.Merge(replay)
+  observer := inputledger.New(loaded.FS)
+  observer.Adopt(slices.DeleteFunc(loaded.Paths(), func(path string) bool {
+    return path == native("src/lost.ts") || path == native("src/half.tsx")
+  }), loaded)
+  program.inputObserver = observer
+
   refused := errors.New("refused")
   record := func() map[string][]string {
     t.Helper()

@@ -2,7 +2,6 @@ package sourceprocess
 
 import (
   "errors"
-  "fmt"
   "os"
   "time"
 )
@@ -212,9 +211,7 @@ func ownJob(job jobBoundary, cancel <-chan struct{}, deadline <-chan time.Time) 
     }
     value.Cleanup.DirectChildJoined = waitErr == nil
   } else if !noTarget {
-    if targetErr == nil {
-      targetErr = fmt.Errorf("original target join authority is unavailable")
-    }
+    // Without a target the last enrollment said why.
     value = cleanupFailure(value, "EPROCESS", targetErr)
   }
   for {

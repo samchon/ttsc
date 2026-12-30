@@ -5,8 +5,14 @@ import (
   "testing"
 )
 
-// TestCommandCheckNoParamReassignHonorsPropsConfig protects option transport
-// through parsed JSON, Program/checker construction, rendering and exit code.
+// TestCommandCheckNoParamReassignHonorsPropsConfig verifies the options of a
+// rule reach it from the config file of a checked project.
+//
+// The defaults of the rule judge no property, so a lost option would silence it.
+//
+//  1. Turn `props` on and exempt one parameter in the config.
+//  2. Write to a property of both parameters, and to a local name.
+//  3. Require one finding, exit code two and no other message of the rule.
 //
 // @evidence contracts/testing.md#behavioral-verification The actual in-process check operation returns code two with one value-property diagnostic, no stdout and no ignored-parameter diagnostic.
 // @evidence contracts/testing.md#independent-expectations The authored JSON enables props and exempts only ignored; the exact value-property message independently specifies the expected transported behavior.

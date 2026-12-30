@@ -101,7 +101,7 @@ func (n *solidReactiveNames) collectResult(call *shimast.Node) {
     if len(arguments) < 2 {
       return
     }
-    if row := stripParens(arguments[1]); solidIsFunction(row) {
+    if row := stripParens(arguments[1]); isPlainFunction(row) {
       place := 0
       if exported == "mapArray" {
         place = 1
@@ -118,7 +118,7 @@ func (n *solidReactiveNames) collectRow(container *shimast.Node) {
     return
   }
   row := stripParens(container.Expression())
-  if !solidIsFunction(row) {
+  if !isPlainFunction(row) {
     return
   }
   opening := container.Parent.AsJsxElement().OpeningElement
@@ -142,7 +142,7 @@ func (n *solidReactiveNames) collectRow(container *shimast.Node) {
 // With a function for the key both can change in one row.
 func solidForSignals(opening *shimast.Node) (item, index bool) {
   for _, attribute := range opening.Attributes().Properties() {
-    if attribute.Kind != shimast.KindJsxAttribute || solidJSXAttrName(attribute) != "keyed" {
+    if attribute.Kind != shimast.KindJsxAttribute || jsxAttrName(attribute.Name()) != "keyed" {
       continue
     }
     keyed := attribute.AsJsxAttribute().Initializer
@@ -237,7 +237,7 @@ func (n *solidReactiveNames) addAccessor(name *shimast.Node) {
 
 // bindingOf returns the declaration behind a name, or nil for another node and
 // for a name that the file does not declare.
-func (n *solidReactiveNames) bindingOf(node *shimast.Node) *shadowBinding {
+func (n *solidReactiveNames) bindingOf(node *shimast.Node) *lexicalBinding {
   if identifierText(node) == "" {
     return nil
   }
@@ -275,7 +275,7 @@ func (n *solidReactiveNames) trackedArguments(call *shimast.Node) []*shimast.Nod
   case "createResource":
     // The first argument is a source only before a fetcher, and is one itself
     // otherwise.
-    if len(arguments) > 1 && solidIsFunction(tracedValue(n.ctx, arguments[1])) {
+    if len(arguments) > 1 && isPlainFunction(tracedValue(n.ctx, arguments[1])) {
       return arguments[:1]
     }
   case "merge", "mergeProps":
@@ -301,7 +301,7 @@ func (n *solidReactiveNames) rendersUncalled(container *shimast.Node) bool {
   }
   attribute := container.Parent
   return attribute.Kind == shimast.KindJsxAttribute && solidAttrOnDOM(attribute) &&
-    !strings.HasPrefix(solidJSXAttrName(attribute), "on")
+    !strings.HasPrefix(jsxAttrName(attribute.Name()), "on")
 }
 
 // destructuresUntracked reports whether target is a pattern that takes props or a
@@ -335,7 +335,7 @@ func (n *solidReactiveNames) destructuresUntracked(target, source *shimast.Node)
 // isProps reports whether a binding is the props of a component: the only
 // parameter of a function, with props in its name, or with any name where the
 // function renders JSX and has the name of a component.
-func (n *solidReactiveNames) isProps(binding *shadowBinding) bool {
+func (n *solidReactiveNames) isProps(binding *lexicalBinding) bool {
   if binding.declaration.Kind != shimast.KindParameter {
     return false
   }
@@ -353,7 +353,7 @@ func (n *solidReactiveNames) isProps(binding *shadowBinding) bool {
     return true
   }
   component := solidFunctionName(fn)
-  return component != "" && !solidIsDOMTag(component) && n.rendering[fn]
+  return component != "" && !isDOMTagName(component) && n.rendering[fn]
 }
 
 // scopeOf returns the function whose run evaluates node, or nil for the file.
@@ -407,7 +407,7 @@ var solidArrayMethods = map[string]bool{
 func (s *solidState) reportReactivity(ctx *Context) {
   names := s.reactiveNames(ctx)
   reportAsync := func(node *shimast.Node) {
-    if solidIsAsyncFunction(stripParens(node)) {
+    if isAsyncFunction(stripParens(node)) {
       ctx.Report(node, "Solid tracks this function only until it first waits; it should not be async.")
     }
   }

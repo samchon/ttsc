@@ -8,8 +8,10 @@
  * probably being written, and a build would read a tree nobody saved. The batch
  * then waits in steps of 20 ms until one brings nothing (samchon/ttsc#3443).
  *
- * The first change starts a 500 ms limit (samchon/ttsc#2117). Time spent in the
- * running build counts toward it. Timer and worker delivery can run late.
+ * The first change starts a 1000 ms limit, so a tool that never pauses gets its
+ * build (samchon/ttsc#2117). A shorter limit cut long bursts in two
+ * (samchon/ttsc#4054). Time spent in the running build counts toward it. Timer
+ * and worker delivery can run late.
  *
  * The owner calls `hear` for changes while the timer or delivery is pending. It
  * calls `complete` after delivery and `close` on shutdown.
@@ -152,4 +154,4 @@ const BATCH_MS = 60;
 const STEP_MS = 20;
 
 /** Total wait allowed from the first change, including the initial delay. */
-const LIMIT_MS = 500;
+const LIMIT_MS = 1000;

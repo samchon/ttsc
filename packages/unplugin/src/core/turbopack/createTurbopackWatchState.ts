@@ -1,10 +1,16 @@
 import path from "node:path";
+import { createCaseSensitivityObservations } from "ttsc/path-identity";
 
 import type { HostWatchBridge } from "../bridge/HostWatchBridge";
 import { openHostWatchBridge } from "../bridge/openHostWatchBridge";
 import { refreshProjectRecordFiles } from "../bridge/refreshProjectRecordFiles";
+import { DEFAULT_FILESYSTEM_OPERATIONS } from "../transform/filesystem/DEFAULT_FILESYSTEM_OPERATIONS";
+import type { TtscTransformFilesystemOperations } from "../transform/filesystem/TtscTransformFilesystemOperations";
 import { createHostPathIdentityContext } from "../transform/filesystem/createHostPathIdentityContext";
 import { pathIdentityKey } from "../transform/filesystem/pathIdentityKey";
+import { BoundedMap } from "../transform/utils/BoundedMap";
+
+const MAX_CACHED_IDENTITY_PATHS = 64;
 
 /**
  * Own per-root watch bridges and per-tool-directory record refresh state for
@@ -19,6 +25,11 @@ import { pathIdentityKey } from "../transform/filesystem/pathIdentityKey";
  * the same root. Recording the refreshed compiler-arguments identity only after
  * `refreshProjectRecordFiles` succeeds ensures a failed refresh is retried
  * rather than permanently suppressed.
+ *
+ * A one-shot worker cannot tell Turbopack to forget a module, and does not know
+ * whether Turbopack restores any. If a stale record cannot be moved, it warns
+ * and goes on (samchon/ttsc#3631). A watching worker's bridge warns of such a
+ * record itself.
  *
  * @evidence contracts/common.md#principled-implementation
  *   Watching roots each own a bridge anchored at their resolved `projectRoot`
@@ -42,23 +53,27 @@ import { pathIdentityKey } from "../transform/filesystem/pathIdentityKey";
  *   policies deduplicate without OS-wide case guesses, while passing resolved
  *   lexical spellings to delegated bridge and record refresh operations.
  * @evidence contracts/performance.md#efficient-algorithms
- *   Keyed Map lookups avoid scanning other roots; each prepare call shares one
- *   fresh path-identity context across `projectRoot` and `toolDirectory`.
+ *   Keyed Map lookups avoid scanning other roots; each delivery resolves live
+ *   physical paths so symlink retargets are observed immediately, while a
+ *   bounded per-worker directory case-sensitivity memo avoids repeated
+ *   per-directory case probes on unchanged physical ancestors.
  *   Record inventory runs only on the first delivery per root/tool directory or
  *   after compiler arguments change, and each watching delivery advances its
  *   root bridge once.
  * @evidence contracts/performance.md#reuse-equivalent-work
- *   Deliveries naming the same physical `projectRoot` and `toolDirectory` reuse
- *   the root's live bridge and completed record refresh under matching compiler
- *   arguments without sharing across distinct roots or failed refreshes.
+ *   Deliveries resolving to the same current physical `projectRoot` and
+ *   `toolDirectory` reuse the root's live bridge, per-directory case policy and
+ *   completed record refresh under matching compiler arguments without sharing
+ *   across retargeted symlinks, distinct roots or failed refreshes.
  * @evidence contracts/performance.md#bound-retention-and-release-resources
- *   Retains one bridge per observed watching physical `projectRoot` and one
- *   argument digest per refreshed one-shot physical `toolDirectory` for the
- *   Turbopack worker's lifetime, matching Turbopack's lack of a loader teardown
- *   hook.
+ *   Retains one bridge per observed watching physical `projectRoot`, one
+ *   argument digest per refreshed one-shot physical `toolDirectory` and at most
+ *   64 cached directory case-sensitivity entries for the Turbopack worker's
+ *   lifetime, matching Turbopack's lack of a loader teardown hook.
  */
 export function createTurbopackWatchState(
   operations: {
+    filesystem?: TtscTransformFilesystemOperations;
     openBridge?: (projectRoot: string) => HostWatchBridge;
     refreshRecords?: (
       toolDirectory: string,
@@ -91,13 +106,26 @@ export function createTurbopackWatchState(
       toolDirectory: string,
       bridge: HostWatchBridge | undefined,
       compilerArguments: string,
-    ) =>
-      refreshProjectRecordFiles(
-        toolDirectory,
-        bridge,
-        undefined,
-        compilerArguments,
-      ));
+    ) => {
+      try {
+        refreshProjectRecordFiles(
+          toolDirectory,
+          bridge,
+          undefined,
+          compilerArguments,
+          false,
+          bridge === undefined,
+        );
+      } catch (error) {
+        if (bridge !== undefined) throw error;
+        const reason = error instanceof Error ? error.message : String(error);
+        process.emitWarning(
+          `${reason}. It cannot tell Turbopack that modules in its cache may ` +
+            `be out of date. Make ${toolDirectory} writable, or remove it.`,
+          { code: "TTSC_PROJECT_RECORD_UNWRITABLE" },
+        );
+      }
+    });
   const bridges = new Map<
     string,
     {
@@ -106,6 +134,42 @@ export function createTurbopackWatchState(
     }
   >();
   const refreshed = new Map<string, string>();
+  const filesystem = operations.filesystem ?? DEFAULT_FILESYSTEM_OPERATIONS;
+  const caseSensitiveCache = new Map<string, boolean | undefined>();
+  const observeCaseSensitive = (directory: string): boolean | undefined => {
+    if (caseSensitiveCache.has(directory))
+      return BoundedMap.touch(caseSensitiveCache, directory);
+    const answer =
+      filesystem.caseSensitive !== undefined
+        ? filesystem.caseSensitive(directory)
+        : createCaseSensitivityObservations({
+            lstat: filesystem.lstat,
+            platform: filesystem.platform,
+            readdir: (location) =>
+              filesystem.readdir(location).map((entry) => entry.name),
+            realpath: filesystem.realpath,
+          })(directory);
+    BoundedMap.set(
+      caseSensitiveCache,
+      directory,
+      answer,
+      MAX_CACHED_IDENTITY_PATHS,
+    );
+    return answer;
+  };
+  const resolveIdentityKeys = (
+    resolvedRoot: string,
+    resolvedToolDirectory: string,
+  ): { rootKey: string; toolKey: string } => {
+    const identities = createHostPathIdentityContext(
+      filesystem,
+      observeCaseSensitive,
+    );
+    return {
+      rootKey: pathIdentityKey(resolvedRoot, identities),
+      toolKey: pathIdentityKey(resolvedToolDirectory, identities),
+    };
+  };
   return {
     prepare({
       projectRoot,
@@ -116,9 +180,10 @@ export function createTurbopackWatchState(
     }) {
       const resolvedRoot = path.resolve(projectRoot);
       const resolvedToolDirectory = path.resolve(toolDirectory);
-      const identities = createHostPathIdentityContext();
-      const rootKey = pathIdentityKey(resolvedRoot, identities);
-      const toolKey = pathIdentityKey(resolvedToolDirectory, identities);
+      const { rootKey, toolKey } = resolveIdentityKeys(
+        resolvedRoot,
+        resolvedToolDirectory,
+      );
       if (watching && canWatch) {
         let entry = bridges.get(rootKey);
         if (entry === undefined) {

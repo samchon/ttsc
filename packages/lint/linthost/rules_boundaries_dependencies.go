@@ -6,19 +6,19 @@
 // entry/private/unknown state, and dependency metadata without coupling the
 // rule to a particular repository layout.
 //
-// Module targets come from the TypeScript checker when available. That makes
-// tsconfig path aliases and re-exports classify by their resolved source file,
-// while the filesystem resolver remains the AST-only fallback used by the
-// legacy boundary rules and focused tests.
+// Module targets come from the Program's module resolution. That makes tsconfig
+// path aliases and re-exports classify by their resolved file. The filesystem
+// resolver answers a relative import that the Program resolved to no file.
 // https://github.com/javierbrea/eslint-plugin-boundaries/blob/master/packages/website/docs/rules/dependencies.md
 package linthost
 
 import (
-  "bytes"
+  "cmp"
   "encoding/json"
   "fmt"
+  "maps"
   "path/filepath"
-  "sort"
+  "slices"
   "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
@@ -111,7 +111,6 @@ var boundaryDependenciesOptionsCache = newRuleOptionsCache(func(raw json.RawMess
   }, nil
 })
 
-func (boundariesDependencies) NeedsTypeChecker() bool   { return true }
 func (boundariesDependencies) ReadsExternalState() bool { return true }
 
 func (boundariesDependencies) ValidateOptions(raw json.RawMessage) error {
@@ -120,13 +119,7 @@ func (boundariesDependencies) ValidateOptions(raw json.RawMessage) error {
 }
 
 func (boundariesDependencies) Check(ctx *Context, node *shimast.Node) {
-  if ctx == nil || ctx.File == nil || node == nil {
-    return
-  }
-  decoded, err := boundaryDependenciesOptionsCache.getForContext(ctx)
-  if err != nil {
-    return
-  }
+  decoded, _ := boundaryDependenciesOptionsCache.getForContext(ctx)
   options := decoded.options
   source := classifyBoundaryFileCached(ctx, decoded.compiled, string(ctx.File.FileName()))
   if source == nil {
@@ -153,23 +146,19 @@ func (boundariesDependencies) Check(ctx *Context, node *shimast.Node) {
     if evaluation.allowed {
       continue
     }
-    message := boundaryDependenciesMessage(options, description, evaluation)
-    reportBoundaryDependency(ctx, dependency, message)
+    ctx.Report(dependency.node, boundaryDependenciesMessage(options, description, evaluation))
   }
 }
 
 func parseBoundaryDependenciesOptions(raw json.RawMessage) (boundaryDependenciesOptions, error) {
   options := boundaryDependenciesOptions{Default: "disallow"}
-  raw = bytes.TrimSpace(raw)
   if len(raw) == 0 {
     return options, nil
   }
-  fields, err := boundaryDependenciesObject(raw, "options")
-  if err != nil {
-    return options, err
-  }
-  if err := boundaryDependenciesRejectUnknown(
-    fields,
+  reader := &boundaryOptionReader{}
+  object := reader.object(
+    raw,
+    "",
     "elements",
     "policies",
     "rules",
@@ -178,437 +167,280 @@ func parseBoundaryDependenciesOptions(raw json.RawMessage) (boundaryDependencies
     "checkAllOrigins",
     "checkUnknownLocals",
     "checkInternals",
-  ); err != nil {
-    return options, err
-  }
-
-  if value, present := fields["default"]; present {
-    options.Default, err = boundaryDependenciesString(value, "default")
-    if err != nil {
-      return options, err
-    }
+  )
+  if object.has("default") {
+    options.Default = object.text("default")
     if options.Default != "allow" && options.Default != "disallow" {
-      return options, fmt.Errorf("option %q must be %q or %q", "default", "allow", "disallow")
+      reader.fail("option %q must be %q or %q", "default", "allow", "disallow")
     }
   }
-  if value, present := fields["message"]; present {
-    options.Message, err = boundaryDependenciesString(value, "message")
-    if err != nil {
-      return options, err
+  options.Message = object.text("message")
+  options.CheckAllOrigins = object.flag("checkAllOrigins")
+  options.CheckUnknownLocals = object.flag("checkUnknownLocals")
+  options.CheckInternals = object.flag("checkInternals")
+  for index, entry := range object.array("elements") {
+    options.Elements = append(options.Elements, reader.element(entry, fmt.Sprintf("elements[%d]", index)))
+  }
+  if object.has("policies") && object.has("rules") {
+    reader.fail("options %q and %q cannot be combined", "policies", "rules")
+  }
+  for _, key := range []string{"policies", "rules"} {
+    for index, entry := range object.array(key) {
+      options.Policies = append(options.Policies, reader.policy(entry, fmt.Sprintf("%s[%d]", key, index)))
     }
   }
-  if value, present := fields["checkAllOrigins"]; present {
-    options.CheckAllOrigins, err = boundaryDependenciesBool(value, "checkAllOrigins")
-    if err != nil {
-      return options, err
-    }
-  }
-  if value, present := fields["checkUnknownLocals"]; present {
-    options.CheckUnknownLocals, err = boundaryDependenciesBool(value, "checkUnknownLocals")
-    if err != nil {
-      return options, err
-    }
-  }
-  if value, present := fields["checkInternals"]; present {
-    options.CheckInternals, err = boundaryDependenciesBool(value, "checkInternals")
-    if err != nil {
-      return options, err
-    }
-  }
-  if value, present := fields["elements"]; present {
-    options.Elements, err = parseBoundaryDependenciesElements(value)
-    if err != nil {
-      return options, err
-    }
-  }
-
-  policiesRaw, hasPolicies := fields["policies"]
-  rulesRaw, hasRules := fields["rules"]
-  if hasPolicies && hasRules {
-    return options, fmt.Errorf("options %q and %q cannot be combined", "policies", "rules")
-  }
-  policiesKey := "policies"
-  if !hasPolicies {
-    policiesRaw = rulesRaw
-    policiesKey = "rules"
-  }
-  if hasPolicies || hasRules {
-    options.Policies, err = parseBoundaryDependenciesPolicies(policiesRaw, policiesKey)
-    if err != nil {
-      return options, err
-    }
-  }
-  return options, nil
+  return options, reader.err
 }
 
-func parseBoundaryDependenciesElements(raw json.RawMessage) ([]boundaryElement, error) {
-  entries, err := boundaryDependenciesArray(raw, "elements")
-  if err != nil {
-    return nil, err
+// boundaryOptionReader decodes the options of boundaries/dependencies. It keeps
+// the first error, and what it answers after one is not used.
+type boundaryOptionReader struct{ err error }
+
+func (r *boundaryOptionReader) fail(format string, arguments ...any) {
+  if r.err == nil {
+    r.err = fmt.Errorf(format, arguments...)
   }
-  elements := make([]boundaryElement, 0, len(entries))
+}
+
+// boundaryOptionObject is one object of the options. path names it in an error
+// and is empty for the options themselves.
+type boundaryOptionObject struct {
+  reader *boundaryOptionReader
+  path   string
+  fields map[string]json.RawMessage
+}
+
+func (r *boundaryOptionReader) object(raw json.RawMessage, path string, known ...string) boundaryOptionObject {
+  fields, err := ruleOptionMembers(raw)
+  if err != nil {
+    r.fail("%s must be an object", cmp.Or(path, "options"))
+  }
+  for _, name := range slices.Sorted(maps.Keys(fields)) {
+    if slices.Contains(known, name) {
+      continue
+    }
+    if path == "" {
+      r.fail("unknown option %q", name)
+    } else {
+      r.fail("%s: unknown option %q", path, name)
+    }
+  }
+  return boundaryOptionObject{reader: r, path: path, fields: fields}
+}
+
+func (o boundaryOptionObject) has(field string) bool {
+  _, present := o.fields[field]
+  return present
+}
+
+func (o boundaryOptionObject) nameOf(field string) string {
+  if o.path == "" {
+    return field
+  }
+  return o.path + "." + field
+}
+
+// read hands the value of a field to the reader of its type. An absent field
+// leaves what the reader writes to as it is.
+func (o boundaryOptionObject) read(field string, read func(json.RawMessage) error) {
+  if raw, present := o.fields[field]; present {
+    if err := read(raw); err != nil {
+      o.reader.fail("%s must be %w", o.nameOf(field), err)
+    }
+  }
+}
+
+// text returns an empty text for a field that is absent or null.
+func (o boundaryOptionObject) text(field string) (value string) {
+  o.read(field, nullIsAbsent(textOption(&value)))
+  return value
+}
+
+// flag returns false for a field that is absent or null.
+func (o boundaryOptionObject) flag(field string) (value bool) {
+  o.read(field, nullIsAbsent(booleanOption(&value)))
+  return value
+}
+
+// optionalFlag returns nil for an absent field.
+func (o boundaryOptionObject) optionalFlag(field string) *bool {
+  if !o.has(field) {
+    return nil
+  }
+  value := o.flag(field)
+  return &value
+}
+
+func (o boundaryOptionObject) array(field string) (entries []json.RawMessage) {
+  o.read(field, ruleOptionValue(&entries, "an array"))
+  return entries
+}
+
+// list reads one text or several that all differ. None of them may be empty, and
+// a null among them counts as an empty one.
+func (o boundaryOptionObject) list(field string) boundaryStringList {
+  raw, present := o.fields[field]
+  if !present {
+    return nil
+  }
+  name, text := o.nameOf(field), ""
+  if textOption(&text)(raw) == nil {
+    if text == "" {
+      o.reader.fail("%s must not be empty", name)
+    }
+    return boundaryStringList{text}
+  }
+  var entries []json.RawMessage
+  if ruleOptionValue(&entries, "an array")(raw) != nil {
+    o.reader.fail("%s must be a string or array of strings", name)
+  }
+  if len(entries) == 0 {
+    o.reader.fail("%s must not be empty", name)
+  }
+  values := make(boundaryStringList, len(entries))
   for index, entry := range entries {
-    path := fmt.Sprintf("elements[%d]", index)
-    fields, err := boundaryDependenciesObject(entry, path)
-    if err != nil {
-      return nil, err
+    if err := nullIsAbsent(textOption(&values[index]))(entry); err != nil {
+      o.reader.fail("%s[%d] must be %w", name, index, err)
     }
-    if err := boundaryDependenciesRejectUnknown(fields, "type", "pattern", "entry", "private"); err != nil {
-      return nil, fmt.Errorf("%s: %w", path, err)
+    if values[index] == "" {
+      o.reader.fail("%s[%d] must not be empty", name, index)
     }
-    typeRaw, hasType := fields["type"]
-    patternRaw, hasPattern := fields["pattern"]
-    if !hasType || !hasPattern {
-      return nil, fmt.Errorf("%s requires non-empty %q and %q", path, "type", "pattern")
+    if slices.Contains(values[:index], values[index]) {
+      o.reader.fail("%s contains duplicate value %q", name, values[index])
     }
-    element := boundaryElement{}
-    if element.Type, err = boundaryDependenciesString(typeRaw, path+".type"); err != nil {
-      return nil, err
-    }
-    if element.Pattern, err = boundaryDependenciesString(patternRaw, path+".pattern"); err != nil {
-      return nil, err
-    }
-    if element.Type == "" || element.Pattern == "" {
-      return nil, fmt.Errorf("%s requires non-empty %q and %q", path, "type", "pattern")
-    }
-    if value, present := fields["entry"]; present {
-      element.Entry, err = boundaryDependenciesStringList(value, path+".entry")
-      if err != nil {
-        return nil, err
-      }
-    }
-    if value, present := fields["private"]; present {
-      element.Private, err = boundaryDependenciesStringList(value, path+".private")
-      if err != nil {
-        return nil, err
-      }
-    }
-    elements = append(elements, element)
   }
-  return elements, nil
+  return values
 }
 
-func parseBoundaryDependenciesPolicies(raw json.RawMessage, key string) ([]boundaryDependenciesPolicy, error) {
-  entries, err := boundaryDependenciesArray(raw, key)
-  if err != nil {
-    return nil, err
+func (r *boundaryOptionReader) element(raw json.RawMessage, path string) boundaryElement {
+  object := r.object(raw, path, "type", "pattern", "entry", "private")
+  element := boundaryElement{
+    Type:    object.text("type"),
+    Pattern: object.text("pattern"),
+    Entry:   object.list("entry"),
+    Private: object.list("private"),
   }
-  policies := make([]boundaryDependenciesPolicy, 0, len(entries))
-  for index, entry := range entries {
-    policy, err := parseBoundaryDependenciesPolicy(entry, fmt.Sprintf("%s[%d]", key, index))
-    if err != nil {
-      return nil, err
-    }
-    policies = append(policies, policy)
+  if element.Type == "" || element.Pattern == "" {
+    r.fail("%s requires non-empty %q and %q", path, "type", "pattern")
   }
-  return policies, nil
+  return element
 }
 
-func parseBoundaryDependenciesPolicy(raw json.RawMessage, path string) (boundaryDependenciesPolicy, error) {
-  var policy boundaryDependenciesPolicy
-  fields, err := boundaryDependenciesObject(raw, path)
-  if err != nil {
-    return policy, err
-  }
-  if err := boundaryDependenciesRejectUnknown(
-    fields,
-    "from",
-    "to",
-    "dependency",
-    "allow",
-    "disallow",
-    "importKind",
-    "message",
-  ); err != nil {
-    return policy, fmt.Errorf("%s: %w", path, err)
-  }
-  if value, present := fields["from"]; present {
-    policy.From, err = parseBoundaryDependenciesEntitySelectors(value, path+".from")
-    if err != nil {
-      return policy, err
-    }
-  }
-  if value, present := fields["to"]; present {
-    policy.To, err = parseBoundaryDependenciesEntitySelectors(value, path+".to")
-    if err != nil {
-      return policy, err
-    }
-  }
-  if value, present := fields["dependency"]; present {
-    policy.Dependency, err = parseBoundaryDependenciesInfoSelectors(value, path+".dependency")
-    if err != nil {
-      return policy, err
-    }
-  }
-  _, hasFrom := fields["from"]
-  if value, present := fields["allow"]; present {
-    policy.Allow, err = parseBoundaryDependenciesEffect(value, path+".allow", hasFrom)
-    if err != nil {
-      return policy, err
-    }
-  }
-  if value, present := fields["disallow"]; present {
-    policy.Disallow, err = parseBoundaryDependenciesEffect(value, path+".disallow", hasFrom)
-    if err != nil {
-      return policy, err
-    }
+func (r *boundaryOptionReader) policy(raw json.RawMessage, path string) boundaryDependenciesPolicy {
+  object := r.object(raw, path, "from", "to", "dependency", "allow", "disallow", "importKind", "message")
+  policy := boundaryDependenciesPolicy{
+    From:       object.entities("from"),
+    To:         object.entities("to"),
+    Dependency: object.dependencies("dependency"),
+    Allow:      object.effects("allow"),
+    Disallow:   object.effects("disallow"),
+    ImportKind: object.text("importKind"),
+    Message:    object.text("message"),
   }
   if len(policy.Allow) == 0 && len(policy.Disallow) == 0 {
-    return policy, fmt.Errorf("%s requires at least one of %q or %q", path, "allow", "disallow")
+    r.fail("%s requires at least one of %q or %q", path, "allow", "disallow")
   }
-  if value, present := fields["importKind"]; present {
-    policy.ImportKind, err = boundaryDependenciesString(value, path+".importKind")
-    if err != nil {
-      return policy, err
-    }
-    if !boundaryDependenciesValidKind(policy.ImportKind) {
-      return policy, fmt.Errorf("%s.importKind must be %q, %q, or %q", path, "value", "type", "typeof")
-    }
+  if object.has("importKind") && !boundaryDependenciesValidKind(policy.ImportKind) {
+    r.fail("%s must be %q, %q, or %q", object.nameOf("importKind"), "value", "type", "typeof")
   }
-  if value, present := fields["message"]; present {
-    policy.Message, err = boundaryDependenciesString(value, path+".message")
-    if err != nil {
-      return policy, err
-    }
-  }
-  return policy, nil
+  return policy
 }
 
-func parseBoundaryDependenciesEntitySelectors(raw json.RawMessage, path string) ([]boundaryDependenciesEntitySelector, error) {
-  raw = bytes.TrimSpace(raw)
-  if len(raw) == 0 {
-    return nil, fmt.Errorf("%s must be an entity selector", path)
-  }
-  switch raw[0] {
-  case '"':
-    value, err := boundaryDependenciesString(raw, path)
-    if err != nil {
-      return nil, err
-    }
-    if value == "" {
-      return nil, fmt.Errorf("%s must not be empty", path)
-    }
-    return []boundaryDependenciesEntitySelector{{Types: boundaryStringList{value}}}, nil
-  case '[':
-    entries, err := boundaryDependenciesArray(raw, path)
-    if err != nil {
-      return nil, err
+// each hands visit the entries of a field that takes one selector or an array of
+// them, each with its path.
+func (o boundaryOptionObject) each(field string, visit func(raw json.RawMessage, path string)) {
+  var walk func(raw json.RawMessage, path string)
+  walk = func(raw json.RawMessage, path string) {
+    var entries []json.RawMessage
+    if ruleOptionValue(&entries, "an array")(raw) != nil {
+      visit(raw, path)
+      return
     }
     if len(entries) == 0 {
-      return nil, fmt.Errorf("%s must not be empty", path)
+      o.reader.fail("%s must not be empty", path)
     }
-    selectors := make([]boundaryDependenciesEntitySelector, 0, len(entries))
     for index, entry := range entries {
-      parsed, err := parseBoundaryDependenciesEntitySelectors(entry, fmt.Sprintf("%s[%d]", path, index))
-      if err != nil {
-        return nil, err
-      }
-      selectors = append(selectors, parsed...)
+      walk(entry, fmt.Sprintf("%s[%d]", path, index))
     }
-    return selectors, nil
-  case '{':
-    selector, err := parseBoundaryDependenciesEntitySelectorObject(raw, path)
-    if err != nil {
-      return nil, err
-    }
-    return []boundaryDependenciesEntitySelector{selector}, nil
-  default:
-    return nil, fmt.Errorf("%s must be a string, object, or array of selectors", path)
+  }
+  if raw, present := o.fields[field]; present {
+    walk(raw, o.nameOf(field))
   }
 }
 
-func parseBoundaryDependenciesEntitySelectorObject(raw json.RawMessage, path string) (boundaryDependenciesEntitySelector, error) {
-  var selector boundaryDependenciesEntitySelector
-  fields, err := boundaryDependenciesObject(raw, path)
-  if err != nil {
-    return selector, err
-  }
-  if err := boundaryDependenciesRejectUnknown(fields, "type", "origin", "source", "path", "entry", "private", "unknown"); err != nil {
-    return selector, fmt.Errorf("%s: %w", path, err)
-  }
-  if value, present := fields["type"]; present {
-    selector.Types, err = boundaryDependenciesStringList(value, path+".type")
-    if err != nil {
-      return selector, err
-    }
-  }
-  if value, present := fields["origin"]; present {
-    selector.Origins, err = boundaryDependenciesStringList(value, path+".origin")
-    if err != nil {
-      return selector, err
-    }
-  }
-  if value, present := fields["source"]; present {
-    selector.Sources, err = boundaryDependenciesStringList(value, path+".source")
-    if err != nil {
-      return selector, err
-    }
-  }
-  if value, present := fields["path"]; present {
-    selector.Paths, err = boundaryDependenciesStringList(value, path+".path")
-    if err != nil {
-      return selector, err
-    }
-  }
-  if value, present := fields["entry"]; present {
-    selected, err := boundaryDependenciesBool(value, path+".entry")
-    if err != nil {
-      return selector, err
-    }
-    selector.Entry = &selected
-  }
-  if value, present := fields["private"]; present {
-    selected, err := boundaryDependenciesBool(value, path+".private")
-    if err != nil {
-      return selector, err
-    }
-    selector.Private = &selected
-  }
-  if value, present := fields["unknown"]; present {
-    selected, err := boundaryDependenciesBool(value, path+".unknown")
-    if err != nil {
-      return selector, err
-    }
-    selector.Unknown = &selected
-  }
-  return selector, nil
+func (o boundaryOptionObject) entities(field string) []boundaryDependenciesEntitySelector {
+  var selectors []boundaryDependenciesEntitySelector
+  o.each(field, func(raw json.RawMessage, path string) {
+    selectors = append(selectors, o.reader.entity(raw, path))
+  })
+  return selectors
 }
 
-func parseBoundaryDependenciesInfoSelectors(raw json.RawMessage, path string) ([]boundaryDependenciesInfoSelector, error) {
-  raw = bytes.TrimSpace(raw)
-  if len(raw) == 0 {
-    return nil, fmt.Errorf("%s must be a dependency selector", path)
-  }
-  if raw[0] == '[' {
-    entries, err := boundaryDependenciesArray(raw, path)
-    if err != nil {
-      return nil, err
+func (r *boundaryOptionReader) entity(raw json.RawMessage, path string) boundaryDependenciesEntitySelector {
+  var name string
+  if textOption(&name)(raw) == nil {
+    if name == "" {
+      r.fail("%s must not be empty", path)
     }
-    if len(entries) == 0 {
-      return nil, fmt.Errorf("%s must not be empty", path)
+    return boundaryDependenciesEntitySelector{Types: boundaryStringList{name}}
+  }
+  if raw[0] == '{' {
+    object := r.object(raw, path, "type", "origin", "source", "path", "entry", "private", "unknown")
+    return boundaryDependenciesEntitySelector{
+      Types:   object.list("type"),
+      Origins: object.list("origin"),
+      Sources: object.list("source"),
+      Paths:   object.list("path"),
+      Entry:   object.optionalFlag("entry"),
+      Private: object.optionalFlag("private"),
+      Unknown: object.optionalFlag("unknown"),
     }
-    selectors := make([]boundaryDependenciesInfoSelector, 0, len(entries))
-    for index, entry := range entries {
-      parsed, err := parseBoundaryDependenciesInfoSelectors(entry, fmt.Sprintf("%s[%d]", path, index))
-      if err != nil {
-        return nil, err
-      }
-      selectors = append(selectors, parsed...)
-    }
-    return selectors, nil
   }
-  fields, err := boundaryDependenciesObject(raw, path)
-  if err != nil {
-    return nil, err
-  }
-  if err := boundaryDependenciesRejectUnknown(fields, "kind", "source", "nodeKind", "specifiers"); err != nil {
-    return nil, fmt.Errorf("%s: %w", path, err)
-  }
-  selector := boundaryDependenciesInfoSelector{}
-  if value, present := fields["kind"]; present {
-    selector.Kinds, err = boundaryDependenciesStringList(value, path+".kind")
-    if err != nil {
-      return nil, err
+  r.fail("%s must be a string, object, or array of selectors", path)
+  return boundaryDependenciesEntitySelector{}
+}
+
+func (o boundaryOptionObject) dependencies(field string) []boundaryDependenciesInfoSelector {
+  var selectors []boundaryDependenciesInfoSelector
+  o.each(field, func(raw json.RawMessage, path string) {
+    object := o.reader.object(raw, path, "kind", "source", "nodeKind", "specifiers")
+    selector := boundaryDependenciesInfoSelector{
+      Kinds:      object.list("kind"),
+      Sources:    object.list("source"),
+      NodeKinds:  object.list("nodeKind"),
+      Specifiers: object.list("specifiers"),
     }
     for _, kind := range selector.Kinds {
       if kind != "*" && !boundaryDependenciesValidKind(kind) {
-        return nil, fmt.Errorf("%s.kind contains unsupported value %q", path, kind)
+        o.reader.fail("%s contains unsupported value %q", object.nameOf("kind"), kind)
       }
     }
-  }
-  if value, present := fields["source"]; present {
-    selector.Sources, err = boundaryDependenciesStringList(value, path+".source")
-    if err != nil {
-      return nil, err
-    }
-  }
-  if value, present := fields["nodeKind"]; present {
-    selector.NodeKinds, err = boundaryDependenciesStringList(value, path+".nodeKind")
-    if err != nil {
-      return nil, err
-    }
-  }
-  if value, present := fields["specifiers"]; present {
-    selector.Specifiers, err = boundaryDependenciesStringList(value, path+".specifiers")
-    if err != nil {
-      return nil, err
-    }
-  }
-  return []boundaryDependenciesInfoSelector{selector}, nil
+    selectors = append(selectors, selector)
+  })
+  return selectors
 }
 
-func parseBoundaryDependenciesEffect(raw json.RawMessage, path string, targetsDestination bool) ([]boundaryDependenciesSelector, error) {
-  raw = bytes.TrimSpace(raw)
-  if len(raw) == 0 {
-    return nil, fmt.Errorf("%s must be a selector", path)
-  }
-  if raw[0] == '[' {
-    entries, err := boundaryDependenciesArray(raw, path)
-    if err != nil {
-      return nil, err
-    }
-    if len(entries) == 0 {
-      return nil, fmt.Errorf("%s must not be empty", path)
-    }
-    selectors := make([]boundaryDependenciesSelector, 0, len(entries))
-    for index, entry := range entries {
-      parsed, err := parseBoundaryDependenciesEffect(entry, fmt.Sprintf("%s[%d]", path, index), targetsDestination)
-      if err != nil {
-        return nil, err
-      }
-      selectors = append(selectors, parsed...)
-    }
-    return selectors, nil
-  }
-  if raw[0] == '{' {
-    fields, err := boundaryDependenciesObject(raw, path)
-    if err != nil {
-      return nil, err
-    }
-    _, hasFrom := fields["from"]
-    _, hasTo := fields["to"]
-    _, hasDependency := fields["dependency"]
-    if hasFrom || hasTo || hasDependency {
-      if err := boundaryDependenciesRejectUnknown(fields, "from", "to", "dependency"); err != nil {
-        return nil, fmt.Errorf("%s: %w", path, err)
-      }
-      selector := boundaryDependenciesSelector{}
-      if hasFrom {
-        selector.From, err = parseBoundaryDependenciesEntitySelectors(fields["from"], path+".from")
-        if err != nil {
-          return nil, err
-        }
-      }
-      if hasTo {
-        selector.To, err = parseBoundaryDependenciesEntitySelectors(fields["to"], path+".to")
-        if err != nil {
-          return nil, err
-        }
-      }
-      if hasDependency {
-        selector.Dependency, err = parseBoundaryDependenciesInfoSelectors(fields["dependency"], path+".dependency")
-        if err != nil {
-          return nil, err
-        }
-      }
-      return []boundaryDependenciesSelector{selector}, nil
-    }
-  }
-  entities, err := parseBoundaryDependenciesEntitySelectors(raw, path)
-  if err != nil {
-    return nil, err
-  }
-  selectors := make([]boundaryDependenciesSelector, 0, len(entities))
-  for _, entity := range entities {
+// effects reads what a policy allows or rejects. A bare entity selects the
+// imported file in a policy with `from`, and the importing one otherwise.
+func (o boundaryOptionObject) effects(field string) []boundaryDependenciesSelector {
+  var selectors []boundaryDependenciesSelector
+  o.each(field, func(raw json.RawMessage, path string) {
+    // An entity may be a name, which has no members.
+    edge, _ := ruleOptionMembers(raw)
     selector := boundaryDependenciesSelector{}
-    if targetsDestination {
+    if edge["from"] != nil || edge["to"] != nil || edge["dependency"] != nil {
+      object := o.reader.object(raw, path, "from", "to", "dependency")
+      selector.From = object.entities("from")
+      selector.To = object.entities("to")
+      selector.Dependency = object.dependencies("dependency")
+    } else if entity := o.reader.entity(raw, path); o.has("from") {
       selector.To = []boundaryDependenciesEntitySelector{entity}
     } else {
       selector.From = []boundaryDependenciesEntitySelector{entity}
     }
     selectors = append(selectors, selector)
-  }
-  return selectors, nil
+  })
+  return selectors
 }
 
 func describeBoundaryDependency(
@@ -617,16 +449,15 @@ func describeBoundaryDependency(
   source *boundaryFile,
   dependency boundaryDependency,
 ) boundaryDependenciesDescription {
-  from := boundaryDependenciesEntityFromFile(source, string(ctx.File.FileName()), "local")
+  from := boundaryDependenciesEntityFromFile(ctx, source, string(ctx.File.FileName()), "local")
   from.File = string(ctx.File.FileName())
   resolvedPath, resolved := resolveBoundaryDependencyPath(ctx, dependency)
-  local := dependency.relative || (resolved && boundaryDependenciesProjectLocalPath(ctx.CurrentDirectory, resolvedPath))
-  if local {
-    if !resolved && dependency.relative {
+  if dependency.relative || resolved {
+    if !resolved {
       resolvedPath = filepath.Clean(filepath.Join(filepath.Dir(string(ctx.File.FileName())), filepath.FromSlash(dependency.specifier)))
     }
     target := classifyBoundaryFileCached(ctx, decoded.compiled, resolvedPath)
-    to := boundaryDependenciesEntityFromFile(target, resolvedPath, "local")
+    to := boundaryDependenciesEntityFromFile(ctx, target, resolvedPath, "local")
     to.Source = dependency.specifier
     to.Unknown = target == nil
     return boundaryDependenciesDescription{
@@ -649,70 +480,36 @@ func describeBoundaryDependency(
   }
 }
 
-func boundaryDependenciesEntityFromFile(file *boundaryFile, path, origin string) boundaryDependenciesEntity {
+func boundaryDependenciesEntityFromFile(ctx *Context, file *boundaryFile, path, origin string) boundaryDependenciesEntity {
   entity := boundaryDependenciesEntity{
     Origin: origin,
     Source: normalizeBoundaryPath(path),
-    Path:   boundaryDisplayPath(path),
   }
   if file == nil {
+    entity.Path = boundaryDisplayPath(ctx, path)
     return entity
   }
   entity.Type = file.Type
   entity.Path = file.LocalPath
-  if entity.Path == "" {
-    entity.Path = file.RelativePath
-  }
   entity.Entry = matchBoundaryElementLocalPattern(file.Entry, file)
   entity.Private = matchBoundaryElementLocalPattern(file.Private, file)
   return entity
 }
 
+// resolveBoundaryDependencyPath returns the file of the project that a dependency
+// names. The Program knows more places for a relative one than its folder.
 func resolveBoundaryDependencyPath(ctx *Context, dependency boundaryDependency) (string, bool) {
-  if ctx != nil && ctx.Checker != nil && dependency.node != nil {
-    symbol := ctx.Checker.GetSymbolAtLocation(dependency.node)
-    if symbol != nil && shimast.SymbolFlagsOf(symbol)&shimast.SymbolFlagsAlias != 0 {
-      symbol = ctx.Checker.GetAliasedSymbol(symbol)
-    }
-    if symbol != nil {
-      for _, declaration := range shimast.SymbolDeclarationsOf(symbol) {
-        // The symbol of a file that is a module is declared by the file. One of
-        // `declare module "m"` is not, and that text only describes the package.
-        if declaration.Kind != shimast.KindSourceFile || declaration.AsSourceFile().FileName() == "" {
-          continue
-        }
-        return filepath.Clean(string(declaration.AsSourceFile().FileName())), true
-      }
+  if dependency.relative {
+    if path, ok := ctx.moduleFile(dependency.node); ok {
+      return path, true
     }
   }
-  if ctx != nil && ctx.File != nil {
-    return resolveBoundaryImportCached(ctx, string(ctx.File.FileName()), dependency.specifier)
-  }
-  return "", false
-}
-
-func boundaryDependenciesProjectLocalPath(root, path string) bool {
-  if root == "" || path == "" || boundaryDependenciesPathHasSegment(path, "node_modules") {
-    return false
-  }
-  relative, err := filepath.Rel(filepath.Clean(root), filepath.Clean(path))
-  if err != nil || filepath.IsAbs(relative) {
-    return false
-  }
-  return relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator))
-}
-
-func boundaryDependenciesPathHasSegment(path, segment string) bool {
-  normalized := strings.ToLower(normalizeBoundaryPath(path))
-  segment = "/" + strings.ToLower(strings.Trim(segment, "/")) + "/"
-  return strings.Contains("/"+strings.Trim(normalized, "/")+"/", segment)
+  return resolveBoundaryModule(ctx, dependency)
 }
 
 func boundaryDependenciesOrigin(specifier string) string {
-  if strings.HasPrefix(specifier, "node:") {
-    return "core"
-  }
-  if _, ok := unicornPreferNodeProtocolBuiltins[specifier]; ok {
+  // The prefix may name a module of a newer Node.
+  if strings.HasPrefix(specifier, "node:") || isNodeModule(specifier) {
     return "core"
   }
   return "external"
@@ -894,108 +691,6 @@ func boundaryDependenciesRenderMessage(
     "{{dependency.nodeKind}}", description.Dependency.nodeKind,
     "{{policy.index}}", fmt.Sprintf("%d", policyIndex),
   ).Replace(message)
-}
-
-func boundaryDependenciesObject(raw json.RawMessage, path string) (map[string]json.RawMessage, error) {
-  raw = bytes.TrimSpace(raw)
-  if len(raw) == 0 || raw[0] != '{' {
-    return nil, fmt.Errorf("%s must be an object", path)
-  }
-  var fields map[string]json.RawMessage
-  if err := json.Unmarshal(raw, &fields); err != nil {
-    return nil, fmt.Errorf("%s must be an object: %w", path, err)
-  }
-  if fields == nil {
-    return nil, fmt.Errorf("%s must be an object", path)
-  }
-  return fields, nil
-}
-
-func boundaryDependenciesArray(raw json.RawMessage, path string) ([]json.RawMessage, error) {
-  raw = bytes.TrimSpace(raw)
-  if len(raw) == 0 || raw[0] != '[' {
-    return nil, fmt.Errorf("%s must be an array", path)
-  }
-  var values []json.RawMessage
-  if err := json.Unmarshal(raw, &values); err != nil {
-    return nil, fmt.Errorf("%s must be an array: %w", path, err)
-  }
-  return values, nil
-}
-
-func boundaryDependenciesString(raw json.RawMessage, path string) (string, error) {
-  var value string
-  if err := json.Unmarshal(raw, &value); err != nil {
-    return "", fmt.Errorf("%s must be a string", path)
-  }
-  return value, nil
-}
-
-func boundaryDependenciesStringList(raw json.RawMessage, path string) (boundaryStringList, error) {
-  raw = bytes.TrimSpace(raw)
-  if len(raw) == 0 {
-    return nil, fmt.Errorf("%s must be a string or array of strings", path)
-  }
-  if raw[0] == '"' {
-    value, err := boundaryDependenciesString(raw, path)
-    if err != nil {
-      return nil, err
-    }
-    if value == "" {
-      return nil, fmt.Errorf("%s must not be empty", path)
-    }
-    return boundaryStringList{value}, nil
-  }
-  entries, err := boundaryDependenciesArray(raw, path)
-  if err != nil {
-    return nil, fmt.Errorf("%s must be a string or array of strings", path)
-  }
-  if len(entries) == 0 {
-    return nil, fmt.Errorf("%s must not be empty", path)
-  }
-  values := make(boundaryStringList, 0, len(entries))
-  seen := make(map[string]struct{}, len(entries))
-  for index, entry := range entries {
-    value, err := boundaryDependenciesString(entry, fmt.Sprintf("%s[%d]", path, index))
-    if err != nil {
-      return nil, err
-    }
-    if value == "" {
-      return nil, fmt.Errorf("%s[%d] must not be empty", path, index)
-    }
-    if _, duplicate := seen[value]; duplicate {
-      return nil, fmt.Errorf("%s contains duplicate value %q", path, value)
-    }
-    seen[value] = struct{}{}
-    values = append(values, value)
-  }
-  return values, nil
-}
-
-func boundaryDependenciesBool(raw json.RawMessage, path string) (bool, error) {
-  var value bool
-  if err := json.Unmarshal(raw, &value); err != nil {
-    return false, fmt.Errorf("%s must be a boolean", path)
-  }
-  return value, nil
-}
-
-func boundaryDependenciesRejectUnknown(fields map[string]json.RawMessage, allowed ...string) error {
-  known := make(map[string]struct{}, len(allowed))
-  for _, name := range allowed {
-    known[name] = struct{}{}
-  }
-  unknown := make([]string, 0)
-  for name := range fields {
-    if _, ok := known[name]; !ok {
-      unknown = append(unknown, name)
-    }
-  }
-  if len(unknown) == 0 {
-    return nil
-  }
-  sort.Strings(unknown)
-  return fmt.Errorf("unknown option %q", unknown[0])
 }
 
 func boundaryDependenciesValidKind(kind string) bool {

@@ -619,7 +619,7 @@ async function test_real_native_envelope_input_race_stabilizes_within_shared_gen
     assert.match(fs.readFileSync(fixture.declaration, "utf8"), /revision/);
     assert.equal(cache.size, 1);
     const stableGeneration = [...cache.values()][0]!;
-    assert.equal((await stableGeneration).projectSnapshotComplete, true);
+    assert.equal((await stableGeneration).authority.kind, "reusable");
     await assertProductionEnvelope(cache, fixture);
 
     for (const file of fixture.modules) {

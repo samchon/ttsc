@@ -13,7 +13,7 @@ func (noSelfAssign) Name() string           { return "no-self-assign" }
 func (noSelfAssign) Visits() []shimast.Kind { return []shimast.Kind{shimast.KindBinaryExpression} }
 func (noSelfAssign) Check(ctx *Context, node *shimast.Node) {
   expr := node.AsBinaryExpression()
-  if expr == nil || expr.OperatorToken == nil {
+  if expr.OperatorToken == nil {
     return
   }
   switch expr.OperatorToken.Kind {
@@ -176,7 +176,7 @@ func (noSelfCompare) Name() string           { return "no-self-compare" }
 func (noSelfCompare) Visits() []shimast.Kind { return []shimast.Kind{shimast.KindBinaryExpression} }
 func (noSelfCompare) Check(ctx *Context, node *shimast.Node) {
   expr := node.AsBinaryExpression()
-  if expr == nil || expr.OperatorToken == nil {
+  if expr.OperatorToken == nil {
     return
   }
   if !isComparisonOperator(expr.OperatorToken.Kind) {
@@ -190,44 +190,6 @@ func (noSelfCompare) Check(ctx *Context, node *shimast.Node) {
   if isSameReference(left, right) {
     ctx.Report(node, "Comparing to itself is potentially pointless.")
   }
-}
-
-// isComparisonOperator reports whether kind is one of the eight standard
-// comparison operators: ==, ===, !=, !==, <, >, <=, >=. Rules whose upstream
-// operator set spans both equality and ordering (no-self-compare, use-isnan,
-// no-compare-neg-zero, yoda) gate on this one.
-func isComparisonOperator(kind shimast.Kind) bool {
-  switch kind {
-  case
-    shimast.KindEqualsEqualsToken,
-    shimast.KindEqualsEqualsEqualsToken,
-    shimast.KindExclamationEqualsToken,
-    shimast.KindExclamationEqualsEqualsToken,
-    shimast.KindLessThanToken,
-    shimast.KindGreaterThanToken,
-    shimast.KindLessThanEqualsToken,
-    shimast.KindGreaterThanEqualsToken:
-    return true
-  }
-  return false
-}
-
-// isEqualityOperator reports whether kind is one of the four equality
-// operators: ==, ===, !=, !==. It is the sameness-testing half of
-// isComparisonOperator, for the rules whose upstream operator set stops at
-// equality (valid-typeof, security/detect-possible-timing-attacks): the four
-// relational operators order their operands instead of testing them for
-// identity.
-func isEqualityOperator(kind shimast.Kind) bool {
-  switch kind {
-  case
-    shimast.KindEqualsEqualsToken,
-    shimast.KindEqualsEqualsEqualsToken,
-    shimast.KindExclamationEqualsToken,
-    shimast.KindExclamationEqualsEqualsToken:
-    return true
-  }
-  return false
 }
 
 func init() {

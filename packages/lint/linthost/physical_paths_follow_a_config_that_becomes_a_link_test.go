@@ -23,7 +23,7 @@ import (
 // @evidence contracts/testing.md#behavioral-verification The index follows reports over a temporary tree with real file and directory links.
 // @evidence contracts/testing.md#independent-expectations The fixture chooses each link target and replaces each link itself.
 // @evidence contracts/testing.md#distinguishing-cases A known answer, no answer and an unknown directory separate what the index can find by the name alone.
-// @evidence contracts/testing.md#execution-ownership In-process filesystem calls; the case is left out where the system does not permit a file link.
+// @evidence contracts/testing.md#execution-ownership In-process filesystem calls over a temporary tree. A system that refuses a file link fails the case.
 func TestPhysicalPathsFollowAConfigThatBecomesALink(t *testing.T) {
   runBesideOthers(t)
   root := realProjectPath(t.TempDir())
@@ -33,18 +33,8 @@ func TestPhysicalPathsFollowAConfigThatBecomesALink(t *testing.T) {
   for _, path := range []string{source, config, shared, target} {
     writeFile(t, path, "{}\n")
   }
-  link := func(path, target string) error {
-    if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-      t.Fatal(err)
-    }
-    return os.Symlink(target, path)
-  }
-  if err := link(middle, target); err != nil {
-    t.Skipf("file links are not permitted here: %v", err)
-  }
-  if err := link(linked, middle); err != nil {
-    t.Fatal(err)
-  }
+  linkFile(t, target, middle)
+  linkFile(t, middle, linked)
   regular := func(path string) {
     t.Helper()
     if err := os.Remove(path); err != nil {
@@ -75,9 +65,10 @@ func TestPhysicalPathsFollowAConfigThatBecomesALink(t *testing.T) {
   } {
     require(step.name, config, config)
     step.prepare()
-    if err := link(config, shared); err != nil {
+    if err := os.Remove(config); err != nil {
       t.Fatal(err)
     }
+    linkFile(t, shared, config)
     index.follow(true, []string{step.named})
     require(step.name, config, shared)
 

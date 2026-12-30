@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { TtscBenchmarkObject } from "./TtscBenchmarkObject.ts";
 import { TtscBenchmarkPerformanceCommand } from "./TtscBenchmarkPerformanceCommand.ts";
 import { TtscBenchmarkPerformancePackage } from "./TtscBenchmarkPerformancePackage.ts";
 import { TtscBenchmarkPerformanceProcess } from "./TtscBenchmarkPerformanceProcess.ts";
@@ -578,7 +579,7 @@ export class TtscBenchmarkPerformanceSetup {
       map: unknown,
       options: ITtscBenchmarkPerformanceProject.IRewriteMapOptions = {},
     ): void => {
-      if (!TtscBenchmarkPerformancePackage.isRecord(map)) return;
+      if (!TtscBenchmarkObject.isRecord(map)) return;
       for (const [name, spec] of Object.entries(specs)) {
         const current: unknown = map[name];
         if (typeof current === "string" && current.includes("ttsc-tgz")) {
@@ -647,14 +648,14 @@ export class TtscBenchmarkPerformanceSetup {
     }
     rewriteMap(manifest.peerDependencies);
     rewriteMap(
-      TtscBenchmarkPerformancePackage.isRecord(manifest.pnpm)
+      TtscBenchmarkObject.isRecord(manifest.pnpm)
         ? manifest.pnpm.overrides
         : undefined,
       { pinTypeScript: true },
     );
     if (needsTypeScriptGoPin) {
       const devDependencies: Record<string, unknown> =
-        TtscBenchmarkPerformancePackage.isRecord(manifest.devDependencies)
+        TtscBenchmarkObject.isRecord(manifest.devDependencies)
           ? manifest.devDependencies
           : (manifest.devDependencies = {});
       if (devDependencies.typescript !== this.options.version.typescriptGo) {
@@ -686,7 +687,8 @@ export class TtscBenchmarkPerformanceSetup {
       );
       const next: string = text.replace(
         pattern,
-        `file:${path.join(this.options.paths.tarballRoot, target.file)}`,
+        // A path may hold `$&`, which a replacement string would expand (#3673).
+        () => `file:${path.join(this.options.paths.tarballRoot, target.file)}`,
       );
       if (next !== text) {
         text = next;
@@ -768,7 +770,7 @@ export class TtscBenchmarkPerformanceSetup {
             )]: manifest.bin,
           }
         : manifest.bin;
-    if (!TtscBenchmarkPerformancePackage.isRecord(bins)) return;
+    if (!TtscBenchmarkObject.isRecord(bins)) return;
     const binDirectory: string = path.join(nodeModules, ".bin");
     for (const [name, bin] of Object.entries(bins)) {
       if (typeof bin !== "string") {

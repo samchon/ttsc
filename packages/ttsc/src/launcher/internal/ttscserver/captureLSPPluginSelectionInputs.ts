@@ -4,13 +4,14 @@ import path from "node:path";
 
 import { DiscoveryManifestProjection } from "../../../plugin/internal/load/DiscoveryManifestProjection";
 import { HostInputObservationPhase } from "../../../plugin/internal/load/HostInputObservationPhase";
+import { followedHostInputs } from "../../../plugin/internal/load/followedHostInputs";
 import { hashHostInputPaths } from "../../../plugin/internal/load/hashHostInputPaths";
-import { pluginInputAliasEntries } from "../../../plugin/internal/load/pluginInputAliasEntries";
 import { realpathHostInputPaths } from "../../../plugin/internal/load/realpathHostInputPaths";
 import { GoSourceInputs } from "../../../plugin/internal/source/GoSourceInputs";
 import { PluginBuildEnvironmentWitness } from "../../../plugin/internal/source/PluginBuildEnvironmentWitness";
 import { collectPluginSourceFiles } from "../../../plugin/internal/source/collectPluginSourceFiles";
 import { pluginSourceStateHolds } from "../../../plugin/internal/source/pluginSourceStateHolds";
+import { isMissingPathError } from "../../../system/path/isMissingPathError";
 import { RuntimeFilesystem } from "../runtime/RuntimeFilesystem";
 import type { ILSPPluginSelectionInputs } from "./ILSPPluginSelectionInputs";
 import { LSPProjectInputDigest } from "./LSPProjectInputDigest";
@@ -53,7 +54,7 @@ import { LSPProjectInputDigest } from "./LSPProjectInputDigest";
  * @returns The inputs, or `undefined` when the load no longer describes the
  *   filesystem and the selection has to be loaded again.
  * @evidence contracts/common.md#principled-implementation The manifest groups candidate and source digests by directory and carries POSIX byte paths separately. The known regular file kind rules out a directory proof before any byte comparison. The remaining observations check content, physical targets, source states and workspace witnesses. Discovery manifests use the member projection recorded at load.
- * @evidence contracts/common.md#clear-and-simple-design Candidate filtering, source enumeration and proof comparison remain separate; the private recorder owns basename insertion into prototype-free maps, including names such as __proto__.
+ * @evidence contracts/common.md#clear-and-simple-design `followedHostInputs` chooses the files; source enumeration and proof comparison remain separate here. The private recorder owns basename insertion into prototype-free maps, including names such as __proto__.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Source omission rules come from the binary builder's shared constants; stale proofs return undefined instead of replacing a loaded selection with guessed current evidence.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain selection versus program refresh, deferred config inputs and the startup race; parameter/result documentation and separated tags follow the documentation skill.
  * @evidence contracts/portability.md#os-neutral-implementation Native path operations retain declared spellings, including encoded POSIX physical bytes. Volume roots have no basename and are left out of file-entry maps. Native realpath observations detect retargeting independently of content equality.
@@ -79,39 +80,14 @@ export function captureLSPPluginSelectionInputs(
   },
   sourceHolds: typeof pluginSourceStateHolds = pluginSourceStateHolds,
 ): ILSPPluginSelectionInputs | undefined {
-  const excluded = new Set(
-    loaded.deferredHostInputs.map((file) => path.resolve(file)),
-  );
-  const descriptorInputs = loaded.hostInputs
-    .map((file) => path.resolve(file))
-    .filter((file) => !excluded.has(file));
-  // Native watches need both spellings: directory notifications can be
-  // reported at the physical target, and replacing a link changes selection
-  // even when the old target still has the same contents.
-  const files = new Set(descriptorInputs);
-  const aliases: string[] = [];
-  const targets = new Set<string>();
   const rawDescriptorFiles: Record<string, string> = {};
-  const recordRaw = (file: Buffer): void => {
-    rawDescriptorFiles[file.toString("base64")] ??=
-      LSPProjectInputDigest.lspProjectInputFileDigest(file);
-  };
-  for (const file of files) {
-    const physical = loaded.hostInputRealpaths[file];
-    if (physical === undefined || physical === file) continue;
-    if (physical !== null) {
-      const raw = RuntimeFilesystem.rawRealpath(physical);
-      if (raw !== undefined) recordRaw(raw);
-      else if (!physical.includes("\0")) targets.add(physical);
-    }
-    aliases.push(file);
-  }
-  for (const target of targets) files.add(target);
-  for (const entry of pluginInputAliasEntries(aliases, {
-    endpoint: "linked",
-    rawEntry: recordRaw,
-  }))
-    files.add(entry);
+  const { files, inputs: descriptorInputs } = followedHostInputs(
+    loaded,
+    (file) => {
+      rawDescriptorFiles[file.toString("base64")] ??=
+        LSPProjectInputDigest.lspProjectInputFileDigest(file);
+    },
+  );
   const proven = descriptorInputs.filter((file) =>
     Object.prototype.hasOwnProperty.call(loaded.hostInputHashes, file),
   );
@@ -144,8 +120,7 @@ export function captureLSPPluginSelectionInputs(
     try {
       isDirectory = fs.statSync(resolvedSource).isDirectory();
     } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
-      if (code !== "ENOENT" && code !== "ENOTDIR") throw error;
+      if (!isMissingPathError(error)) throw error;
     }
     if (!isDirectory) continue;
     for (const file of collectPluginSourceFiles(resolvedSource, (directory) => {

@@ -61,6 +61,9 @@ func TestOpenServesOnlyTheRequestedConfig(t *testing.T) {
     {"malformed", "{", generated, "private config overlay: "},
     {"a relative config", channel("generated.json", owner), generated, "must be absolute"},
     {"a relative owner", channel(generated, "tsconfig.json"), generated, "must be absolute"},
+    // A path that the system calls absolute and the compiler finds no root in (#3823).
+    {"a config on a drive that is no letter", channel(`1:\generated.json`, owner), generated, "must be absolute"},
+    {"an owner on a drive that is no letter", channel(generated, `1:\tsconfig.json`), generated, "must be absolute"},
     {"an unreadable config", channel(filepath.Join(store, "gone.json"), owner), filepath.Join(store, "gone.json"), "cannot read"},
   } {
     t.Setenv(overlayEnv, refused.channel)
@@ -68,8 +71,13 @@ func TestOpenServesOnlyTheRequestedConfig(t *testing.T) {
       t.Errorf("%s: %v, want %q", refused.name, err, refused.want)
     }
   }
-
   t.Setenv(overlayEnv, valid)
+  for _, cwd := range []string{"store", `1:\store`} {
+    if _, _, err := Open(fs, cwd, generated); err == nil || !strings.Contains(err.Error(), "must be absolute") {
+      t.Errorf("the working directory %s: %v, want a refusal", cwd, err)
+    }
+  }
+
   for _, request := range []string{generated, "generated.json"} {
     opened, config, err := Open(fs, store, request)
     if err != nil || filepath.Clean(config) != virtual {

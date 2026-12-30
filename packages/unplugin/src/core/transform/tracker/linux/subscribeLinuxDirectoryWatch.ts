@@ -1,4 +1,5 @@
 import path from "node:path";
+import { CallbackScope } from "ttsc/internal/callback-scope";
 
 import { LINUX_DIRECTORY_WATCHES } from "./LINUX_DIRECTORY_WATCHES";
 import type { LinuxDirectoryWatch } from "./LinuxDirectoryWatch";
@@ -42,8 +43,9 @@ import { syncLinuxWatchHelper } from "./syncLinuxWatchHelper";
  * Throws when there is no helper to serve the watch, which the caller treats as
  * a failed tracker, falling back to snapshot validation. Readiness is not a
  * continuing liveness certificate: a later error or explicit close retires
- * coverage. Callbacks must return normally to complete fanout and terminal
- * clearing; this adapter does not isolate arbitrary callback throws.
+ * coverage. A `listener` that throws loses its subscription and hears of it
+ * through `onError`, while the other subscribers go on. `onError` itself must
+ * return normally.
  *
  * @evidence contracts/common.md#principled-implementation
  *   A first subscriber waits for native opening; a joining subscriber waits for
@@ -78,7 +80,7 @@ import { syncLinuxWatchHelper } from "./syncLinuxWatchHelper";
  * @evidence contracts/performance.md#bound-retention-and-release-resources
  *   Each closer removes its callback wrappers; last detach attempts native
  *   removal and retires the entry/id. Failure removes native ownership before
- *   error fanout, whose callback exceptions can interrupt subsequent clearing.
+ *   error fanout, which only an error of an `onError` can interrupt.
  *   Closing a joining subscriber does not cancel its already-started sync;
  *   that owner's reply/failure/deadline still ends its task, and the turn's
  *   shared record is dropped by a microtask. Directory keys, subscriber closures
@@ -171,8 +173,17 @@ export function subscribeLinuxDirectoryWatch(
   // line so the very next line reaches it.
   let hearing = opening;
   let released = false;
+  // An error of this subscriber costs it the watch, and the others nothing.
+  const callbacks = new CallbackScope(() => {
+    if (released) return;
+    close();
+    onError();
+  });
   const heard = (eventType: string, filename: string | null): void => {
-    if (hearing && !released) listener(eventType, filename);
+    if (hearing && !released)
+      callbacks.run("an event of a watched directory", () =>
+        listener(eventType, filename),
+      );
   };
   // This subscription's own entry in the watch's error set, whatever function
   // the caller passed.

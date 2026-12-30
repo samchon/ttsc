@@ -4,8 +4,9 @@ import path from "node:path";
 
 import { SidecarEnvironment } from "../../../compiler/internal/sharedHost/SidecarEnvironment";
 import { E2ETrace } from "../../../internal/E2ETrace";
-import { HeldTerminationSignals } from "../../../internal/HeldTerminationSignals";
+import { nativeRealpath } from "../../../internal/pathIdentity/nativeRealpath";
 import { systemTempOutsideProject } from "../../../internal/systemTempOutsideProject";
+import { HeldTerminationSignals } from "../../../system/process/HeldTerminationSignals";
 import { PluginCacheRecord } from "../PluginCacheRecord";
 import type { IPluginSourceListing } from "./IPluginSourceListing";
 import { SourceBuildCacheLayout } from "./SourceBuildCacheLayout";
@@ -48,8 +49,10 @@ import { ttscBuildLabel } from "./ttscBuildLabel";
  * moves on every write and cannot be restored by an ordinary process.
  *
  * Content is read when a device has no reference, a stamp is not separable, or
- * an observation or record cannot qualify. A package store path and a read-only
- * directory mode establish no authority over descendant contents.
+ * an observation or record cannot qualify. Only the files of an SDK get a
+ * reference without a probe there (`observedClockReferences`). A package store
+ * path and a read-only directory mode establish no authority over descendant
+ * contents.
  *
  * Records live in single-file cache parts (`SourceBuildCacheLayout`), so the
  * opportunistic collector ages them out and `ttsc clean` removes them. Their
@@ -200,7 +203,7 @@ export namespace PluginContentIdentities {
       const created = !fs.existsSync(identities);
       if (created) fs.mkdirSync(identities, { recursive: true });
       if (created || (props.ordered && createdRoots.size !== 0)) {
-        const physical = fs.realpathSync.native(root);
+        const physical = nativeRealpath(root);
         // A recreated folder starts a new tick even at the same path.
         const pending = createdRoots.delete(physical);
         if (props.ordered) {
@@ -689,7 +692,6 @@ export namespace PluginContentIdentities {
     limit: number = 1_000,
   ): boolean {
     const deadline = performance.now() + limit;
-    const cell = new Int32Array(new SharedArrayBuffer(4));
     for (;;) {
       let stats: fs.BigIntStats;
       try {
@@ -703,7 +705,7 @@ export namespace PluginContentIdentities {
       if (separable(references, stats)) return true;
       const remaining = deadline - performance.now();
       if (remaining <= 0) return false;
-      HeldTerminationSignals.wait(cell, 0, 0, Math.min(1, remaining));
+      HeldTerminationSignals.sleep(Math.min(1, remaining));
     }
   }
 

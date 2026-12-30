@@ -3,9 +3,9 @@
 import Editor, { type Monaco } from "@monaco-editor/react";
 import { useEffect, useRef } from "react";
 
-import { DEFAULT_PLAYGROUND_COMPILER_OPTIONS } from "../compiler/DEFAULT_PLAYGROUND_COMPILER_OPTIONS";
 import type { ISourceEditorProps } from "../structures/ISourceEditorProps";
 import { EditorExtraLibs } from "./internal/EditorExtraLibs";
+import { configureSourceEditorMonaco } from "./internal/configureSourceEditorMonaco";
 
 /**
  * Bind controlled source text to Monaco and keep its declaration libraries
@@ -24,45 +24,21 @@ export function SourceEditor({
   extraLibs,
   path = "file:///src/playground.ts",
 }: ISourceEditorProps) {
-  const libs = useRef(new EditorExtraLibs());
+  const libs = useRef<EditorExtraLibs | null>(null);
+  if (libs.current === null) libs.current = new EditorExtraLibs();
 
   // The unmount cleanup is declared first: React's development double mount runs
   // both effects again in order, so the second run installs the map once more.
   useEffect(() => {
-    const registry = libs.current;
+    const registry = libs.current!;
     return () => registry.dispose();
   }, []);
-  useEffect(() => libs.current.replace(extraLibs ?? {}), [extraLibs]);
+  useEffect(() => libs.current!.replace(extraLibs ?? {}), [extraLibs]);
 
   // The editor calls only the handler of its first render. It must not read
   // props; the registry holds the current map.
-  const handleMount = (_editor: unknown, monaco: Monaco) => {
-    const tsd = monaco.languages.typescript.typescriptDefaults;
-    tsd.setCompilerOptions({
-      target: monaco.languages.typescript.ScriptTarget.ESNext,
-      module: monaco.languages.typescript.ModuleKind.ESNext,
-      moduleResolution: monaco.languages.typescript.ModuleResolutionKind.NodeJs,
-      esModuleInterop: DEFAULT_PLAYGROUND_COMPILER_OPTIONS.esModuleInterop,
-      strict: DEFAULT_PLAYGROUND_COMPILER_OPTIONS.strict,
-      experimentalDecorators:
-        DEFAULT_PLAYGROUND_COMPILER_OPTIONS.experimentalDecorators,
-      allowNonTsExtensions: true,
-      // External .d.ts packs (typia, etc.) routinely reference transitive types
-      // Monaco cannot reach (deep paths in JSDoc, optional peers). skipLibCheck
-      // keeps the editor lean by not type-checking the lib pack.
-      skipLibCheck: true,
-    });
-    tsd.setDiagnosticsOptions({
-      noSemanticValidation: false,
-      noSyntaxValidation: false,
-      diagnosticCodesToIgnore: [
-        // 2307: Cannot find module — JSDoc-only stubbed deps still occasionally
-        //       leak through Monaco's module resolution.
-        2307,
-      ],
-    });
-    libs.current.attach(tsd);
-  };
+  const handleMount = (_editor: unknown, monaco: Monaco) =>
+    configureSourceEditorMonaco(monaco, libs.current!);
 
   return (
     <Editor

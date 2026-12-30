@@ -5,6 +5,7 @@ import { resolveOptions } from "../../../../../packages/unplugin/src/core/option
 import type { TtscTurbopackLoaderContext } from "../../../../../packages/unplugin/src/core/turbopack/TtscTurbopackLoaderContext";
 import type { TtscTurbopackLoaderOptions } from "../../../../../packages/unplugin/src/core/turbopack/TtscTurbopackLoaderOptions";
 import { createTurbopackLoaderBindings } from "../../../../../packages/unplugin/src/core/turbopack/createTurbopackLoaderBindings";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { runTurbopackLoader } from "../internal/adapter-turbopack/runTurbopackLoader";
 
@@ -49,30 +50,35 @@ import { runTurbopackLoader } from "../internal/adapter-turbopack/runTurbopackLo
  *   test_turbopack_loader_passes_through_non_source_ids calls runTurbopackLoader for four JavaScript extensions and one NUL ID, owning each exact passthrough result and extension failure label; no native transform producer runs.
  */
 export async function test_turbopack_loader_passes_through_non_source_ids(): Promise<void> {
+  const ledger = new TestFailureLedger();
   const root = TestProject.tmpdir("adapter-source-unit-");
   const script = 'export const value = goUpper("plugin");\n';
   for (const extension of ["js", "mjs", "cjs", "jsx"]) {
-    const out = await runTurbopackLoader({
-      resourcePath: path.join(root, "src", `sibling.${extension}`),
-      source: script,
+    await ledger.rowAsync(`passthrough .${extension}`, async () => {
+      const out = await runTurbopackLoader({
+        resourcePath: path.join(root, "src", `sibling.${extension}`),
+        source: script,
+      });
+      assert.equal(
+        out,
+        script,
+        `a .${extension} module must pass through untouched, as every other adapter leaves it`,
+      );
     });
-    assert.equal(
-      out,
-      script,
-      `a .${extension} module must pass through untouched, as every other adapter leaves it`,
-    );
   }
 
-  const virtual = "export const virtual = 1;\n";
-  const virtualOut = await runTurbopackLoader({
-    resourcePath: "\0virtual:module.ts",
-    source: virtual,
+  await ledger.rowAsync("passthrough virtual id", async () => {
+    const virtual = "export const virtual = 1;\n";
+    const virtualOut = await runTurbopackLoader({
+      resourcePath: "\0virtual:module.ts",
+      source: virtual,
+    });
+    assert.equal(
+      virtualOut,
+      virtual,
+      "a virtual id must be filtered where every other adapter filters it",
+    );
   });
-  assert.equal(
-    virtualOut,
-    virtual,
-    "a virtual id must be filtered where every other adapter filters it",
-  );
 
   type BindingContext = Pick<
     TtscTurbopackLoaderContext,
@@ -200,18 +206,21 @@ export async function test_turbopack_loader_passes_through_non_source_ids(): Pro
     "an explicitly unavailable options result uses the empty default",
   );
   for (const channel of ["addDependency", "cacheable", "emitError"] as const) {
-    const failing = createTurbopackLoaderBindings({
-      [channel]: function () {
-        throw callbackFailure;
-      },
+    ledger.row(`failing ${channel}`, () => {
+      const failing = createTurbopackLoaderBindings({
+        [channel]: function () {
+          throw callbackFailure;
+        },
+      });
+      assert.throws(
+        () => {
+          if (channel === "addDependency") failing.addDependency!("literal");
+          else if (channel === "cacheable") failing.markVolatile!();
+          else failing.emitError!(diagnostic);
+        },
+        (error) => error === callbackFailure,
+      );
     });
-    assert.throws(
-      () => {
-        if (channel === "addDependency") failing.addDependency!("literal");
-        else if (channel === "cacheable") failing.markVolatile!();
-        else failing.emitError!(diagnostic);
-      },
-      (error) => error === callbackFailure,
-    );
   }
+  ledger.throwIfFailed("Turbopack non-source passthrough checks failed");
 }

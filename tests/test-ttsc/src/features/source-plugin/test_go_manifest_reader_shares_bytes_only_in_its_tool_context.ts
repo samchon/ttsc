@@ -25,8 +25,8 @@ import { answerCommands } from "../../internal/answerCommands";
  *
  * @evidence contracts/testing.md#behavioral-verification The production reader reads authored manifest bytes; early watch projection and later source queries share selected-tool/load syntax while keeping each caller's failure label, equal copies return the same parsed record, edited bytes change module identity, different byte strings with equal decoded UTF-8 acquire independent native records, missing manifests return no module, malformed syntax throws with each current caller's name and restored bytes recover the same shared record. A GOENV-file edit selects an invalid toolchain under unchanged variables, which Go rejects; the warm reader must refuse, then reacquire equivalent syntax after repair. A separate reader returns equivalent but independently acquired data. Authored null/array/scalar/malformed/incomplete environment replies use the existing owned launch adapter; each leaves syntax sharing unavailable while two reader calls independently execute their manifest parse.
  * @evidence contracts/testing.md#independent-expectations The maintained fixture declares example.com/plugin; an authored module-name edit declares example.com/changed. Identity equality contrasts reuse with fresh acquisition, and native removal/invalid syntax independently require absence/refusal.
- * @evidence contracts/testing.md#distinguishing-cases Early watch selection with a literal remote replacement, same bytes at different scratch addresses, changed bytes at the same address, valid replacement-character versus invalid UTF-8 bytes, missing/repaired manifest, invalid grammar from distinct diagnostic callers, actual native environment-file invalidation/repair, different reader contexts, unavailable environment transports and launch/exit/JSON failure ownership distinguish content reuse from pathname or global positive caching. Missing and directory launchers skip optional environment execution while preserving exactly one actual parse-boundary attempt and its current caller's failure.
- * @evidence contracts/testing.md#execution-ownership A unit that starts no process: `AuthoredGoTool` answers `go env` and `go mod edit` through the launch owner of the product, and the later rows give that owner their own refusals, exits and malformed replies with real capture files. A missing tool is answered with the ENOENT of a spawn. `AuthoredGoTool` holds the one spelling of Go's answers these cases share.
+ * @evidence contracts/testing.md#distinguishing-cases Early watch selection with a literal remote replacement, same bytes at different scratch addresses, changed bytes at the same address, valid replacement-character versus invalid UTF-8 bytes, missing/repaired manifest, invalid grammar from distinct diagnostic callers, actual native environment-file invalidation/repair, different reader contexts and unavailable environment transports distinguish content reuse from pathname or global positive caching. Who is named by a failed parse belongs to test_a_failed_go_parse_names_the_plugin_that_asked.
+ * @evidence contracts/testing.md#execution-ownership A unit that starts no process: `AuthoredGoTool` answers `go env` and `go mod edit` through the launch owner of the product, and the later rows give that owner malformed environment replies with real capture files. A missing tool is answered with the ENOENT of a spawn. `AuthoredGoTool` holds the one spelling of Go's answers these cases share.
  */
 export function test_go_manifest_reader_shares_bytes_only_in_its_tool_context(): void {
   const root = TestProject.tmpdir("ttsc-manifest-context-");
@@ -241,86 +241,6 @@ export function test_go_manifest_reader_shares_bytes_only_in_its_tool_context():
       assert.equal(parses, 2);
     } catch (cause) {
       failures.push(new Error("environment transport " + output, { cause }));
-    }
-  }
-  for (const kind of [
-    "launch",
-    "exit",
-    "json",
-    "missing",
-    "directory",
-  ] as const) {
-    try {
-      let parses = 0;
-      let environmentQueries = 0;
-      const unavailableLauncher = kind === "missing" || kind === "directory";
-      const selectedTool =
-        kind === "missing" ? missingTool : kind === "directory" ? root : go;
-      const scope: OwnedSynchronousProcess.Scope = {
-        cancel: new SharedArrayBuffer(4),
-        launch: (_command, args, options) => {
-          const manifestQuery = args[0] !== "env";
-          if (manifestQuery) parses++;
-          else environmentQueries++;
-          assert.ok(Array.isArray(options.stdio));
-          const stdoutFd = options.stdio[1];
-          assert.equal(typeof stdoutFd, "number");
-          fs.writeSync(
-            stdoutFd as number,
-            manifestQuery ? "{invalid native parse response" : "{}",
-          );
-          const refusedLaunch =
-            manifestQuery && (kind === "launch" || unavailableLauncher);
-          return {
-            pid: 0,
-            status: refusedLaunch
-              ? null
-              : manifestQuery && kind === "exit"
-                ? 2
-                : 0,
-            signal: null,
-            error: refusedLaunch
-              ? Object.assign(new Error("native launch refused"), {
-                  code: "EIO",
-                })
-              : undefined,
-            output: [null, Buffer.alloc(0), Buffer.alloc(0)],
-            stdout: Buffer.alloc(0),
-            stderr: Buffer.alloc(0),
-          };
-        },
-      };
-      const shared = new Map<string, SourcePluginWorkspace.GoModReader>();
-      SourcePluginWorkspace.createGoModReader(
-        selectedTool,
-        "previous-caller",
-        env,
-        shared,
-      );
-      const current = SourcePluginWorkspace.createGoModReader(
-        selectedTool,
-        "active-caller",
-        env,
-        shared,
-      );
-      assert.throws(
-        () => OwnedSynchronousProcess.run(scope, () => current.read(first)),
-        /reading go.mod for plugin "active-caller"/,
-      );
-      assert.equal(
-        parses,
-        1,
-        "the current caller reached the actual parse boundary",
-      );
-      assert.equal(
-        environmentQueries,
-        unavailableLauncher ? 0 : 1,
-        "unobservable launchers cannot qualify syntax reuse or need a preliminary launch",
-      );
-    } catch (cause) {
-      failures.push(
-        new Error("diagnostic owner on " + kind + " failure", { cause }),
-      );
     }
   }
   if (failures.length)

@@ -83,16 +83,12 @@ export namespace GoToolResolution {
         if (!hasParentComponent(candidate)) return candidate;
         // Keep an executable spelling for parents that cannot round-trip UTF-8.
         PluginBuildEnvironmentWitness.add(witness, candidate);
-        try {
-          const directory = RuntimeFilesystem.realpathWitness(
-            path.dirname(candidate),
-          );
-          return RuntimeFilesystem.rawRealpath(directory) === undefined
-            ? path.join(directory, path.basename(candidate))
-            : candidate;
-        } catch {
-          return candidate;
-        }
+        const directory = RuntimeFilesystem.realpathWitness(
+          path.dirname(candidate),
+        );
+        return RuntimeFilesystem.rawRealpath(directory) === undefined
+          ? path.join(directory, path.basename(candidate))
+          : candidate;
       }
       return path.isAbsolute(binary) || !hasPathQualifier(binary)
         ? binary

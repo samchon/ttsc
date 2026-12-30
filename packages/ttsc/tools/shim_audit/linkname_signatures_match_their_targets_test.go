@@ -120,6 +120,10 @@ func TestLinknameSignaturesMatchTheirTargets(t *testing.T) {
     {"result type", link(target+".join", "(a string, b int) int"), []string{"Linked ->"}},
     {"missing result", link(target+".join", "(a string, b int)"), []string{"Linked ->"}},
     {"extra result", link(target+".spread", "(a ...string) int"), []string{"1 results, target has 0"}},
+    {"declaration without a link", "func Linked(a string)\n", nil},
+    {"receiver path without a field", receiver("Box", "state).read", ", n int"), []string{"invalid receiver path Box"}},
+    {"target without a symbol", link("target", "()"), []string{"malformed target"}},
+    {"receiver without a method", link(target+".(*Box)", "()"), []string{"malformed method target"}},
     {"lost variadic", link(target+".spread", "(a []string)"), []string{"Linked ->"}},
     {"missing function", link(target+".gone", "()"), []string{"no function gone"}},
     {"missing type", link(target+".(*Gone).grow", "()"), []string{"no type Gone"}},
@@ -139,6 +143,9 @@ func TestLinknameSignaturesMatchTheirTargets(t *testing.T) {
     })
   }
 
+  if err := checkLinknameSignatures(filepath.Join(root, "absent"), nil); !errors.Is(err, os.ErrNotExist) {
+    t.Fatalf("an absent bridge root returned %v", err)
+  }
   refused := errors.New("go: updates to go.mod needed")
   if err := checkLinknameSignatures(root, func(string) ([]*packages.Package, error) { return nil, refused }); !errors.Is(err, refused) {
     t.Fatalf("a bridge that does not load returned %v", err)

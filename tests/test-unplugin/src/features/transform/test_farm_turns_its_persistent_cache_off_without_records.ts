@@ -10,6 +10,7 @@ import { hostToolDirectory } from "../../../../../packages/unplugin/src/core/bri
 import { prepareProjectRecordDirectory } from "../../../../../packages/unplugin/src/core/bridge/prepareProjectRecordDirectory";
 import { farmPersistentCacheWithoutRecords } from "../../../../../packages/unplugin/src/core/farm/farmPersistentCacheWithoutRecords";
 import { farmRecordFallback } from "../../../../../packages/unplugin/src/core/farm/farmRecordFallback";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -57,8 +58,9 @@ export async function test_farm_turns_its_persistent_cache_off_without_records()
       "hosts",
       createHash("sha256").update(root).digest("hex").slice(0, 32),
     );
+  const session = {};
   const configure = <Config extends { root?: string }>(input: Config) =>
-    farmPersistentCacheWithoutRecords(input, "/", (root) =>
+    farmPersistentCacheWithoutRecords(input, "/", session, (root) =>
       farmRecordFallback(root, locate),
     );
   const kept = (root: string) =>
@@ -173,19 +175,25 @@ export async function test_farm_turns_its_persistent_cache_off_without_records()
       const records = path.join(usable, PROJECT_RECORD_DIRECTORY);
       fs.mkdirSync(records, { recursive: true, mode: 0o700 });
       try {
+        const posixLedger = new TestFailureLedger();
         for (const [mode, missing] of [
           [0o600, fs.constants.X_OK],
           [0o300, fs.constants.R_OK],
         ] as const) {
-          fs.chmodSync(records, mode);
-          fs.accessSync(records, fs.constants.W_OK);
-          assert.throws(() => fs.accessSync(records, missing));
-          off(withFallback);
-          assert.throws(
-            () => prepareProjectRecordDirectory(records, true),
-            /unsafe private project record directory/,
-          );
+          posixLedger.row(`mode 0o${mode.toString(8)}`, () => {
+            fs.chmodSync(records, mode);
+            fs.accessSync(records, fs.constants.W_OK);
+            assert.throws(() => fs.accessSync(records, missing));
+            off(withFallback);
+            assert.throws(
+              () => prepareProjectRecordDirectory(records, true),
+              /unsafe private project record directory/,
+            );
+          });
         }
+        posixLedger.throwIfFailed(
+          "POSIX fallback permission refusal rows failed",
+        );
       } finally {
         fs.chmodSync(records, 0o700);
       }

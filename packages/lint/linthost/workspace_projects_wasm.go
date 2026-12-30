@@ -18,6 +18,8 @@ func (*workspaceProjects) assignImplicitSource(string, bool) (string, bool) { re
 
 func (*workspaceProjects) standing() bool { return true }
 
+func (*workspaceProjects) takeUnread() []unreadWorkspaceFile { return nil }
+
 func (*workspaceProjects) recordDelegated(string) {}
 
 func (*workspaceProjects) configs() (string, []string) { return "", nil }

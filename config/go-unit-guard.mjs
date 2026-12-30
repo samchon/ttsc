@@ -363,7 +363,12 @@ export async function prepareGoUnitGuard() {
   // link and has the version of the workspace. A test that links another version
   // fails its link.
   const [version, cached] = (
-    await go("go", ["list", "-f", "{{.Module.Version}}\n{{.Module.Dir}}", native])
+    await go("go", [
+      "list",
+      "-f",
+      "{{.Module.Version}}\n{{.Module.Dir}}",
+      native,
+    ])
   ).split(/\r?\n/);
   const module = path.join(folder, "module");
   fs.mkdirSync(module, { recursive: true });
@@ -462,13 +467,12 @@ export async function prepareGoUnitGuard() {
       { GOROOT: goroot, GOTOOLCHAIN: "local", GOWORK: "off" },
       module,
     ),
-    go("go", [
-      "build",
-      ...platformPackage.COMPILE.flags,
-      "-o",
-      link,
-      path.join(sources, "link", "main.go"),
-    ]),
+    go(
+      "go",
+      ["build", ...platformPackage.COMPILE.flags, "-o", link, "./link"],
+      { GOWORK: "off" },
+      sources,
+    ),
   ]);
   // Go says nothing about a replacement whose path it does not meet, and would
   // hand over the plain package. A guarded one names functions of the guard.
@@ -497,13 +501,12 @@ export async function prepareGoUnitCheck() {
   const folder = path.join(root, "node_modules", ".cache", "ttsc-go-unit");
   fs.mkdirSync(folder, { recursive: true });
   const program = path.join(folder, windows ? "check.exe" : "check");
-  await go("go", [
-    "build",
-    ...platformPackage.COMPILE.flags,
-    "-o",
-    program,
-    path.join(sources, "check", "main.go"),
-  ]);
+  await go(
+    "go",
+    ["build", ...platformPackage.COMPILE.flags, "-o", program, "./check"],
+    { GOWORK: "off" },
+    sources,
+  );
   return program;
 }
 

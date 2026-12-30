@@ -6,6 +6,7 @@ import type { HostWatchBridge } from "../../../../../packages/unplugin/src/core/
 import { projectSignals } from "../../../../../packages/unplugin/src/core/bridge/projectSignals";
 import { readProjectRecordFile } from "../../../../../packages/unplugin/src/core/bridge/readProjectRecordFile";
 import { registerProjectRecord } from "../../../../../packages/unplugin/src/core/bridge/registerProjectRecord";
+import { GenerationAuthority } from "../../../../../packages/unplugin/src/core/transform/cache/GenerationAuthority";
 import { DEFAULT_FILESYSTEM_OPERATIONS } from "../../../../../packages/unplugin/src/core/transform/filesystem/DEFAULT_FILESYSTEM_OPERATIONS";
 import type { TtscProjectRegistration } from "../../../../../packages/unplugin/src/core/transform/watch/TtscProjectRegistration";
 import { notifyWatchInputs } from "../../../../../packages/unplugin/src/core/transform/watch/notifyWatchInputs";
@@ -42,6 +43,7 @@ export function test_project_record_keeps_change_batches_current(): void {
   const at = (file: string) => path.join(root, file);
   const tsconfig = at("tsconfig.json");
   const generation = () => ({
+    authority: GenerationAuthority.INCOMPLETE,
     inputHashes: {},
     membershipPolicy: readProjectMembershipPolicy(tsconfig),
     projectRoot: root,
@@ -134,6 +136,10 @@ export function test_project_record_keeps_change_batches_current(): void {
     assert.deepEqual(matches(route), [false, false]);
     deliver(files[0]!, [...route]);
     assert.deepEqual(matches(route), [true, true]);
+    // A batch larger than the routing inputs is searched from their side.
+    const unrelated = [at("c.txt"), at("d.txt")];
+    assert.deepEqual(matches(new Set(unrelated)), [false, false]);
+    assert.deepEqual(matches(new Set([...unrelated, ...route])), [true, true]);
   });
   ledger.row("inherited routing left a stale host record", () => {
     const old = at("old.json");

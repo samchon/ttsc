@@ -49,7 +49,7 @@ export async function test_build_cache_leases_follow_compiler_and_session_owners
   const ledger = new TestFailureLedger();
   for (const framework of ["rollup", "rolldown"] as const)
     await ledger.rowAsync(framework, () => assertPhases(framework));
-  await ledger.rowAsync("compilers, servers and builds", assertOwners);
+  await assertOwners(ledger);
   ledger.throwIfFailed("a cache lease did not follow its owner");
 }
 
@@ -130,17 +130,33 @@ function scriptTimers() {
     },
     clearTimeout: (handle: NodeJS.Timeout) => void scheduled.delete(handle),
   };
-  return { count, delays, runIdle, scheduled, timers };
-}
-
-async function assertOwners(): Promise<void> {
-  const { count, delays, runIdle, scheduled, timers } = scriptTimers();
   const leaseOf = (cache: ReturnType<typeof createTtscTransformCache>) =>
     createTransformCacheLease(cache, undefined, timers);
-  const shutdowns: (() => void)[] = [];
-  try {
+  return { count, delays, leaseOf, runIdle, scheduled, timers };
+}
+
+/** One row for each owner of a lease, over timers and caches of its own. */
+async function assertOwners(ledger: TestFailureLedger): Promise<void> {
+  const row = (
+    name: string,
+    body: (scripted: ReturnType<typeof scriptTimers>) => void | Promise<void>,
+  ): Promise<void> =>
+    ledger.rowAsync(name, async () => {
+      const scripted = scriptTimers();
+      try {
+        await body(scripted);
+      } finally {
+        scripted.runIdle();
+      }
+      const { count, delays } = scripted;
+      assert.ok(delays.length > 0);
+      assert.ok(delays.every((delay) => delay === 2000));
+      assert.equal(count.unrefs, delays.length);
+    });
+  const pending = new Promise<TtscCachedProjectTransform>(() => {});
+
+  await row("one lease", ({ leaseOf, runIdle, scheduled }) => {
     const cache = createTtscTransformCache();
-    const pending = new Promise<TtscCachedProjectTransform>(() => {});
     cache.set("consumer", pending);
     const lease = leaseOf(cache);
     lease.acquire();
@@ -162,7 +178,11 @@ async function assertOwners(): Promise<void> {
     lease.release();
     runIdle();
     assert.equal(cache.size, 0);
+  });
 
+  const shutdowns: (() => void)[] = [];
+  await row("compilers of webpack and Rspack", (scripted) => {
+    const { runIdle, scheduled, timers } = scripted;
     const options = { project: "ownership-only-never-compiled.tsconfig.json" };
     // The first request creates the pair, so both compilers get this one.
     const key = JSON.stringify(resolveOptions(options));
@@ -242,10 +262,11 @@ async function assertOwners(): Promise<void> {
     runIdle();
     assert.equal(shared.cache.size, 0);
     assert.notEqual(share(key), shared);
-    runIdle();
+  });
+  // A failed row must not leave its compilers open.
+  for (const shutdown of shutdowns) shutdown();
 
-    const fixture = createCachedDeliveryUnitFixture();
-    const ready = Promise.resolve(fixture.good);
+  await row("the two caches of Vite", ({ leaseOf, runIdle, scheduled }) => {
     // A server and a watching build never touch what ordinary builds share.
     const own = createTtscTransformCache();
     const lent = createTtscTransformCache();
@@ -277,7 +298,11 @@ async function assertOwners(): Promise<void> {
     runIdle();
     assert.equal(lent.size, 0);
     assert.equal(opened, 1);
+  });
 
+  await row("sessions of Vite", ({ leaseOf, runIdle, scheduled }) => {
+    const fixture = createCachedDeliveryUnitFixture();
+    const ready = Promise.resolve(fixture.good);
     const lifecycle = createViteBuildLifecycle(fixture.cache, () => ({
       cache: fixture.cache,
       lease: leaseOf(fixture.cache),
@@ -444,8 +469,17 @@ async function assertOwners(): Promise<void> {
         ready,
         "a fresh watch owner still uses the reset identity set",
       );
+    } finally {
       lifecycle.close();
+      fixture.dispose();
+    }
+  });
 
+  await row("contexts of esbuild", async ({ leaseOf, runIdle, scheduled }) => {
+    const fixture = createCachedDeliveryUnitFixture();
+    const first = {};
+    const replacement = {};
+    try {
       const projectRoot = path.dirname(path.dirname(fixture.file));
       const tsconfig = path.join(projectRoot, "tsconfig.json");
       const observed = observeValidationUnitGeneration(projectRoot, {
@@ -530,39 +564,34 @@ async function assertOwners(): Promise<void> {
       sibling.dispose(first);
       runIdle();
       assert.equal(fixture.cache.size, 0);
-
-      // A build session of Rollup: phases repeat only while it watches.
-      const holds = { acquired: 0, released: 0 };
-      const session = createBuildSessionLease({
-        acquire: () => void (holds.acquired += 1),
-        release: () => void (holds.released += 1),
-      });
-      session.end();
-      session.close();
-      assert.deepEqual(holds, { acquired: 0, released: 0 });
-      session.begin(true);
-      session.begin(true);
-      session.begin(false);
-      session.begin(false);
-      assert.deepEqual(holds, { acquired: 3, released: 0 });
-      session.end();
-      session.end();
-      session.end();
-      assert.deepEqual(holds, { acquired: 3, released: 2 });
-      session.close();
-      session.close();
-      assert.deepEqual(holds, { acquired: 3, released: 3 });
-      session.begin(true);
-      assert.equal(holds.acquired, 4, "a later session holds it again");
     } finally {
-      lifecycle.close();
       fixture.dispose();
     }
-    assert.ok(delays.length > 0);
-    assert.ok(delays.every((delay) => delay === 2000));
-    assert.equal(count.unrefs, delays.length);
-  } finally {
-    for (const shutdown of shutdowns) shutdown();
-    runIdle();
-  }
+  });
+
+  // Phases repeat only while the session watches.
+  ledger.row("a build session of Rollup", () => {
+    const holds = { acquired: 0, released: 0 };
+    const session = createBuildSessionLease({
+      acquire: () => void (holds.acquired += 1),
+      release: () => void (holds.released += 1),
+    });
+    session.end();
+    session.close();
+    assert.deepEqual(holds, { acquired: 0, released: 0 });
+    session.begin(true);
+    session.begin(true);
+    session.begin(false);
+    session.begin(false);
+    assert.deepEqual(holds, { acquired: 3, released: 0 });
+    session.end();
+    session.end();
+    session.end();
+    assert.deepEqual(holds, { acquired: 3, released: 2 });
+    session.close();
+    session.close();
+    assert.deepEqual(holds, { acquired: 3, released: 3 });
+    session.begin(true);
+    assert.equal(holds.acquired, 4, "a later session holds it again");
+  });
 }

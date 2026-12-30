@@ -3,6 +3,9 @@ package linthost
 import (
   "os"
   "path/filepath"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/inputledger"
+  "github.com/samchon/ttsc/packages/ttsc/driver/pathidentity"
 )
 
 // workspaceOwnership keeps the workspace ownership index of one project between
@@ -49,7 +52,7 @@ func (o *workspaceOwnership) follow(complete bool, changed []string) {
       o.clear()
       return
     }
-    if physical := realProjectPath(path); physical != path && o.consulted(physical) {
+    if physical := pathidentity.Location(path); physical != path && o.consulted(physical) {
       o.clear()
       return
     }
@@ -76,7 +79,7 @@ func (o *workspaceOwnership) acquire(config string, consulted *consultedWorkspac
     var reader *projectInputReader
     if consulted.next != nil {
       // The index outlives this check, so its proof is recorded apart.
-      reader = newProjectInputReader(newInputObservationFS(consulted.next.compiler.FS))
+      reader = newProjectInputReader(inputledger.New(consulted.next.compiler.FS))
     }
     inputs := newConsultedWorkspaceInputs(reader)
     consulted.ownership = inputs

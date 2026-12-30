@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestLintPlugin } from "../internal/TestLintPlugin";
 
 /**
@@ -22,6 +23,7 @@ import { TestLintPlugin } from "../internal/TestLintPlugin";
  */
 export function test_lint_config_rejects_unknown_tsconfig_plugin_entry_key(): void {
   const factory = TestLintPlugin.loadFactory();
+  const failures = new TestFailureLedger();
   for (const [key, value] of [
     ["rules", { "no-console": "error" }],
     ["format", {}],
@@ -29,25 +31,43 @@ export function test_lint_config_rejects_unknown_tsconfig_plugin_entry_key(): vo
     ["config", {}],
     ["plugins", {}],
     ["futureOption", true],
-  ] as const) {
-    assert.throws(
-      () =>
-        factory(
-          TestLintPlugin.factoryContext({
-            transform: "@ttsc/lint",
-            [key]: value,
-          }),
-        ),
-      new RegExp('unsupported key "' + key + '"'),
+  ] as const)
+    failures.row(key, () =>
+      assert.throws(
+        () =>
+          factory(
+            TestLintPlugin.factoryContext({
+              transform: "@ttsc/lint",
+              [key]: value,
+            }),
+          ),
+        new RegExp('unsupported key "' + key + '"'),
+      ),
     );
-  }
-  assert.doesNotThrow(() =>
-    factory(
-      TestLintPlugin.factoryContext({
-        transform: "@ttsc/lint",
-        enabled: false,
-        configFile: "./missing.config.json",
-      }),
+  failures.row(
+    "multiple unsupported keys report lexicographically first",
+    () => {
+      for (const entry of [
+        { transform: "@ttsc/lint", zOption: 1, aOption: 2 },
+        { transform: "@ttsc/lint", aOption: 2, zOption: 1 },
+      ]) {
+        assert.throws(
+          () => factory(TestLintPlugin.factoryContext(entry)),
+          /unsupported key "aOption"/,
+        );
+      }
+    },
+  );
+  failures.row("the supported keys", () =>
+    assert.doesNotThrow(() =>
+      factory(
+        TestLintPlugin.factoryContext({
+          transform: "@ttsc/lint",
+          enabled: false,
+          configFile: "./missing.config.json",
+        }),
+      ),
     ),
   );
+  failures.throwIfFailed("Plugin entry keys were judged wrongly.");
 }

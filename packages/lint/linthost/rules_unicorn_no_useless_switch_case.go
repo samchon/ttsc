@@ -22,11 +22,11 @@ func (unicornNoUselessSwitchCase) Visits() []shimast.Kind {
 }
 func (unicornNoUselessSwitchCase) Check(ctx *Context, node *shimast.Node) {
   sw := node.AsSwitchStatement()
-  if sw == nil || sw.CaseBlock == nil {
+  if sw.CaseBlock == nil {
     return
   }
   block := sw.CaseBlock.AsCaseBlock()
-  if block == nil || block.Clauses == nil {
+  if block.Clauses == nil {
     return
   }
   // first is where the run of empty cases above the current clause starts.

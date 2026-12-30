@@ -233,6 +233,50 @@
       "parsedFiles": 8
     }
   },
+  "checkServeRequest": {
+    "project": ["--cwd=/project", "--tsconfig=/project/tsconfig.json"],
+    "release": true,
+    "invalidate": true,
+    "changed": ["/project/src/main.ts"],
+    "external": ["/project/docs/guide.md"],
+    "complete": true,
+    "candidates": ["/project/src/new.ts"],
+    "lookups": true,
+    "programFilesHeld": true
+  },
+  "checkServeReply": {
+    "answersCandidates": true,
+    "answersLookups": true,
+    "declined": true,
+    "hostInputs": ["/project/plugin.json", "/project/missing.json"],
+    "hostInputHashes": {
+      "/project/plugin.json": "1111111111111111111111111111111111111111111111111111111111111111",
+      "/project/missing.json": null
+    },
+    "lookups": {
+      "files": ["/project/src/gone.ts"],
+      "lines": ["======== Resolving module './gone' ========"]
+    },
+    "membership": "moved",
+    "programFiles": ["/project/src/main.ts"],
+    "programFilesUnchanged": true,
+    "status": 2,
+    "stdout": "out\n",
+    "stderr": "err\n",
+    "telemetry": {
+      "pid": 7,
+      "programLoads": 1,
+      "programUpdates": 2,
+      "reused": true,
+      "parsedFiles": 3,
+      "checkedFiles": 4,
+      "incrementalDiagnostics": true
+    },
+    "typeScriptDiagnosticsReported": true,
+    "workspaceOwner": "/project/lint.config.ts",
+    "workspaceConfigs": ["/project/tsconfig.json", "/project/packages/a/tsconfig.json"],
+    "workspaceInputs": { "/project/packages": "directory", "/project/none": "missing" }
+  },
   "languageServer": {
     "initialProjectInputs": {
       "/store/lint-host\u00001": {

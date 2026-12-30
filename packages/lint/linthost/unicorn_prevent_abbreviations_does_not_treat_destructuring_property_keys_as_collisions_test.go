@@ -4,9 +4,15 @@ import (
   "testing"
 )
 
-// TestUnicornPreventAbbreviationsDoesNotTreatDestructuringPropertyKeysAsCollisions verifies that actual fix execution compares the original property-key binding source with its authored output.
+// TestUnicornPreventAbbreviationsDoesNotTreatDestructuringPropertyKeysAsCollisions
+// verifies that the key of a destructured property does not occupy the name
+// of a binding.
 //
-// A destructuring property key is not a local error binding and independently must not force a suffix.
+// `{ error: value }` binds `value` only, so `error` is still free and a
+// suffix would be noise.
+//
+//  1. Fix the parameter `err` beside `const { error: value } = source`.
+//  2. Require a plain `error` in the authored output.
 //
 // @evidence contracts/testing.md#behavioral-verification Actual fix execution compares the original property-key binding source with its authored output.
 // @evidence contracts/testing.md#independent-expectations A destructuring property key is not a local error binding and independently must not force a suffix.

@@ -2,6 +2,7 @@ import type { ITtscParsedProjectConfig } from "../../../structures/internal/ITts
 import type { TtscBuildOptions } from "../../../structures/internal/TtscBuildOptions";
 import type { TtscBuildResult } from "../../../structures/internal/TtscBuildResult";
 import type {
+  TtscDescriptorInputsHandler,
   TtscPluginSourceInputsHandler,
   TtscProjectInputsHandler,
 } from "../../../structures/internal/TtscSingleFileEmitOptions";
@@ -337,6 +338,14 @@ export type RunBuildOptions = TtscBuildOptions & {
    * returned promise; synchronous entries require a synchronous handler.
    */
   onWatchInputs?: TtscPluginSourceInputsHandler;
+
+  /**
+   * Receives the files that decided the plugin descriptors of this build, or
+   * none when it loads no plugin. A changed one can select other plugins, so a
+   * watch answers it with a build that loads them again (samchon/ttsc#3937). A
+   * build whose descriptors failed reports the files that can repair them.
+   */
+  onDescriptorInputs?: TtscDescriptorInputsHandler;
 
   /**
    * Receives the reconciled project-rule filesystem dependency snapshot. Called

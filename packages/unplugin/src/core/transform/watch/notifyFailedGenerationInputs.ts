@@ -44,11 +44,16 @@ import { selectionInputs } from "./selectionInputs";
  * at the same path is observed again for recovery instead of reusing the
  * rejected generation's state. A shared plugin source keeps its current tree.
  *
+ * An error that the project overtook carries the state it is about for every
+ * input (`TtscOvertakenState`). Its host finds the difference at once and asks
+ * again, and one compile settles a project that holds still
+ * (samchon/ttsc#4035).
+ *
  * @param file The delivered module, as the host spelled it, which decides the
  *   spelling every input is handed under (`hostSpelling`).
  * @param selection The configs that routed the file to its project, handed
  *   beside the failed generation's inputs.
- * @evidence contracts/common.md#principled-implementation Failed deliveries retain walked/external inputs, named diagnostic paths and the known selected config alongside consulted routing configs, even when optional envelope lists omit it. Ordinary recovery paths omit generation evidence that a replayed failure did not revalidate; separately captured membership can still accompany them, while project-record delivery maps available retained facts under its own contract.
+ * @evidence contracts/common.md#principled-implementation Failed deliveries retain walked/external inputs, named diagnostic paths and the known selected config alongside consulted routing configs, even when optional envelope lists omit it. Ordinary recovery paths omit generation evidence that a replayed failure did not revalidate, except for an error that was overtaken, whose own state is the one to leave; separately captured membership can still accompany them, while project-record delivery maps available retained facts under its own contract.
  * @evidence contracts/common.md#clear-and-simple-design One append boundary owns scratch exclusion and lexical deduplication; module recovery and project-record delivery share the same routing observations.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Diagnostic extraction accepts only supported TypeScript forms, and recovery absence is explicit rather than fabricated successful state or fixture-specific paths.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain recovery, external-path coverage and failed evidence ownership; parameter prose and separated tags follow documentation guidance.
@@ -95,7 +100,11 @@ export function notifyFailedGenerationInputs(
     }
     seen.add(spelling);
     const workspace = workspaceInputs?.[spelling];
-    let watched: TtscWatchInput = { file: spell(spelling) };
+    // The host would take its baseline now, after the repair it must notice.
+    let watched: TtscWatchInput =
+      cached.overtaken === undefined
+        ? { file: spell(spelling) }
+        : evidencedWatchInput(cached, state, spelling, spell);
     if (workspace !== undefined) {
       const retired = evidencedWatchInput(
         cached,
@@ -135,9 +144,13 @@ export function notifyFailedGenerationInputs(
     inputs.push(watched);
     recorded.push(spelling);
   };
-  for (const key of Object.keys(cached.inputHashes)) {
-    append(path.resolve(cached.projectRoot, key));
-  }
+  // A file that left during the compile stands only in the earlier walk.
+  for (const hashes of [
+    cached.inputHashes,
+    cached.overtaken?.inputHashes ?? {},
+  ])
+    for (const key of Object.keys(hashes))
+      append(path.resolve(cached.projectRoot, key));
   // The project walk deliberately excludes node_modules and cannot reach
   // sibling-project or out-of-root inputs. The generation already retained
   // their exact lexical spellings, so keep that ownership on the failure path

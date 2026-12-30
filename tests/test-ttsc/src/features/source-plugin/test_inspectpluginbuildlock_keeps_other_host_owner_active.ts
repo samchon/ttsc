@@ -4,11 +4,9 @@ import os from "node:os";
 import path from "node:path";
 
 import { LockHolder } from "../../../../../packages/ttsc/src/internal/LockHolder";
-import { acquirePluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/acquirePluginBuildLock";
-import { inspectPluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/inspectPluginBuildLock";
-import { reclaimPluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/reclaimPluginBuildLock";
-import { releasePluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/releasePluginBuildLock";
+import { pluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/pluginBuildLock";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { AuthoredLock } from "../../internal/AuthoredLock";
 
 /**
  * Verifies the owner of a lease from another process table ends only by silence
@@ -26,13 +24,13 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 3. Add fresh diagnostics to an old unsigned lease, then age the diagnostics.
  *    Each decision must follow the most recent trace (#3460).
  *
- * @evidence contracts/testing.md#behavioral-verification The shipped inspector, reclaim and release run over real leases; the states and the freed key are observed.
- * @evidence contracts/testing.md#independent-expectations Signal zero proves the pid absent apart from the inspector, and the documented two minutes and one hour give each state by hand.
+ * @evidence contracts/testing.md#behavioral-verification The shipped lock runs over real leases; the states and the freed key are observed.
+ * @evidence contracts/testing.md#independent-expectations Signal zero proves the pid absent apart from the lock, and the documented two minutes and one hour give each state by hand.
  * @evidence contracts/testing.md#distinguishing-cases The rows vary signs, polling gaps and ages around an hour. A single unsigned generation changes status in both directions without a new holder sign.
  * @evidence contracts/testing.md#execution-ownership A unit over leases of its own in a private directory; the watching clock is a parameter, so no wait is real, and it starts no process.
  */
 export const test_inspectpluginbuildlock_keeps_other_host_owner_active = () => {
-  const absentPid = 2_147_483_646;
+  const absentPid = AuthoredLock.ABSENT_PID;
   assert.throws(
     () => process.kill(absentPid, 0),
     (error: unknown) =>
@@ -42,33 +40,29 @@ export const test_inspectpluginbuildlock_keeps_other_host_owner_active = () => {
   );
   const root = TestProject.tmpdir("ttsc-lock-observe-");
 
-  /** A real v3 lease whose record names a process of another container. */
+  /** A real lease whose record names a process of another container. */
   const foreign = (name: string) => {
-    const lock = path.join(root, `${name}.lock`);
-    const lease = acquirePluginBuildLock(lock);
-    assert.ok(lease);
-    const protocol = `${lock}.v3`;
-    const record = path.join(protocol, "current", "owner.json");
-    fs.writeFileSync(
-      record,
-      JSON.stringify({
-        ...(JSON.parse(fs.readFileSync(record, "utf8")) as object),
-        pid: absentPid,
-        scope: "another container",
-      }),
-    );
     let now = 0;
+    const lock = pluginBuildLock(path.join(root, name), undefined, {
+      now: () => now,
+    });
+    const lease = AuthoredLock.acquire(lock);
+    AuthoredLock.rewriteOwner(lock, {
+      pid: absentPid,
+      scope: "another container",
+    });
     return {
       lock,
       lease,
-      record,
-      protocol,
-      signs: path.join(protocol, `holder-${lease.generation}`),
+      record: path.join(lease.directory, "owner.json"),
+      signs: path.join(lock.directory, `holder-${lease.generation}`),
       /** The state after `looks` more observations, `gap` ms apart. */
       watch: (looks: number, gap = 1_000): string => {
         let state = "";
-        for (let look = 0; look < looks; look++)
-          state = inspectPluginBuildLock(lock, false, (now += gap)).state;
+        for (let look = 0; look < looks; look++) {
+          now += gap;
+          state = lock.inspect().state;
+        }
         return state;
       },
     };
@@ -82,28 +76,21 @@ export const test_inspectpluginbuildlock_keeps_other_host_owner_active = () => {
   fs.utimesSync(silent.signs, sign, sign);
   assert.equal(silent.watch(120), "active", "a sign keeps the holder");
   assert.equal(silent.watch(1), "abandoned");
-  assert.equal(
-    reclaimPluginBuildLock(silent.lock, {
-      protocol: "v3",
-      generation: silent.lease.generation,
-    }),
-    true,
-  );
+  assert.equal(silent.lock.reclaim(silent.lease.generation), "retired");
   assert.equal(fs.existsSync(silent.signs), false);
-  const successor = acquirePluginBuildLock(silent.lock);
-  assert.ok(successor, "the key is free again");
-  assert.equal(releasePluginBuildLock(silent.lock, silent.lease), false);
-  assert.equal(releasePluginBuildLock(silent.lock, successor), true);
+  const successor = AuthoredLock.acquire(silent.lock);
+  assert.equal(silent.lock.release(silent.lease), false);
+  assert.equal(silent.lock.release(successor), true);
 
   // A waiter that slept saw nothing of the time between.
   const slept = foreign("slept");
   assert.equal(slept.watch(60, 60 * 60 * 1_000), "active");
-  assert.equal(releasePluginBuildLock(slept.lock, slept.lease), true);
+  assert.equal(slept.lock.release(slept.lease), true);
 
   // One that looks often saw no more time than passed.
   const hasty = foreign("hasty");
   assert.equal(hasty.watch(200, 100), "active");
-  assert.equal(releasePluginBuildLock(hasty.lock, hasty.lease), true);
+  assert.equal(hasty.lock.release(hasty.lease), true);
 
   // A holder without signs, such as an earlier version, is left alone for an
   // hour after its last trace, however long this process watches. An empty file
@@ -114,25 +101,27 @@ export const test_inspectpluginbuildlock_keeps_other_host_owner_active = () => {
     ["old", 70, "abandoned", false],
   ] as const) {
     const unsigned = foreign(`unsigned-${name}`);
-    LockHolder.drop(unsigned.protocol, unsigned.lease.generation);
+    LockHolder.drop(unsigned.lock.directory, unsigned.lease.generation);
     if (empty) fs.writeFileSync(unsigned.signs, "");
     const written = new Date(Date.now() - minutes * 60 * 1_000);
     fs.utimesSync(unsigned.record, written, written);
     assert.equal(unsigned.watch(200), state, name);
     assert.deepEqual(
-      fs.readdirSync(unsigned.protocol).filter((file) => /^clock/.test(file)),
+      fs
+        .readdirSync(unsigned.lock.directory)
+        .filter((file) => /^clock/.test(file)),
       [],
     );
-    assert.equal(releasePluginBuildLock(unsigned.lock, unsigned.lease), true);
+    assert.equal(unsigned.lock.release(unsigned.lease), true);
   }
 
   const writing = foreign("writing");
-  LockHolder.drop(writing.protocol, writing.lease.generation);
+  LockHolder.drop(writing.lock.directory, writing.lease.generation);
   fs.writeFileSync(writing.signs, "");
   const old = new Date(Date.now() - 70 * 60_000);
   fs.utimesSync(writing.record, old, old);
   assert.equal(writing.watch(2), "abandoned");
-  const capture = path.join(path.dirname(writing.record), "go-build-output");
+  const capture = path.join(writing.lease.directory, "go-build-output");
   fs.mkdirSync(capture, { recursive: true });
   const output = path.join(capture, "stderr");
   fs.writeFileSync(output, "building");
@@ -147,7 +136,7 @@ export const test_inspectpluginbuildlock_keeps_other_host_owner_active = () => {
     "abandoned",
     "an earlier decision to wait must expire",
   );
-  assert.equal(releasePluginBuildLock(writing.lock, writing.lease), true);
+  assert.equal(writing.lock.release(writing.lease), true);
 
   // A holder whose records vanish during the look left no trace to date.
   const missing = path.join(root, "vanished", "owner.json");

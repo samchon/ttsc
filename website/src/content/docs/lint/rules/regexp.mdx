@@ -18,7 +18,7 @@ Every candidate rewrite is re-parsed by the compiler's own regexp parser before 
 
 Each rule name links to the detailed section below.
 
-Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tree/master/tests/test-lint/src/cases) or package-level rule tests when project layout matters.
+Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tree/master/packages/lint/test/testdata/corpus) or package-level rule tests when project layout matters.
 
 - [`regexp/no-control-character`](#rule-regexp-no-control-character): Reject ASCII control characters in regex literals.
 - [`regexp/no-dupe-characters-character-class`](#rule-regexp-no-dupe-characters-character-class): Reject duplicate literal characters inside simple regex character classes.
@@ -27,13 +27,13 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 - [`regexp/no-empty-character-class`](#rule-regexp-no-empty-character-class): Reject empty regex character classes.
 - [`regexp/no-empty-group`](#rule-regexp-no-empty-group): Reject empty non-capturing groups such as `/(?:)/`.
 - [`regexp/no-empty-lookarounds-assertion`](#rule-regexp-no-empty-lookarounds-assertion): Reject empty lookaround assertions such as `/(?=)/` or `/(?!)/`.
-- [`regexp/no-misleading-unicode-character`](#rule-regexp-no-misleading-unicode-character): Reject misleading Unicode characters in regex classes.
-- [`regexp/no-useless-character-class`](#rule-regexp-no-useless-character-class): Reject single-character character classes such as `/[x]/`, `/x/` is equivalent.
+- [`regexp/no-misleading-unicode-character`](#rule-regexp-no-misleading-unicode-character): Reject a visible character of several parts in a class or before a quantifier.
+- [`regexp/no-useless-character-class`](#rule-regexp-no-useless-character-class): Reject character classes of one member such as `/[x]/`, which mean the same without the brackets.
 - [`regexp/no-useless-escape`](#rule-regexp-no-useless-escape): Reject unnecessary escapes inside regex literals.
 - [`regexp/no-useless-flag`](#rule-regexp-no-useless-flag): Reject regex flags that the literal does not exercise, `i` with nothing to re-case or `m` with nothing to re-anchor.
-- [`regexp/no-useless-quantifier`](#rule-regexp-no-useless-quantifier): Reject quantifiers that do not change the match, constant-one counts (`/a{1}/`).
+- [`regexp/no-useless-quantifier`](#rule-regexp-no-useless-quantifier): Reject quantifiers without which the literal matches the same text, such as the `{1}` of `/a{1}/`.
 - [`regexp/no-useless-two-nums-quantifier`](#rule-regexp-no-useless-two-nums-quantifier): Reject equal min/max quantifiers in favor of `/a{2}/`.
-- [`regexp/no-zero-quantifier`](#rule-regexp-no-zero-quantifier): Reject zero-repeat quantifiers , the atom never matches.
+- [`regexp/no-zero-quantifier`](#rule-regexp-no-zero-quantifier): Reject zero-repeat quantifiers such as `/a{0}/`.
 - [`regexp/prefer-d`](#rule-regexp-prefer-d): Prefer `\d` over `[0-9]` in regex literals.
 - [`regexp/prefer-plus-quantifier`](#rule-regexp-prefer-plus-quantifier): Prefer `+` over `{1,}` in regex literals.
 - [`regexp/prefer-question-quantifier`](#rule-regexp-prefer-question-quantifier): Prefer `?` over `{0,1}` in regex literals.
@@ -62,7 +62,7 @@ const control = /\x1f/;
 
 ### `regexp/no-dupe-characters-character-class`
 
-Reject duplicate literal characters inside simple regex character classes (`/[aa]/`).
+Reject duplicate literal characters inside simple regex character classes (`/[aa]/`). A class that holds a range or uses `v`-mode set notation is skipped. The rule offers no fix.
 
 Example:
 
@@ -146,20 +146,28 @@ const emptyLook = /(?=)/;
 
 ### `regexp/no-misleading-unicode-character`
 
-Reject misleading Unicode characters in regex classes. Alias of the bare misleading-character check.
+Reject a visible character of several parts in a class or before a quantifier. A class matches each part alone, and a quantifier repeats the last part only.
+
+A joined emoji, a national flag and a letter with a combining mark have several parts. Without the `u` or `v` flag, every character beyond U+FFFF has two.
+
+The rule reads the characters as they are written. Core [`no-misleading-character-class`](./core#rule-no-misleading-character-class) also judges escapes such as `\u{1f44d}`, but only in classes. The rule offers no fix.
 
 Example:
 
 ```ts
 // reports: regexp/no-misleading-unicode-character (error)
 const unicode = /[👍]/;
+// reports: regexp/no-misleading-unicode-character (error)
+const repeated = /👍+/;
 ```
 
 <a id="rule-regexp-no-useless-character-class"></a>
 
 ### `regexp/no-useless-character-class`
 
-Reject single-character character classes such as `/[x]/`, `/x/` is equivalent.
+Reject character classes of one member such as `/[x]/`, `/[.]/` or `/[\d]/`, which mean the same without the brackets.
+
+Accepted are `[=]`, as upstream does by default, `[\b]`, which is a backspace, and a class whose member would join the token before it: `/(a)\1[0]/` is not `/(a)\10/`. In a class nested in a `v`-mode class, only a letter or digit is reported. The rule offers no fix.
 
 Example:
 
@@ -209,7 +217,9 @@ const liveLowercaseRange = /[a-z]/i;
 
 ### `regexp/no-useless-quantifier`
 
-Reject quantifiers that do not change the match, constant-one counts (`/a{1}/`), `?` on patterns already matching the empty string (`/(?:a+|b*)?/`), and quantifiers on non-consuming atoms (`/(?:\b)+/`).
+Reject quantifiers without which the literal matches the same text: constant-one counts (`/a{1}/`, `/a{1,1}/`), `?` on patterns already matching the empty string (`/(?:a+|b*)?/`), and quantifiers on non-consuming atoms (`/(?:\b)+/`).
+
+Unlike upstream, a `?` that changes the match is left alone, as in `/(?:|a)?/`: the group alone tries the empty string first, and with the `?` it tries `a` first. `/(?:\b)?/` is left alone too, because the `?` makes the assertion optional.
 
 Autofixable for the constant-one count: `/a{1}b/` becomes `/ab/`. Two following characters make the deletion unsafe, and both still parse afterwards, so the rule declines the edit and reports only:
 
@@ -240,7 +250,7 @@ const value = /a{2,2}/;
 
 ### `regexp/no-zero-quantifier`
 
-Reject zero-repeat quantifiers (`/a{0}/`, `/a{0,0}/`), the atom never matches, so the quantifier is either dead code or a typo for `{1,...}`.
+Reject zero-repeat quantifiers (`/a{0}/`, `/a{0,0}/`), which match nothing in place of the atom. The atom is either dead code or the bound is a typo for `{1,...}`.
 
 Diagnostic-only, unlike the rest of the quantifier family. The correction is to delete the atom or repair the bound, and which one was meant is not recoverable from the source; deleting only the braces would turn "never" into "once".
 
@@ -255,7 +265,7 @@ const value = /a{0}/;
 
 ### `regexp/prefer-d`
 
-Prefer `\d` over `[0-9]` in regex literals. Autofixable; every spelled-out digit class in the literal is rewritten in one edit. `\d` is defined as exactly `[0-9]` under every flag combination.
+Prefer `\d` over `[0-9]` in regex literals. A class with more in it, such as `[0-9a-f]`, is not reported. Autofixable; every spelled-out digit class in the literal is rewritten in one edit. `\d` is defined as exactly `[0-9]` under every flag combination.
 
 The fix is located by walking real character classes, so a literal whose bracket is escaped (`/\[0-9]/`, which contains no class at all) keeps its diagnostic without being rewritten.
 
@@ -322,7 +332,7 @@ const value = /a{0,}/;
 
 ### `regexp/prefer-w`
 
-Prefer `\w` over `[A-Za-z0-9_]` in regex literals. Autofixable for both accepted spellings (`[A-Za-z0-9_]` and `[a-zA-Z0-9_]`). `\w` matches the same set under every flag combination, including `iu`, where the flag widens the shorthand and the spelled-out class to the same two extra code points.
+Prefer `\w` over `[A-Za-z0-9_]` in regex literals. A class with more or less in it is not reported. Autofixable for both accepted spellings (`[A-Za-z0-9_]` and `[a-zA-Z0-9_]`). `\w` matches the same set under every flag combination, including `iu`, where the flag widens the shorthand and the spelled-out class to the same two extra code points.
 
 Example:
 

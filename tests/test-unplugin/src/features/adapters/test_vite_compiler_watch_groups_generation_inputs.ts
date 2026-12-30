@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
+import { GenerationAuthority } from "../../../../../packages/unplugin/src/core/transform/cache/GenerationAuthority";
 import type { TtscCachedProjectTransform } from "../../../../../packages/unplugin/src/core/transform/cache/TtscCachedProjectTransform";
 import type { TtscTransformCache } from "../../../../../packages/unplugin/src/core/transform/cache/TtscTransformCache";
 import { evictGeneration } from "../../../../../packages/unplugin/src/core/transform/cache/evictGeneration";
@@ -16,9 +17,10 @@ import { notifyWatchInputs } from "../../../../../packages/unplugin/src/core/tra
 import { readProjectMembershipPolicy } from "../../../../../packages/unplugin/src/core/tsconfig/readProjectMembershipPolicy";
 import { createViteServeInputWatch } from "../../../../../packages/unplugin/src/core/vite/createViteServeInputWatch";
 import { createViteServeWatchHooks } from "../../../../../packages/unplugin/src/core/vite/createViteServeWatchHooks";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { referencePath } from "../../../../utils/src/internal/referencePath";
 import { waitFor } from "../../internal/adapter-vite-serve/waitFor";
-import { collectGarbage } from "../../internal/collectGarbage";
 
 /**
  * Verifies Vite shares compiler input registration without widening module
@@ -32,14 +34,14 @@ import { collectGarbage } from "../../internal/collectGarbage";
  * 2. Change the private input and require only its dependent module to reload.
  *    Release that module, then change the shared declaration and require the
  *    other module to reload.
- * 3. Evict several compiler generations and verify their outputs can be collected
- *    while the oldest importer's resolver watch works. Then compare the change
- *    routing of one graph with each file's watch list, and count its edge reads
- *    over a module chain.
+ * 3. Evict several compiler generations and verify that nothing holds their
+ *    outputs while the oldest importer's resolver watch works. Then compare the
+ *    change routing of one graph with each file's watch list, and count its
+ *    edge reads over a module chain.
  * 4. Edit modules one after another and count the generations still asked about a
  *    change of their common input.
  *
- * @evidence contracts/testing.md#behavioral-verification Actual delivery, Vite registration and native file comparisons use fixture files and an injected notification. Explicit collections check eight retired generations before the oldest importer's reload.
+ * @evidence contracts/testing.md#behavioral-verification Actual delivery, Vite registration and native file comparisons use fixture files and an injected notification. The references of the live watch are followed for eight retired generations before the oldest importer's reload.
  * @evidence contracts/testing.md#independent-expectations Explicit graph edges identify the single private dependent, and both modules consume the authored declaration.
  * @evidence contracts/testing.md#distinguishing-cases One shared array contrasts with per-module registration. Private, shared and retired-generation resolver inputs exercise selective fanout through replacements and removal of one importer.
  * @evidence contracts/testing.md#execution-ownership Uses the observer's watch seam and closes both watchers. The runner owns each temporary root, and no other process starts.
@@ -57,6 +59,7 @@ export async function test_vite_compiler_watch_groups_generation_inputs(): Promi
     fs.writeFileSync(file, "export {};\n");
   fs.writeFileSync(config, '{"include":["*.ts"]}');
   const cached: TtscCachedProjectTransform = {
+    authority: GenerationAuthority.INCOMPLETE,
     inputHashes: {},
     membershipPolicy: readProjectMembershipPolicy(config),
     projectRoot: root,
@@ -204,6 +207,7 @@ async function assertLaterGenerationsTakeOver(): Promise<void> {
   const asked = new Set<string>();
   const generate = (label: string, config: string) => {
     const cached: TtscCachedProjectTransform = {
+      authority: GenerationAuthority.INCOMPLETE,
       inputHashes: Object.fromEntries(
         [...names, config].map((name) => [name, hostInputStateHash(at(name))!]),
       ),
@@ -399,17 +403,21 @@ function assertAffectedFilesMatchTheirWatchLists(root: string): void {
       authored.lists(file).map((input) => path.resolve(input)),
     ]),
   );
+  const ledger = new TestFailureLedger();
   for (const changed of changes) {
-    const affected = authored.select(changed);
-    const selected = files.filter(affected);
-    assert.deepEqual(
-      selected,
-      files.filter((file) =>
-        lists.get(file)!.some((input) => changed.has(input)),
-      ),
-      `the change of ${[...changed].join(" and ")}`,
-    );
-    answers.add(selected.map((file) => path.basename(file)).join());
+    const label = `the change of ${[...changed].join(" and ")}`;
+    ledger.row(label, () => {
+      const affected = authored.select(changed);
+      const selected = files.filter(affected);
+      assert.deepEqual(
+        selected,
+        files.filter((file) =>
+          lists.get(file)!.some((input) => changed.has(input)),
+        ),
+        label,
+      );
+      answers.add(selected.map((file) => path.basename(file)).join());
+    });
   }
   // A host may ask through a linked directory. The changed file reaches itself
   // through its cycle, and its own change is still no input of it.
@@ -439,8 +447,12 @@ function assertAffectedFilesMatchTheirWatchLists(root: string): void {
     "a.ts,b.ts,c.ts,volatile.ts,alone.ts,outside.ts",
     "complete.ts,alone.ts",
     "a.ts,b.ts,c.ts,complete.ts,volatile.ts,alone.ts,outside.ts",
-  ])
-    assert.ok(answers.has(answer), `some change selects [${answer}]`);
+  ]) {
+    ledger.row(`answer [${answer}]`, () => {
+      assert.ok(answers.has(answer), `some change selects [${answer}]`);
+    });
+  }
+  ledger.throwIfFailed("affected file watch list comparison rows failed");
 
   const names = Array.from({ length: 60 }, (_, index) => `chain-${index}.ts`);
   const chain = prepare({
@@ -475,8 +487,9 @@ function assertAffectedFilesMatchTheirWatchLists(root: string): void {
 
 /**
  * Deliver one module from each of eight generations and evict each generation.
- * Require every result to be collected while the watch still holds the modules'
- * inputs, then change the oldest module's candidate and require its reload.
+ * Require that the watch, which still holds the modules' inputs, reaches none
+ * of their results, then change the oldest module's candidate and require its
+ * reload.
  */
 async function assertRetiredGenerationsAreCollected(): Promise<void> {
   const root = TestProject.physicalPath(
@@ -523,6 +536,7 @@ async function assertRetiredGenerationsAreCollected(): Promise<void> {
       dependenciesComplete: [key],
     };
     const cached: TtscCachedProjectTransform = {
+      authority: GenerationAuthority.INCOMPLETE,
       inputHashes: {},
       membershipPolicy: policy,
       projectRoot: root,
@@ -548,11 +562,7 @@ async function assertRetiredGenerationsAreCollected(): Promise<void> {
     return {
       dependency,
       importer,
-      references: [
-        new WeakRef<object>(cached),
-        new WeakRef<object>(result),
-        new WeakRef<object>(state.graph.inputObservations),
-      ],
+      retired: [cached, result, state.graph.inputObservations] as object[],
     };
   };
   try {
@@ -560,12 +570,26 @@ async function assertRetiredGenerationsAreCollected(): Promise<void> {
       deliverAndEvict(index),
     );
     assert.equal(cache.size, 0);
-    const references = deliveries.flatMap((delivery) => delivery.references);
-    assert.ok(
-      await collectGarbage(() =>
-        references.every((reference) => reference.deref() === undefined),
-      ),
+    // No function captures the generations, or the case itself would hold them.
+    const retired = deliveries.flatMap((delivery) => delivery.retired);
+    // The functions stand for the state of the modules that delivered them.
+    const owners = [
+      watch,
+      cache,
+      signal!,
+      createViteServeWatchHooks,
+      envelopeDerivation,
+      evictGeneration,
+      notifyWatchInputs,
+    ];
+    assert.equal(
+      referencePath(owners, retired),
+      undefined,
       "the watch retained a retired generation",
+    );
+    assert.ok(
+      referencePath([...owners, { cached: retired[0] }], retired),
+      "a retained generation was not found",
     );
     const first = deliveries[0]!;
     fs.writeFileSync(first.dependency, "export const changed: number;\n");

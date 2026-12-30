@@ -1,5 +1,3 @@
-import type { PluginBuildLockFence } from "./PluginBuildLockFence";
-
 /**
  * Outcome of one waiting session on another process's plugin build lock.
  *
@@ -10,13 +8,13 @@ import type { PluginBuildLockFence } from "./PluginBuildLockFence";
  *   binary existence check was false. Retry ordinary acquisition without
  *   reporting or removing a holder; a successor may already have appeared.
  * - `abandoned`: the inspector supplied an abandoned-owner observation; the
- *   caller may report and retire precisely the attached generation.
+ *   caller may report and reclaim precisely the attached generation.
  *
- * The fence permits retirement only of the generation this wait observed;
- * wait-budget expiry throws without returning a retirement capability.
+ * Only the generation that this wait observed may be reclaimed. Wait-budget
+ * expiry throws and names none.
  *
- * @evidence contracts/common.md#principled-implementation The discriminated union distinguishes published reuse, ordinary reacquisition and fenced retirement; only retirement carries the reason and exact observed-generation capability.
- * @evidence contracts/common.md#clear-and-simple-design Three outcomes expose the caller's next action without optional reason/fence fields on unrelated states.
+ * @evidence contracts/common.md#principled-implementation The discriminated union distinguishes published reuse, ordinary reacquisition and retirement; only retirement carries the reason and the exact observed generation.
+ * @evidence contracts/common.md#clear-and-simple-design Three outcomes expose the caller's next action without optional fields on unrelated states.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Elapsed time never supplies an abandoned result; a bounded-wait failure leaves the potentially active task's ownership intact.
  * @evidence contracts/common.md#meaningful-documentation Native bullets explain acquisition/retirement consequences and distinguish timeout failure from a returned abandonment capability, with blank separation before tags.
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources A type declaration acquires and holds no runtime resource.
@@ -30,5 +28,5 @@ export type PluginBinaryWaitResult =
   | {
       outcome: "abandoned";
       reason: string;
-      fence: PluginBuildLockFence;
+      generation: string;
     };

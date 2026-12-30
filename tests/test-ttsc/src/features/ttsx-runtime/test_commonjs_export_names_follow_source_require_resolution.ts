@@ -6,6 +6,7 @@ import path from "node:path";
 
 import { JavaScriptExportMetadata } from "../../../../../packages/ttsc/src/launcher/internal/runtime/JavaScriptExportMetadata";
 import { commonJsExportNames } from "../../../../../packages/ttsc/src/launcher/internal/runtime/commonJsExportNames";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 
 /**
  * Verifies static names against the source module's native require authority.
@@ -28,19 +29,12 @@ export function test_commonjs_export_names_follow_source_require_resolution(): v
   const root = fs.realpathSync.native(
     fs.mkdtempSync(path.join(os.tmpdir(), "ttsc-cjs-names-")),
   );
-  const failures: Error[] = [];
+  const ledger = new TestFailureLedger();
   const write = (file: string, text: string) => {
     const target = path.join(root, file);
     fs.mkdirSync(path.dirname(target), { recursive: true });
     fs.writeFileSync(target, text);
     return target;
-  };
-  const check = (label: string, action: () => void) => {
-    try {
-      action();
-    } catch (error) {
-      failures.push(new Error(label, { cause: error }));
-    }
   };
   const star = (specifier: string) =>
     `__exportStar(require(${JSON.stringify(specifier)}), exports);`;
@@ -134,20 +128,22 @@ export function test_commonjs_export_names_follow_source_require_resolution(): v
       ],
       ["empty", "", []],
     ] as const)
-      check(label, () => assert.deepEqual(scan(body), [...expected].sort()));
-    check("native blocked authority", () =>
+      ledger.row(label, () =>
+        assert.deepEqual(scan(body), [...expected].sort()),
+      );
+    ledger.row("native blocked authority", () =>
       assert.throws(
         () => createRequire(source).resolve("package-leaf/blocked"),
         { code: "ERR_PACKAGE_PATH_NOT_EXPORTED" },
       ),
     );
-    check("cycle reads once", () => {
+    ledger.row("cycle reads once", () => {
       reads.clear();
       assert.deepEqual(scan(star("./a.cjs") + star("./a.cjs")), ["a", "b"]);
       assert.equal(reads.get(path.join(root, "app/a.cjs")), 1);
       assert.equal(reads.get(path.join(root, "app/b.cts")), 1);
     });
-    check("shared JavaScript is read again only when it changed", () => {
+    ledger.row("shared JavaScript is read again only when it changed", () => {
       const texts: string[] = [];
       const metadata = new JavaScriptExportMetadata((file) => {
         texts.push(path.basename(file));
@@ -175,7 +171,7 @@ export function test_commonjs_export_names_follow_source_require_resolution(): v
       fs.writeFileSync(leaf, "exports.back = 1;");
       assert.deepEqual(names(importer), ["back", "hub"]);
     });
-    check("source reader errors retain ownership", () => {
+    ledger.row("source reader errors retain ownership", () => {
       const error = new Error("owned source unavailable");
       assert.throws(
         () =>
@@ -188,9 +184,5 @@ export function test_commonjs_export_names_follow_source_require_resolution(): v
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
-  if (failures.length)
-    throw new AggregateError(
-      failures,
-      "CommonJS source require resolution failed",
-    );
+  ledger.throwIfFailed("CommonJS source require resolution failed");
 }

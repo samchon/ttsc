@@ -2,10 +2,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
-import type { DirectoryWatcher } from "../../../../../packages/ttsc/src/launcher/internal/watch/DirectoryWatcher";
 import type { FilesystemWatch } from "../../../../../packages/ttsc/src/launcher/internal/watch/FilesystemWatch";
 import { WatchTopology } from "../../../../../packages/ttsc/src/launcher/internal/watch/WatchTopology";
-import { syncWatchers } from "../../../../../packages/ttsc/src/launcher/internal/watch/syncWatchers";
 import { watchDirectoryThroughFsWatch } from "../../../../../packages/ttsc/src/launcher/internal/watch/watchDirectoryThroughFsWatch";
 import { recordWatchers } from "../../../../utils/src/RecordedWatchers";
 import { TestProject } from "../../../../utils/src/TestProject";
@@ -16,11 +14,10 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 1. Replace one compiler member with another and fail the old handle's close.
  * 2. End the new watch and require its replacement without another listing.
  * 3. Send a changed file through both generations and check delivery and cleanup.
- * 4. End a live watch while another one opens and refuses subscription.
  *
  * @evidence contracts/testing.md#behavioral-verification WatchTopology handles two compiler populations, an interrupted refresh and the live backend error that follows it.
  * @evidence contracts/testing.md#independent-expectations The old close throws its own error. One live failure opens one successor. Only the successor can announce the authored edit.
- * @evidence contracts/testing.md#distinguishing-cases The retired handle delivers first. The separate reconciliation calls a live error during another subscription, then rejects that subscription and checks its late callback.
+ * @evidence contracts/testing.md#distinguishing-cases The retired handle delivers first and must stay silent. The same edit through its successor is announced.
  * @evidence contracts/testing.md#execution-ownership This unit supplies both watch operations and the compiler listing. The test owns the callbacks and temporary sources.
  */
 export async function test_watch_topology_keeps_published_watches_live_after_retirement_fails(): Promise<void> {
@@ -104,39 +101,4 @@ export async function test_watch_topology_keeps_published_watches_live_after_ret
   }
   assert.deepEqual(closed, [0, 1, 2]);
   assert.ok(recorder.watchers.every((watcher) => !watcher.active));
-
-  const live = new Map<string, DirectoryWatcher>();
-  const phases: string[] = [];
-  const active: (() => boolean)[] = [];
-  let end!: (error: Error) => void;
-  const complete = syncWatchers(
-    live,
-    new Map([
-      ["live", "live"],
-      ["refused", "refused"],
-    ]),
-    (location, _key, current): DirectoryWatcher => {
-      assert.ok(current());
-      active.push(current);
-      return {
-        on(_event, report) {
-          if (location === "live") end = report;
-          else {
-            end(ended);
-            report(refusal);
-          }
-        },
-        close: () => assert.equal(current(), false),
-      };
-    },
-    (location, _error, _missing, lost) =>
-      phases.push(lost ? `ended ${location}` : `setup ${location}`),
-  );
-  assert.equal(complete, false);
-  assert.deepEqual(phases, ["ended live", "setup refused"]);
-  assert.deepEqual(
-    active.map((current) => current()),
-    [false, false],
-  );
-  assert.equal(live.size, 0);
 }

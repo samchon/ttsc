@@ -52,7 +52,7 @@ func TestBehavioralWitnessKindFollowsRuleCheckerRequirement(t *testing.T) {
   }
   for _, row := range rows {
     if got := behavioralWitnessKindForRule(row.rule); got != row.want {
-      t.Fatalf("behavioral witness kind for %s = %s, want %s", row.rule.Name(), got, row.want)
+      t.Errorf("behavioral witness kind for %s = %s, want %s", row.rule.Name(), got, row.want)
     }
   }
 }

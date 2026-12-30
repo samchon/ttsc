@@ -3,6 +3,7 @@ import fs from "node:fs";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
+import { TestFailureLedger } from "../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../utils/src/TestProject";
 
 /**
@@ -38,14 +39,8 @@ export async function test_prisma_source_loader_rejects_original_duplicate_model
     }>;
   };
   const root = TestProject.tmpdir("prisma-original-duplicate-");
-  const failures: Error[] = [];
-  const check = (label: string, operation: () => void): void => {
-    try {
-      operation();
-    } catch (cause) {
-      failures.push(new Error(label, { cause }));
-    }
-  };
+  const failures = new TestFailureLedger();
+  const check = failures.row.bind(failures);
   try {
     TestProject.writeFiles(root, {
       "prisma/a.prisma": `datasource db {
@@ -75,16 +70,12 @@ model Sale {
       assert.ok(result.problems[0]?.message.includes("Sale")),
     );
   } catch (cause) {
-    failures.push(new Error("duplicate set source load", { cause }));
+    failures.add(new Error("duplicate set source load", { cause }));
   } finally {
     check("cleanup:remove", () =>
       fs.rmSync(root, { recursive: true, force: true }),
     );
     check("cleanup:absence", () => assert.equal(fs.existsSync(root), false));
   }
-  if (failures.length)
-    throw new AggregateError(
-      failures,
-      "Duplicate Prisma model set rejection failed.",
-    );
+  failures.throwIfFailed("Duplicate Prisma model set rejection failed.");
 }

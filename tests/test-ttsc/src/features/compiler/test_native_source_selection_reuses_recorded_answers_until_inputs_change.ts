@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -25,12 +26,13 @@ import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
  *    the selection, one at a time.
  * 2. Count contributor reads, vary paths and share observations until Go runs.
  * 3. Select a directory Go refuses, and select in proposal mode.
- * 4. Move an input between its identity and Go's answer, then move it back. Then
- *    damage the record.
+ * 4. Move an input between its identity and Go's answer, then move it back.
+ * 5. Take the manifests of a host without checksums, and of one whose checksums
+ *    are no file. Then change the record in every way.
  *
  * @evidence contracts/testing.md#behavioral-verification NativeSourcePackages.ownPackages, inspect and propose run with a fresh record store per call. The case counts Go commands and reads of the supplied contributor entries.
  * @evidence contracts/testing.md#independent-expectations Each row predicts `go list` from the module, contributors, overlays, declared compiler source, Go variables and settings. A conflicting observation requires one settings query. Editing GOFLAGS in the file selects the tagged source.
- * @evidence contracts/testing.md#distinguishing-cases Unchanged inputs against one edit per input, an unrelated variable against the toolchain lookup path, actual against proposal mode, a valid against an erroneous selection, an input that stood still against one that moved during the answer, and a whole against a damaged record.
+ * @evidence contracts/testing.md#distinguishing-cases Unchanged inputs against one edit per input, an unrelated variable against the toolchain lookup path, actual against proposal mode, a valid against an erroneous selection, an input that stood still against one that moved during the answer, a plugin with its own checksums against a host without, and a whole against a damaged record.
  * @evidence contracts/testing.md#execution-ownership A unit that starts no process: `AuthoredGoTool` lists the copied files. `test_go_commands_are_sent_exactly_and_their_failures_named` owns the request and every other answer.
  */
 export function test_native_source_selection_reuses_recorded_answers_until_inputs_change(): void {
@@ -368,18 +370,60 @@ export function test_native_source_selection_reuses_recorded_answers_until_input
       }
     });
 
-  // A record of another shape is asked again, not believed.
+  // The generic host brings no checksums, and those of the plugin stay out.
+  const bare = path.join(root, "bare");
+  const sums = path.join(module, "go.sum");
+  fs.mkdirSync(bare);
+  fs.writeFileSync(path.join(bare, "go.mod"), "module example.com/bare\n");
+  fs.writeFileSync(sums, "");
+  const checksums = (proposal: boolean): boolean[] => {
+    const copied: boolean[] = [];
+    go.reply = ({ args, cwd }) => {
+      if (args[0] === "list")
+        copied.push(fs.existsSync(path.join(cwd, "go.sum")));
+      return undefined;
+    };
+    try {
+      listed((identities) =>
+        NativeSourcePackages.inspect({
+          source: tool,
+          pluginName: "tool",
+          env: base,
+          identities,
+          packages: [{ entry: "./cmd/tool" }],
+          proposal,
+          proposalHost: bare,
+          readings: { overlays: [] },
+        }),
+      );
+    } finally {
+      go.reply = () => undefined;
+    }
+    return copied;
+  };
+  assert.deepEqual(checksums(true), [false]);
+  assert.deepEqual(checksums(false), [true]);
+  fs.mkdirSync(path.join(bare, "go.sum"));
+  assert.throws(() => checksums(true), /go\.sum/, "a manifest is a file");
+  fs.rmSync(sums);
+
+  // A record of another shape is asked again, not believed. The last one is
+  // whole, so it shows that a changed record is read.
   own();
   const answers = path.join(
     listed((store) => store.root).value,
     SourceBuildCacheLayout.ANSWER_CACHE_DIRNAME,
   );
+  const kept = { Dir: "cmd/tool", GoFiles: ["kept.go"], Name: "main" };
   for (const value of [
     [],
     [{ Name: "main" }, { Name: "main" }],
     [{ Name: 7 }],
     ["main"],
     { length: 1 },
+    [{ GoFiles: ["kept.go"], Name: "main" }],
+    [{ ...kept, Error: { Err: "refused" } }],
+    [kept],
   ])
     ledger.row(`the record ${JSON.stringify(value)}`, () => {
       // A record an earlier row left damaged is asked again here.
@@ -388,15 +432,23 @@ export function test_native_source_selection_reuses_recorded_answers_until_input
       let damaged = 0;
       for (const name of fs.readdirSync(answers)) {
         const file = path.join(answers, name);
-        const entry = JSON.parse(fs.readFileSync(file, "utf8"));
+        const { checksum: _former, ...entry } = JSON.parse(
+          fs.readFileSync(file, "utf8"),
+        );
         if (entry.kind !== "go-package-selection") continue;
-        fs.writeFileSync(file, JSON.stringify({ ...entry, value }));
+        const body = JSON.stringify({ ...entry, value }).slice(1);
+        const checksum = crypto.createHash("sha256").update(body).digest("hex");
+        fs.writeFileSync(file, `{"checksum":"${checksum}",${body}`);
         ++damaged;
       }
       assert.ok(damaged > 0);
       const asked = own();
-      assert.equal(asked.listed, true);
-      assert.deepEqual(asked.value.GoFiles, ["main.go", "tagged.go"]);
+      const whole = Array.isArray(value) && value[0] === kept;
+      assert.equal(asked.listed, !whole);
+      assert.deepEqual(
+        asked.value.GoFiles,
+        whole ? ["kept.go"] : ["main.go", "tagged.go"],
+      );
     });
   ledger.throwIfFailed("A selection was believed or asked again wrongly");
 }

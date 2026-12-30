@@ -6,6 +6,7 @@ import factory, {
   type Node,
   SyntaxKind,
   addSyntheticLeadingComment,
+  addSyntheticTrailingComment,
 } from "../../../../../packages/factory/src/index";
 import { id, mod, print, ref } from "../../internal/helpers";
 import { parseClean } from "../../internal/oracle";
@@ -210,18 +211,41 @@ export const test_line_comments_never_cut_an_operand_from_its_keyword =
       [" c ", false, "return /* c */ a;"],
       [" c ", true, "return (/* c */\na);"],
       [" c\n", false, "return (/* c\n*/ a);"],
-    ] as const)
-      assert.equal(
-        print(
-          f.createReturnStatement(
-            addSyntheticLeadingComment(
-              id("a"),
-              SyntaxKind.MultiLineCommentTrivia,
-              comment,
-              ends,
-            ),
+      [" c\u2028", false, "return (/* c\u2028*/ a);"],
+      [" c\u2029", false, "return (/* c\u2029*/ a);"],
+    ] as const) {
+      const printed = print(
+        f.createReturnStatement(
+          addSyntheticLeadingComment(
+            id("a"),
+            SyntaxKind.MultiLineCommentTrivia,
+            comment,
+            ends,
           ),
         ),
-        expected,
       );
+      assert.equal(printed, expected);
+      assert.equal(new Function("a", printed)(42), 42, printed);
+    }
+
+    for (const sep of ["\u2028", "\u2029"]) {
+      const brokenLabel = addSyntheticLeadingComment(
+        id("L"),
+        SyntaxKind.MultiLineCommentTrivia,
+        ` c${sep}`,
+      );
+      assert.equal(
+        print(f.createBreakStatement(brokenLabel)),
+        `/* c${sep}*/ break L;`,
+      );
+      const brokenPostfix = f.createPostfixUnaryExpression(
+        addSyntheticTrailingComment(
+          id("x"),
+          SyntaxKind.MultiLineCommentTrivia,
+          ` c${sep}`,
+        ),
+        SyntaxKind.PlusPlusToken,
+      );
+      assert.equal(print(brokenPostfix), `(x /* c${sep}*/)++`);
+    }
   };

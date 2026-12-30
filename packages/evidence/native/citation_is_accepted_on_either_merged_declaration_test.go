@@ -15,12 +15,12 @@ import (
  *
  *  1. Cite the same section from the first declaration, then from the second.
  *  2. Run the graph over a claim owing that section.
- *  3. Assert both are silent.
+ *  3. Assert both are silent, and owe the section without the citation.
  *
- * @evidence contracts/testing.md#behavioral-verification For two fixtures (the `@evidence docs/spec.md#sale-price` block on `interface ISale`, and the same block on the merged `namespace ISale`), runIndexRule runs the graph rule with a claim owing that section and each run must report no diagnostic.
+ * @evidence contracts/testing.md#behavioral-verification For two fixtures (the `@evidence docs/spec.md#sale-price` block on `interface ISale`, and the same block on the merged `namespace ISale`), runIndexRule runs the graph rule with a claim owing that section and each run must report no diagnostic, and owe that heading once the citation is taken away.
  * @evidence contracts/testing.md#independent-expectations The expected silence is authored from the merged-identity contract that a citation is judged on the identity, not on the declaration carrying it, so placement on either half discharges the obligation without a placement diagnostic.
- * @evidence contracts/testing.md#distinguishing-cases The two placements are iterated over a map of named fixtures with the name in the failure message; a rule that accepted only the first declaration would fail the second run, and one that required both would fail both.
- * @evidence contracts/testing.md#execution-ownership TestCitationIsAcceptedOnEitherMergedDeclaration is a Go unit entry in the native test process that loops over two inline fixtures (not t.Run subtests); runIndexRule holds each in memory and calls the graph rule directly, with no consumer install or product host.
+ * @evidence contracts/testing.md#distinguishing-cases The two placements are named t.Run rows, each against the same source without its citation; a rule that accepted only the first declaration would fail the second run, and one that required both would fail both.
+ * @evidence contracts/testing.md#execution-ownership TestCitationIsAcceptedOnEitherMergedDeclaration is a Go unit entry in the native test process that owns two t.Run rows; runIndexRule holds each in memory and calls the graph rule directly, with no consumer install or product host.
  */
 func TestCitationIsAcceptedOnEitherMergedDeclaration(t *testing.T) {
   for name, source := range map[string]string{
@@ -47,12 +47,11 @@ export namespace ISale {
 }
 `,
   } {
-    messages := runIndexRule(t, map[string]string{
-      "docs/spec.md": "## Sale Price {#sale-price}\n",
-      "src/ISale.ts": source,
-    }, mergedIdentityGraphConfig)
-    if len(messages) != 0 {
-      t.Fatalf("%s: a citation must be accepted wherever it sits on a merged identity, got:\n%v", name, messages)
-    }
+    t.Run(name, func(t *testing.T) {
+      assertSatisfied(t, runIndexRule, map[string]string{
+        "docs/spec.md": "## Sale Price {#sale-price}\n",
+        "src/ISale.ts": source,
+      }, mergedIdentityGraphConfig, owedUnit{"Markdown H2", "docs/spec.md#sale-price"})
+    })
   }
 }

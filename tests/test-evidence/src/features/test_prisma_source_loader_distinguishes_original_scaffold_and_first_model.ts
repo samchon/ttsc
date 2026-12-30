@@ -3,6 +3,7 @@ import fs from "node:fs";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
+import { TestFailureLedger } from "../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../utils/src/TestProject";
 
 /**
@@ -46,14 +47,8 @@ export async function test_prisma_source_loader_distinguishes_original_scaffold_
     }>;
   };
   const root = TestProject.tmpdir("prisma-original-scaffold-model-");
-  const failures: Error[] = [];
-  const check = (label: string, operation: () => void): void => {
-    try {
-      operation();
-    } catch (cause) {
-      failures.push(new Error(label, { cause }));
-    }
-  };
+  const failures = new TestFailureLedger();
+  const check = failures.row.bind(failures);
   try {
     TestProject.writeFiles(root, {
       "prisma/schema/main.prisma": `generator client {
@@ -96,20 +91,16 @@ generator markdown {
           ),
         );
       } catch (cause) {
-        failures.push(new Error(label + ":source load", { cause }));
+        failures.add(new Error(label + ":source load", { cause }));
       }
     }
   } catch (cause) {
-    failures.push(new Error("scaffold/model preparation", { cause }));
+    failures.add(new Error("scaffold/model preparation", { cause }));
   } finally {
     check("cleanup:remove", () =>
       fs.rmSync(root, { recursive: true, force: true }),
     );
     check("cleanup:absence", () => assert.equal(fs.existsSync(root), false));
   }
-  if (failures.length)
-    throw new AggregateError(
-      failures,
-      "Original Prisma scaffold/model admission failed.",
-    );
+  failures.throwIfFailed("Original Prisma scaffold/model admission failed.");
 }

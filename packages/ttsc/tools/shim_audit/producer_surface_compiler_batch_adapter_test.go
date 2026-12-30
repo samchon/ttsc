@@ -39,11 +39,15 @@ func TestProducerSurfaceAdmitsOnlyPrivateCompilerBatchAdapter(t *testing.T) {
     {"type alias", optIn, "batch", privateAdapter + "\ntype Batch = optional.Batch", false},
   } {
     t.Run(tc.name, func(t *testing.T) {
-      source := fmt.Sprintf("%spackage compiler\nimport optional %q\n%s\n", tc.header, internalPrefix+tc.imported, tc.declaration)
+      source := fmt.Sprintf("%spackage compiler\nimport optional %q\n%s\n", tc.header, defaultInternalPrefix+tc.imported, tc.declaration)
       if err := os.WriteFile(filepath.Join(compiler, "batch.go"), []byte(source), 0o600); err != nil {
         t.Fatal(err)
       }
-      _, err := scanShimProducerSurface(root, nil)
+      surface, err := scanShimReachable(root)
+      if err != nil {
+        t.Fatal(err)
+      }
+      _, err = surface.producerSurface(nil)
       if tc.allowed {
         if err != nil {
           t.Fatal(err)

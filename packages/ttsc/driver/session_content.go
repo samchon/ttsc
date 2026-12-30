@@ -65,6 +65,9 @@ func (s *Session) AdvanceContent(paths []string, document string) (moved []strin
     return nil, 0, 0, 0, false
   }
   disk := DefaultFS()
+  if s.overlay != nil && s.overlay.disk() != nil {
+    disk = compilerFS(s.overlay.disk())
+  }
   var texts []string
   if snapshot != nil {
     if texts, ok = snapshot.advance(document, files, disk); !ok {
@@ -89,10 +92,10 @@ func (s *Session) AdvanceContent(paths []string, document string) (moved []strin
   defer func() { s.advancing = false }()
   s.install(edits)
   if p.inputObserver != nil {
-    p.inputObserver.reread(files)
+    p.inputObserver.Reread(files)
   }
   if p.sourceInputs != nil {
-    p.sourceInputs.reread(files)
+    p.sourceInputs.Reread(files)
   }
   p.ResetSourceProjection()
   p.replacedInputs = nil

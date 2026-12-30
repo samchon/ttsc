@@ -107,11 +107,13 @@ export async function test_ttsx_beside_a_register_host_does_not_wait_for_its_bui
   );
   try {
     let stderr = "";
-    host.stderr.on("data", (chunk) => (stderr += chunk));
+    host.stderr.setEncoding("utf8").on("data", (text: string) => {
+      stderr += text;
+    });
     await new Promise<void>((resolve, reject) => {
       let stdout = "";
-      host.stdout.on("data", (chunk) => {
-        stdout += chunk;
+      host.stdout.setEncoding("utf8").on("data", (text: string) => {
+        stdout += text;
         if (stdout.includes("server up")) resolve();
       });
       void exited.then((code) =>

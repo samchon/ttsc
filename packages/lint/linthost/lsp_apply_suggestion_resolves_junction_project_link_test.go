@@ -2,9 +2,7 @@
 
 package linthost
 
-import (
-  "testing"
-)
+import "testing"
 
 // TestLSPApplySuggestionResolvesJunctionProjectLink verifies the logical editor
 // URI survives the Windows NTFS junction boundary through suggestion discovery
@@ -14,7 +12,7 @@ import (
 // URI. The admission guards must resolve that alias without hiding outside-cwd
 // or node_modules targets behind other junctions.
 //
-//  1. Create the project, outside-source and dependency aliases with mklink /J.
+//  1. Create the project, outside-source and dependency aliases as junctions.
 //  2. Discover and execute the authored prefer-as-const suggestion.
 //  3. Require logical URI edits, unchanged physical bytes and both guard results.
 //

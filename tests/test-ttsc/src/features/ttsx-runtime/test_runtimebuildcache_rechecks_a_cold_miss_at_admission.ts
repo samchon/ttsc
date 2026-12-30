@@ -6,7 +6,8 @@ import { RuntimeBuildCache } from "../../../../../packages/ttsc/src/compiler/int
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
- * A producer finishes after a reader's last miss and before it takes the lock.
+ * Verifies a reader takes the build of a producer that finished after the
+ * reader's last miss and before the reader took the lock.
  *
  * 1. Publish a document or park a build at the miss, with and without a newly
  *    registered variable. The reader must get the producer's exact bytes.

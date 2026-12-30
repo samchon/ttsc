@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import { createRequire } from "node:module";
@@ -54,10 +55,10 @@ export function test_a_patched_package_runs_its_separate_files(): void {
       // npm with `npm patch` or patch-package, Yarn's `node-modules` linker and
       // Bun's hoisted one patch the package in its ordinary place.
       ["node_modules/ttsc", "node_modules/.cache/ttsc/identities/package.ttsc"],
-      // pnpm. The name of the record keeps the end of a long folder name.
+      // pnpm. The name of the record keeps the end of a long folder name plus a root hash.
       [
         "node_modules/.pnpm/ttsc@1.2.3_patch_hash=ac956a6d8b6aa6765af11502ef68d129f11d9c9ebc78766dce99d20d11cda445_typescript@7.1.2/node_modules/ttsc",
-        "node_modules/.cache/ttsc/identities/package.tsc@1.2.3_patch_hash_ac956a6d8b6aa6765af11502ef68d129f11d9c9ebc78766dce99d20d11cda445_typescript@7.1.2_node_modules_ttsc",
+        "node_modules/.cache/ttsc/identities/package.56a6d8b6aa6765af11502ef68d129f11d9c9ebc78766dce99d20d11cda445_typescript@7.1.2_node_modules_ttsc",
       ],
       // Yarn's `pnpm` linker names the folder of the package otherwise.
       [
@@ -107,8 +108,15 @@ export function test_a_patched_package_runs_its_separate_files(): void {
       next.label();
       if (record === undefined) assert.notDeepEqual(next.read(), [], root);
       else {
+        const rootHash = crypto
+          .createHash("sha256")
+          .update(root)
+          .digest("hex")
+          .slice(0, 16);
         assert.deepEqual(next.read(), [], root);
-        assert.ok(fs.existsSync(path.join(parent, name, `${record}.json`)));
+        assert.ok(
+          fs.existsSync(path.join(parent, name, `${record}.${rootHash}.json`)),
+        );
       }
     }
 
@@ -202,7 +210,12 @@ export function test_a_patched_package_runs_its_separate_files(): void {
     "identities",
   ]);
   const records = fs.readdirSync(path.join(cache, "identities"));
-  assert.deepEqual(records, ["package.ttsc.json"]);
+  const countedHash = crypto
+    .createHash("sha256")
+    .update(root)
+    .digest("hex")
+    .slice(0, 16);
+  assert.deepEqual(records, [`package.ttsc.${countedHash}.json`]);
   // Every settled file that was read answers for the later processes.
   const others = ask(root, settled);
   assert.equal(others.label(), undefined);
@@ -250,14 +263,12 @@ export function test_a_patched_package_runs_its_separate_files(): void {
 
   // The change time tells an edit that restores both length and time.
   const file = path.join(root, "lib", "inner.js");
-  const { mtime } = fs.statSync(file);
-  // Some file systems count time coarsely, so wait for its next step.
-  const { ctimeMs } = fs.statSync(file);
-  do {
-    fs.writeFileSync(file, inner("edited"));
-    fs.utimesSync(file, mtime, mtime);
-  } while (fs.statSync(file).ctimeMs === ctimeMs);
-  const patched = ask(root, settled);
+  const { mtime, ctimeMs } = fs.statSync(file);
+  fs.writeFileSync(file, inner("edited"));
+  fs.utimesSync(file, mtime, mtime);
+  const bumped = (target: string, current: number): number =>
+    target === file ? ctimeMs + 1_000 : current;
+  const patched = ask(root, settled, undefined, bumped);
   assert.equal(patched.edited("lib/inner.js"), true);
   assert.equal(patched.edited("lib/last.js"), false);
   // `contents.js` tells that the edit is one of the version that runs.
@@ -265,7 +276,7 @@ export function test_a_patched_package_runs_its_separate_files(): void {
   patched.idle();
   const label = patched.label();
   // A kept content that differs from the packed one is still an edit.
-  const known = ask(root, settled);
+  const known = ask(root, settled, undefined, bumped);
   assert.equal(known.label(), label);
   assert.equal(known.edited("lib/inner.js"), true);
   assert.deepEqual(known.read(), ["lib/contents.js"]);
@@ -280,10 +291,10 @@ export function test_a_patched_package_runs_its_separate_files(): void {
     JSON.stringify({ ...kept, root: parent }),
   ]) {
     fs.writeFileSync(record, text);
-    const broken = ask(root, settled);
+    const broken = ask(root, settled, undefined, bumped);
     assert.equal(broken.label(), label, text);
     assert.deepEqual(broken.read(), all, text);
-    assert.deepEqual(ask(root, settled).read(), []);
+    assert.deepEqual(ask(root, settled, undefined, bumped).read(), []);
     assert.deepEqual(JSON.parse(fs.readFileSync(record, "utf8")), kept);
   }
 
@@ -296,8 +307,8 @@ export function test_a_patched_package_runs_its_separate_files(): void {
     ["relative", false, all],
   ] as const) {
     if (exists) fs.mkdirSync(place);
-    assert.equal(ask(root, settled, place).label(), label, place);
-    const second = ask(root, settled, place);
+    assert.equal(ask(root, settled, place, bumped).label(), label, place);
+    const second = ask(root, settled, place, bumped);
     assert.equal(second.label(), label, place);
     assert.deepEqual(second.read(), reads, place);
     assert.equal(fs.existsSync(place), exists, place);
@@ -309,7 +320,7 @@ export function test_a_patched_package_runs_its_separate_files(): void {
   const outside = path.join(parent, "outside");
   fs.mkdirSync(outside);
   fs.symlinkSync(outside, cache, "junction");
-  assert.equal(ask(root, settled).label(), label);
+  assert.equal(ask(root, settled, undefined, bumped).label(), label);
   assert.deepEqual(fs.readdirSync(outside), []);
 }
 
@@ -383,7 +394,7 @@ function ask(
   root: string,
   now: () => number,
   configured?: string,
-  changed?: number,
+  changed?: number | ((file: string, ctimeMs: number) => number),
 ): IContents & {
   buffers(): number;
   idle(): void;
@@ -424,9 +435,24 @@ function ask(
     statSync: (file: string, options: fs.StatSyncOptions) => {
       ++stats;
       const stat = fs.statSync(file, options);
-      return stat !== undefined && changed !== undefined
-        ? { size: stat.size, mtimeMs: stat.mtimeMs, ctimeMs: changed }
-        : stat;
+      if (stat === undefined || changed === undefined) return stat;
+      const originalCtimeMs = Number(stat.ctimeMs);
+      const ctimeMs =
+        typeof changed === "function"
+          ? changed(file, originalCtimeMs)
+          : changed;
+      if (ctimeMs === originalCtimeMs) return stat;
+      const ctimeNs = BigInt(Math.trunc(ctimeMs)) * 1_000_000n;
+      return {
+        dev: stat.dev,
+        ino: stat.ino,
+        size: stat.size,
+        mtimeMs: stat.mtimeMs,
+        mtimeNs: "mtimeNs" in stat ? stat.mtimeNs : 0n,
+        ctimeMs: options?.bigint ? BigInt(Math.trunc(ctimeMs)) : ctimeMs,
+        ctimeNs,
+        isFile: () => stat.isFile(),
+      };
     },
   };
   const filename = path.join(root, "lib", "contents.js");

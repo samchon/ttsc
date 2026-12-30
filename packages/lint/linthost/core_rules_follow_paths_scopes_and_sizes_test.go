@@ -51,6 +51,19 @@ func TestCoreRulesFollowPathsScopesAndSizes(t *testing.T) {
     {"getter-return", "class A { get b() { a: for (;;) { d: for (;;) { if (c) return 1; continue a; } } } }", nil},
     {"getter-return", "class A { get b() { a: { if (c) break a; return 1; } } }", []string{"get b() { a: { if (c) break a; return 1; } }"}},
     {"getter-return", "class A { get b() { a: do { if (c) continue a; return 1; } while (d); } }", []string{"get b() { a: do { if (c) continue a; return 1; } while (d); }"}},
+    {"getter-return", "class A { get b() { a: do { d: { if (c) break d; if (e) continue a; } return 1; } while (true); } }", nil},
+    {"getter-return", "class A { get b() { a: return 1; } get c() { a: d(); } }", []string{"get c() { a: d(); }"}},
+    // As in ESLint, only the test of a loop is folded.
+    {"getter-return", "class A { get b() { if (true) { return 1; } } get c() { if (true) { return 1; } else { return 2; } } }", []string{"get b() { if (true) { return 1; } }"}},
+    {"getter-return", "class A { get b() { if (false) { d(); } else { return 1; } } get c() { while (false) { d(); } return 1; } }", []string{"get b() { if (false) { d(); } else { return 1; } }"}},
+    {"getter-return", "class A { get b() { switch (c) { case 1: d(); default: return 1; } } }", nil},
+    {"getter-return", "class A { get b() { switch (c) { case 1: return 1; default: d(); } } }", []string{"get b() { switch (c) { case 1: return 1; default: d(); } }"}},
+
+    {"no-else-return", "function f() { if (a) { if (b) return 1; else return 2; } else { c(); } }", []string{"{ c(); }", "return 2;"}},
+    {"no-else-return", "function f() { if (a) { if (b) { c(); return 1; } else { return 2; } } else { d(); } }", []string{"{ d(); }", "{ return 2; }"}},
+    {"no-else-return", "function f() { if (a) { if (b) { c(); } else { return 2; } } else { d(); } }", nil},
+    {"no-else-return", "function f() { if (a) { if (b) {} else return 2; if (c) return 3; } else { d(); } }", nil},
+
     {"getter-return", "Object.defineProperty(a, 'b', { get() { c(); } }); Object.defineProperty(a, 'b', { get: function () { c(); } }); Reflect['defineProperty'](a, 'b', ({ 'get': () => { c(); } } as D));", []string{"get() { c(); }", "get: function () { c(); }", "'get': () => { c(); }"}},
     {"getter-return", "Object.defineProperties(a, { b: { get() { c(); } } }); Object.create(a, { b: { get() { d(); } } });", []string{"get() { c(); }", "get() { d(); }"}},
     {"getter-return", "Object.defineProperty(a, 'b', { get() { return 1; }, set() {} }); Object.defineProperty(a, 'b', { get: () => c }); Object.defineProperty(a, 'b', { get: c });", nil},
@@ -125,6 +138,7 @@ func TestCoreRulesFollowPathsScopesAndSizes(t *testing.T) {
     {"no-magic-numbers", "f({ a: 5, b: (-5), c: 5 as const, 6: a, 7() {}, [8]: b, [9]() {} }); a.b = 5; a[b] += 5; const { 5: c } = a; f(0n, -1n);", nil},
     {"no-magic-numbers", "<C size={5} data={f(6)}>{7}</C>;", []string{"6"}},
     {"no-magic-numbers", "a = 5; (a) = 6; [a.b = 7] = c; ({ a = 8 } = c); const { b = 9 } = c; f({ a: 10 + b }); class A { c = 11; [12]() {} }", []string{"5", "6", "7", "8", "9", "10", "11", "12"}},
+    {"no-magic-numbers", "for ([a.b = 5] of c); for ({ d: a.b = 6 } of c); for (a of b) a.b = 7;", []string{"5", "6"}},
     {"no-magic-numbers", "a[4294967294]; a[+2]; a[5n]; a[-5]; a[2.5]; a[4294967295]; f(5n, -6n);", []string{"-5", "2.5", "4294967295", "5n", "-6n"}},
     {"typescript/no-magic-numbers", "const a = 60, b = -5; a[2]; parseInt(a, 10); enum E { A = -5 } f({ a: 5 }); a.b = 5; f(1n, 0n, -1n);", nil},
     {"typescript/no-magic-numbers", "let a = -5; f(5); f(5n);", []string{"-5", "5", "5n"}},
@@ -133,6 +147,7 @@ func TestCoreRulesFollowPathsScopesAndSizes(t *testing.T) {
     {"prefer-destructuring", "const a = b.a; const c = b[0];", []string{"a = b.a", "c = b[0]"}},
     {"prefer-destructuring", "a = b.a; (c) = b[0]; d.e = b[1];", []string{"a = b.a", "(c) = b[0]", "d.e = b[1]"}},
     {"prefer-destructuring", "a = b.c; a.b = c.b; a += b.a; a = b?.a; [a = b.a] = c; ({ d: a = b.a } = c); a = b[1.5]; const e = b[1.5]; [a] = b[0]; const g = h().g; const i = j[k];", nil},
+    {"prefer-destructuring", "for ([a = b.a] of c); for ({ d: a = b.a } of c); for (a of c) a = b.a;", []string{"a = b.a"}},
     {"prefer-arrow-callback", "f(function () { return () => this.a; }); f(function () { () => arguments; }); f(function () { new.target; }); f(function (a = this) {}); f(function (this: A) {});", nil},
     {"prefer-arrow-callback", "f(function g() { return function () { g(); }; });", nil},
     {"prefer-arrow-callback", "f(function () { return function () { this; arguments; new.target; }; }); f(function g() { a.g; a.arguments; }); f(function () { import.meta; });", []string{"function () { return function () { this; arguments; new.target; }; }", "function g() { a.g; a.arguments; }", "function () { import.meta; }"}},
@@ -188,6 +203,8 @@ func TestCoreRulesFollowPathsScopesAndSizes(t *testing.T) {
   names := "function f() { " + repeat("({ [a && b]() {} });", 20) + " }"
   decorated := "function f() { class A { " + repeat("@(a && b) c() {} @(a && b) d; ", 10) + "} }"
   deep := repeat("if (a) { ", 4) + "if (b) {}" + repeat(" }", 4)
+  // The loop and the default in its head are a path each.
+  heads := "function f() { " + repeat("for ([a = 1] of b) {}", 10) + " }"
   lines, statements := repeat("\n", 50), repeat("a;", 11)
   nested := "function f() { if (a) {" + statements[2:] + "} }"
   rows = append(rows,
@@ -196,6 +213,8 @@ func TestCoreRulesFollowPathsScopesAndSizes(t *testing.T) {
     row{"complexity", "function f() { " + repeat("() => a && b;", 20) + " class A { static { " + repeat("a && b;", 19) + " } c = a && b; } }", nil},
     row{"complexity", "function f() { class A { static { " + repeat("a && b;", 20) + " } } }", []string{"static { " + repeat("a && b;", 20) + " }"}},
     row{"complexity", "class A { b = a" + repeat(" && a", 20) + "; c = a" + repeat(" && a", 19) + "; d; }", []string{"a" + repeat(" && a", 20)}},
+    row{"complexity", heads, []string{heads}},
+    row{"complexity", strings.Replace(heads, "a = 1", "a", 1), nil},
     row{"complexity", names, []string{names}},
     row{"complexity", decorated, []string{decorated}},
     row{"max-depth", "class A { constructor() { " + deep + " } get b() { " + deep + " } set b(c) { " + deep + " } }", []string{"if (b) {}", "if (b) {}", "if (b) {}"}},
@@ -246,7 +265,8 @@ func TestCoreRulesFollowPathsScopesAndSizes(t *testing.T) {
     }
     findings := engine.Run([]*shimast.SourceFile{parseTS(t, row.source)}, nil)
     if len(findings) != len(row.want) {
-      t.Fatalf("%s on %q: %d findings, want %d", row.rule, row.source, len(findings), len(row.want))
+      t.Errorf("%s on %q: %d findings, want %d", row.rule, row.source, len(findings), len(row.want))
+      continue
     }
     for i, finding := range findings {
       if !strings.Contains(finding.Message, row.want[i]) {

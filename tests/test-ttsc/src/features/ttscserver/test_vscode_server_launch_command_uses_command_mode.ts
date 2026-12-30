@@ -24,9 +24,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    shim whose working directory is a drive root, and read the quoted
  *    arguments from the environment it starts with.
  *
- * @evidence contracts/testing.md#behavioral-verification Calls createServerLaunchCommand for a JS launcher, a native launcher and a Windows .cmd launcher, plus executeCommandIDPrefix for two roots, and asserts command, args, windowsVerbatimArguments, the cmd /d /s /c payload and the full commandShimEnvironment.
+ * @evidence contracts/testing.md#behavioral-verification Calls createServerLaunchCommand for a JS launcher, a native launcher and a Windows .cmd launcher, plus executeCommandIDPrefix for two roots, and asserts command, args, windowsVerbatimArguments, the cmd switches, the payload and the full commandShimEnvironment.
  * @evidence contracts/testing.md#independent-expectations The expected argument vectors are authored literals (--stdio, --cwd=, the suppressed command IDs ttsc.lint.fixAll,ttsc.format.document, --execute-command-id-prefix=, --tsconfig=), the shim payload is the literal six-placeholder string, and the prefix is only required to match ttsc.vscode.<16 hex>. and to differ between roots.
- * @evidence contracts/testing.md#distinguishing-cases The JavaScript launcher runs through process.execPath with the script as first argument and the native launcher runs directly, neither with verbatim arguments; the .cmd launcher runs through cmd.exe /d /s /c with pre-quoted environment slots and verbatim arguments; two project roots must get different prefixes. Every script extension runs through Node, both batch extensions in any letter case through the shell that ComSpec names or cmd.exe, and only on Windows. A candidate without a tsconfig is not covered.
+ * @evidence contracts/testing.md#distinguishing-cases The JavaScript launcher runs through process.execPath with the script as first argument and the native launcher runs directly, neither with verbatim arguments; the .cmd launcher runs through cmd.exe /d /v:off /s /c with pre-quoted environment slots and verbatim arguments; two project roots must get different prefixes. Every script extension runs through Node, both batch extensions in any letter case through the shell that ComSpec names or cmd.exe, and only on Windows. A candidate without a tsconfig is not covered.
  * @evidence contracts/testing.md#execution-ownership Unit test discovered once under src/features/ttscserver; it calls the pure serverResolution launch-planning functions and spawns nothing: no VS Code host, language client, cmd.exe or ttscserver process runs.
  */
 export function test_vscode_server_launch_command_uses_command_mode() {
@@ -93,10 +93,14 @@ export function test_vscode_server_launch_command_uses_command_mode() {
   assert.equal(parsed.js.windowsVerbatimArguments, undefined);
   assert.equal(parsed.native.windowsVerbatimArguments, undefined);
   assert.equal(parsed.cmd.command, "cmd.exe");
-  assert.equal(parsed.cmd.args[0], "/d");
-  assert.equal(parsed.cmd.args[1], "/s");
-  assert.equal(parsed.cmd.args[2], "/c");
-  const cmdPayload = parsed.cmd.args[3] ?? "";
+  // Without `/v:off` a machine that expands variables late would replace a
+  // name between two exclamation marks (samchon/ttsc#4030).
+  assert.deepEqual(
+    parsed.cmd.args.slice(0, -1),
+    ["/d", "/v:off", "/s", "/c"],
+    "cmd.exe expands no name between exclamation marks",
+  );
+  const cmdPayload = parsed.cmd.args.at(-1);
   assert.equal(
     cmdPayload,
     '"%TTSC_VSCODE_COMMAND_SHIM_ARG_0% %TTSC_VSCODE_COMMAND_SHIM_ARG_1% %TTSC_VSCODE_COMMAND_SHIM_ARG_2% %TTSC_VSCODE_COMMAND_SHIM_ARG_3% %TTSC_VSCODE_COMMAND_SHIM_ARG_4% %TTSC_VSCODE_COMMAND_SHIM_ARG_5%"',
@@ -125,6 +129,9 @@ export function test_vscode_server_launch_command_uses_command_mode() {
   const kinds: [string, NodeJS.Platform, NodeJS.ProcessEnv, string][] = [
     ["server.cjs", "linux", {}, process.execPath],
     ["server.mjs", "win32", {}, process.execPath],
+    ["SERVER.JS", "win32", {}, process.execPath],
+    ["SERVER.CJS", "linux", {}, process.execPath],
+    ["SERVER.MJS", "darwin", {}, process.execPath],
     ["server.bat", "win32", {}, "cmd.exe"],
     ["SERVER.CMD", "win32", { ComSpec: "D:\\cmd.exe" }, "D:\\cmd.exe"],
     ["server.cmd", "linux", {}, "server.cmd"],
@@ -143,10 +150,13 @@ export function test_vscode_server_launch_command_uses_command_mode() {
   );
 
   // The working directory of a drive ends in a backslash, which would escape
-  // the closing quote.
+  // the closing quote, and caller env must be forwarded into executable options.
   const drive = { cwd: "C:\\", resolveFrom: "C:\\" };
-  const shim = mod.createServerExecutable("server.cmd", drive, "win32", {});
+  const shim = mod.createServerExecutable("server.cmd", drive, "win32", {
+    CUSTOM_FLAG: "kept",
+  });
   assert.equal(shim.options?.windowsVerbatimArguments, true);
+  assert.equal(shim.options?.env?.CUSTOM_FLAG, "kept");
   assert.deepEqual(
     Object.fromEntries(
       Object.entries(shim.options!.env!).filter(([name]) =>

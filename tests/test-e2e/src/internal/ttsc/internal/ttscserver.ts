@@ -1,3 +1,4 @@
+import { TestProject } from "@ttsc/testing";
 import assert from "node:assert/strict";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
@@ -66,9 +67,9 @@ export class TtscserverClient {
       },
     );
     this.child.once("error", (error) => this.rejectPending(error));
-    this.child.stderr.on("data", (chunk: Buffer) => {
+    this.child.stderr.setEncoding("utf8").on("data", (text: string) => {
       // Drain stderr so upstream tsgo logs do not block the pipe.
-      this.stderr = (this.stderr + chunk.toString("utf8")).slice(-65536);
+      this.stderr = (this.stderr + text).slice(-65536);
     });
     this.child.stdin.on("error", () => {
       // A write that loses the race with the child's exit (EPIPE) must not
@@ -587,34 +588,16 @@ function formatUnknown(value: unknown): string {
  * encode the absolute path themselves.
  */
 export function ttscPackageRoot(): string {
-  return path.join(findWorkspaceRoot(process.cwd()), "packages", "ttsc");
+  return path.join(TestProject.WORKSPACE_ROOT, "packages", "ttsc");
 }
 
-export function ttscNativeBinary(): string {
-  const binary = path.join(
-    findWorkspaceRoot(process.cwd()),
-    "packages",
-    `ttsc-${process.platform}-${process.arch}`,
-    "bin",
-    process.platform === "win32" ? "ttsc.exe" : "ttsc",
-  );
+function ttscNativeBinary(): string {
+  const binary = TestProject.NATIVE_BINARY;
   assert.ok(
     fs.existsSync(binary),
     `ttsc native binary does not exist: ${binary}`,
   );
   return binary;
-}
-
-function findWorkspaceRoot(start: string): string {
-  let dir = path.resolve(start);
-  for (;;) {
-    if (fs.existsSync(path.join(dir, "pnpm-workspace.yaml"))) return dir;
-    const parent = path.dirname(dir);
-    if (parent === dir) {
-      throw new Error(`Unable to find workspace root from ${start}`);
-    }
-    dir = parent;
-  }
 }
 
 function prependGoToPath(): string | undefined {

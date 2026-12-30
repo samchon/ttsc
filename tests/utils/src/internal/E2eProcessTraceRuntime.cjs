@@ -6,6 +6,8 @@ const path = require("node:path");
 const { errorMonitor } = require("node:events");
 const { promisify } = require("node:util");
 
+const OpenWork = require("./OpenWorkRuntime.cjs");
+
 const WRITER_LIMIT = 256 * 1024 * 1024;
 const PAYLOAD_LIMIT = 64 * 1024 * 1024;
 const { sink, begin, record } = createWriter("TTSC_E2E_TRACE");
@@ -16,6 +18,7 @@ const { begin: beginUnit, record: recordUnit } = createWriter("TTSC_UNIT_TRACE")
  * Calls retain their original arguments, returned child/results, IO and errors.
  * Disabled tracing performs no file IO; enabled writes belong to the external
  * coordinator root and failures never replace the observed operation's result.
+ * Each command is recorded as open work until it ends, so a hang names it.
  *
  * @evidence contracts/common.md#principled-implementation Supported original child primitives execute once; opt-in side-channel events never manufacture process success or alter captured output.
  * @evidence contracts/common.md#clear-and-simple-design One test-only runtime owns event encoding and adapters, including embedded fixture consumers. The unit receipt writer has its own opt-in and state.
@@ -31,21 +34,23 @@ const E2eProcessTraceRuntime = {
   fork(...args) { return observeChild("fork", args); },
   execFile(...args) { return observeChild("execFile", args); },
   exec(...args) { return observeChild("exec", args); },
-  spawnSync(...args) { return observeSync(args); },
+  spawnSync(...args) { return nameSync(args, () => observeSync(args)); },
   execFileSync(file, args, options) {
-    if (!process.env.TTSC_E2E_TRACE) return Reflect.apply(cp.execFileSync, cp, arguments);
+    if (!process.env.TTSC_E2E_TRACE)
+      return nameSync(arguments, () => Reflect.apply(cp.execFileSync, cp, arguments));
     // These test callers provide the ordinary file/argv/options form.
     if (!Array.isArray(args)) { options = args; args = []; }
     options = options ?? {};
-    const result = observeSync([file, args, options]);
+    const result = E2eProcessTraceRuntime.spawnSync(file, args, options);
     if (!options.stdio && result.stderr) process.stderr.write(result.stderr);
     throwExecFailure(result, [options.argv0 || file, ...args].join(" "));
     return result.stdout;
   },
   execSync(command, options) {
-    if (!process.env.TTSC_E2E_TRACE) return Reflect.apply(cp.execSync, cp, arguments);
+    if (!process.env.TTSC_E2E_TRACE)
+      return nameSync(arguments, () => Reflect.apply(cp.execSync, cp, arguments));
     const selected = { ...options, shell: typeof options?.shell === "string" ? options.shell : true };
-    const result = observeSync([command, selected]);
+    const result = E2eProcessTraceRuntime.spawnSync(command, selected);
     if (!selected.stdio && result.stderr) process.stderr.write(result.stderr);
     throwExecFailure(result, command);
     return result.stdout;
@@ -261,8 +266,22 @@ function observeSync(args) {
   return result;
 }
 
-/** Adds supported listeners to the same returned child, without changing IO. */
+/** Records a synchronous command as open work while it runs. */
+function nameSync(args, run) {
+  const ended = OpenWork.begin(OpenWork.command(args));
+  try { return run(); }
+  finally { ended(); }
+}
+
+/** Records a child as open work until its streams have closed. */
 function observeChild(kind, args) {
+  const child = observeStart(kind, args);
+  child.once("close", OpenWork.begin(OpenWork.command(args)));
+  return child;
+}
+
+/** Adds supported listeners to the same returned child, without changing IO. */
+function observeStart(kind, args) {
   if (!process.env.TTSC_E2E_TRACE) return Reflect.apply(cp[kind], cp, args);
   const invocation = begin();
   const selected = invocation ? selection(kind, args) : undefined;

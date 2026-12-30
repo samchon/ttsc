@@ -29,7 +29,7 @@ import (
  *
  * @evidence contracts/testing.md#behavioral-verification Both inventory loaders run over real files with one supplied process. Each launch compares the documents that were asked for and the units that arrived, and the last step lists the store.
  * @evidence contracts/testing.md#independent-expectations The documents a process is due for are literals of the step. The units are derived from the bytes on disk, so an answer of an earlier state differs.
- * @evidence contracts/testing.md#distinguishing-cases An edited document, an edited file it refers to, a returned text, a parser of other bytes, a module that appears where it was looked for in vain, another executable, one of the same size, each variable that selects modules and each kind of NODE_OPTIONS move separately. Another loader and another project of the installation find nothing. A refusal, a URL, an incomplete observation, a shim, a damaged file and an outcome with other fields are asked in every launch.
+ * @evidence contracts/testing.md#distinguishing-cases Answers written one by one beyond the limit release the oldest. An edited document, an edited file it refers to, a returned text, a parser of other bytes, a module that appears where it was looked for in vain, another executable, one of the same size, each variable that selects modules and each kind of NODE_OPTIONS move separately. Another loader and another project of the installation find nothing. A refusal, a URL, an incomplete observation, a shim, a damaged file and an outcome with other fields are asked in every launch.
  * @evidence contracts/testing.md#execution-ownership TestBridgeAnswersOutliveALaunch owns one temporary installation and starts nothing. The clock is a variable of the case.
  */
 func TestBridgeAnswersOutliveALaunch(t *testing.T) {
@@ -73,7 +73,9 @@ func TestBridgeAnswersOutliveALaunch(t *testing.T) {
     return observed
   }
   orders := func() string { return swaggerContentDigest(root, "orders.yaml") }
-  schemaDigest := func() string { return prismaContentDigest(root, []string{"prisma/a.prisma"}) }
+  schemaDigest := func() string {
+    return prismaContentDigest(root, []string{"prisma/a.prisma"}, newPrismaCapture(evidenceSession{}))
+  }
   // operationDigest is what the process says of a document's one operation.
   operationDigest := func(source string) string {
     if source == "b.json" {
@@ -126,14 +128,11 @@ func TestBridgeAnswersOutliveALaunch(t *testing.T) {
 
   launch := func(step string, want ...string) {
     t.Helper()
-    memory := newEvidenceMemory()
+    session := evidenceSession{bridge: bridge, memory: newEvidenceMemory()}
     asked = []string{}
     config := decodeInventoryConfig(t, root, `{"claims":[{"type":"typescript","files":["src/**"],"reference":{"type":"prisma","files":["prisma/*.prisma"],"symbol":"model"}}]}`)
-    config.bridge, config.memory = bridge, memory
-    schemas, schemaProblems := loadPrismaInventories(root, config)
-    config = swaggerCacheConfig(t, "a.json", "b.json")
-    config.bridge, config.memory = bridge, memory
-    documents, documentProblems := loadSwaggerInventories(root, config)
+    schemas, schemaProblems := loadPrismaInventories(root, config, newPrismaCapture(session))
+    documents, documentProblems := loadSwaggerInventories(root, swaggerCacheConfig(t, "a.json", "b.json"), session)
     if !slices.Equal(asked, want) {
       t.Errorf("%s: asked for %q, want %q", step, asked, want)
     }
@@ -193,6 +192,8 @@ func TestBridgeAnswersOutliveALaunch(t *testing.T) {
     kept  bool
   }{
     {"--max-old-space-size=4096 --no-warnings", true},
+    {"--max_old_space_size=4096 --no_warnings", true},
+    {"--max-old-space-size=", false},
     {"--import=./setup.mjs", false},
     {"--no-warnings -r ./setup.cjs", false},
     {"--max-old-space-size 4096", false},
@@ -284,7 +285,7 @@ func TestBridgeAnswersOutliveALaunch(t *testing.T) {
   launch("within the month")
   clock = clock.Add(20 * 24 * time.Hour)
   for name, age := range map[string]time.Duration{
-    ".staging-1": 2 * time.Hour, "of-another-project": 2 * time.Hour, "unused": 31 * 24 * time.Hour,
+    ".ttsc-staging-1": 2 * time.Hour, "of-another-project": 2 * time.Hour, "unused": 31 * 24 * time.Hour,
   } {
     file := filepath.Join(store, name)
     if err := os.WriteFile(file, nil, 0o644); err != nil {
@@ -296,17 +297,16 @@ func TestBridgeAnswersOutliveALaunch(t *testing.T) {
   }
   write(map[string]string{"prisma/a.prisma": moved + "\n"})
   launch("a new answer", "schema")
-  if found := names(); len(found) != 5 || !slices.Contains(found, "of-another-project") || slices.Contains(found, ".staging-1") || slices.Contains(found, "unused") {
+  if found := names(); len(found) != 5 || !slices.Contains(found, "of-another-project") || slices.Contains(found, ".ttsc-staging-1") || slices.Contains(found, "unused") {
     t.Errorf("the store holds %q", found)
   }
-  clock = clock.Add(time.Second)
-  outcomes := map[string]any{}
-  for index := range bridgeAnswersLimit {
-    outcomes[decimal(index)] = swaggerDocumentOutcome{}
+  for index := range bridgeAnswersLimit + 1 {
+    clock = clock.Add(time.Second)
+    openBridgeAnswers(bridge, swaggerBridge, root).keep(observe(), map[string]any{decimal(index): swaggerDocumentOutcome{}})
   }
-  openBridgeAnswers(bridge, swaggerBridge, root).keep(observe(), outcomes)
-  // The two documents are the oldest of their loader. The schema is of another.
-  if found := names(); len(found) != bridgeAnswersLimit+3 {
+  // The limit and the last answer stay. The two documents are the oldest of
+  // their loader. The schema is of another.
+  if found := names(); len(found) != bridgeAnswersLimit+4 {
     t.Errorf("the store holds %d files", len(found))
   }
   launch("beyond the limit", "a.json", "b.json")

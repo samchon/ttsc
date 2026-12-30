@@ -2,8 +2,10 @@ package graph
 
 import (
   "bufio"
+  "cmp"
   "encoding/json"
   "io"
+  "slices"
   "sort"
   "strings"
 )
@@ -165,6 +167,10 @@ type DumpNode struct {
   // Missing text or an unusable boundary leaves this field empty.
   Signature string `json:"signature,omitempty"`
 
+  // Doc is the prose of the declaration's documentation comment before its
+  // first tag, in one line and uncapped. A declaration without prose omits it.
+  Doc string `json:"doc,omitempty"`
+
   File          string             `json:"file"`
   External      bool               `json:"external"`
   Ignored       bool               `json:"ignored,omitempty"`
@@ -308,23 +314,7 @@ func NewDump(g *Graph, project, tsconfig string, ignored map[string]bool, source
   // A nil slice encodes as JSON null, and null is not an empty list: a reader
   // validating `string[]` rejects it, and a reader that does not would have to
   // guess which of the two the producer meant. Every list on the wire is a list.
-  if provenance.Capabilities == nil {
-    provenance.Capabilities = []string{}
-  }
-  if provenance.Sources == nil {
-    provenance.Sources = []SourceDigest{}
-  }
-  if provenance.Universe.Configs == nil {
-    provenance.Universe.Configs = []FileDigest{}
-  }
-  if provenance.Universe.Roots == nil {
-    provenance.Universe.Roots = []RootFile{}
-  }
-
   diagnostics := ctx.diagnostics(origin.Diagnostics)
-  if diagnostics == nil {
-    diagnostics = []Diagnostic{}
-  }
   target := ctx.rel(tsconfig)
   if err := ctx.pathError(); err != nil {
     return Dump{}, err
@@ -433,6 +423,7 @@ func newDumpFacts(g *Graph, paths *dumpPathMapper, ignored map[string]bool, sour
       EnumMembers:    dumpEnumMembers(n.EnumMembers),
       ObjectMembers:  ctx.objectMembers(n),
       Signature:      ctx.declarationSignature(n),
+      Doc:            n.Doc,
       Evidence:       withoutFile(ctx.evidence(n.File, n.Pos, n.End)),
       Implementation: ctx.evidence(n.ImplementationFile, n.ImplementationPos, n.ImplementationEnd),
       Decorators:     decByNode[n.ID],
@@ -440,6 +431,7 @@ func newDumpFacts(g *Graph, paths *dumpPathMapper, ignored map[string]bool, sour
     })
   }
   sort.Slice(nodes, func(i, j int) bool { return nodes[i].ID < nodes[j].ID })
+  nodes = mergeSpellings(nodes)
 
   edges := make([]DumpEdge, 0, len(g.Edges))
   for _, e := range g.Edges {
@@ -452,20 +444,67 @@ func newDumpFacts(g *Graph, paths *dumpPathMapper, ignored map[string]bool, sour
       Evidence: evidence,
     })
   }
-  sort.Slice(edges, func(i, j int) bool {
-    if edges[i].From != edges[j].From {
-      return edges[i].From < edges[j].From
-    }
-    if edges[i].To != edges[j].To {
-      return edges[i].To < edges[j].To
-    }
-    return edges[i].Kind < edges[j].Kind
+  // Two spellings of one endpoint leave one edge, with the first evidence.
+  slices.SortFunc(edges, func(left, right DumpEdge) int {
+    return cmp.Or(
+      cmp.Compare(left.From, right.From),
+      cmp.Compare(left.To, right.To),
+      cmp.Compare(left.Kind, right.Kind),
+      compareEvidence(left.Evidence, right.Evidence),
+    )
+  })
+  edges = slices.CompactFunc(edges, func(left, right DumpEdge) bool {
+    return left.From == right.From && left.To == right.To && left.Kind == right.Kind
   })
 
   if err := ctx.pathError(); err != nil {
     return DumpFacts{}, ctx, err
   }
   return DumpFacts{Nodes: nodes, Edges: edges}, ctx, nil
+}
+
+// mergeSpellings makes one node of the declarations that share an id. A link
+// gives one file two paths, and a Program that reaches it under both holds two
+// equal sources, whose declarations are one on the wire. Only what other files
+// say about a declaration can differ between its spellings. nodes are in id
+// order.
+//
+// An artifact whose address looks like the id of a declaration is another
+// thing, and stays apart for the reader to refuse.
+func mergeSpellings(nodes []DumpNode) []DumpNode {
+  merged := nodes[:0]
+  for _, node := range nodes {
+    if last := len(merged) - 1; last >= 0 && merged[last].ID == node.ID && merged[last].Kind == node.Kind {
+      kept := &merged[last]
+      kept.Exported = kept.Exported || node.Exported
+      kept.Ignored = kept.Ignored && node.Ignored
+      if compareEvidence(node.Implementation, kept.Implementation) < 0 {
+        kept.Implementation = node.Implementation
+      }
+      continue
+    }
+    merged = append(merged, node)
+  }
+  return merged
+}
+
+// compareEvidence orders two places by file and position, a missing one last.
+func compareEvidence(left, right *DumpEvidence) int {
+  if left == nil || right == nil {
+    switch {
+    case left != nil:
+      return -1
+    case right != nil:
+      return 1
+    default:
+      return 0
+    }
+  }
+  return cmp.Or(
+    cmp.Compare(left.File, right.File),
+    cmp.Compare(left.StartLine, right.StartLine),
+    cmp.Compare(left.StartCol, right.StartCol),
+  )
 }
 
 // dumpEnumMembers projects an enum's members onto the wire shape, nil for a
@@ -615,15 +654,7 @@ func wireEdgeKind(kind EdgeKind, origin string) string {
 // recorded at build time, so a quoted member whose name contains a dot
 // (`"a.b"` becomes Name `C.a.b`) splits exactly; the qualified form is the full Name
 // when it differs from the simple name, and "" for a top-level declaration.
-// A node without a recorded simple name (a future virtual node) falls back to
-// the last dot-separated segment.
 func nodeNames(n *Node) (simple, qualified string) {
-  if n.Simple == "" && !n.HasSimple {
-    if dot := strings.LastIndex(n.Name, "."); dot >= 0 {
-      return n.Name[dot+1:], n.Name
-    }
-    return n.Name, ""
-  }
   if n.Simple == n.Name {
     return n.Simple, ""
   }
@@ -679,7 +710,7 @@ func (c *dumpContext) evidence(file string, pos, end int) *DumpEvidence {
 }
 
 func (c *dumpContext) evidenceWithFile(file string, pos, end int, includeFile bool) *DumpEvidence {
-  if pos < 0 || c.sources == nil {
+  if pos < 0 {
     return nil
   }
   text, ok := c.sources[file]
@@ -715,7 +746,7 @@ func (c *dumpContext) evidenceWithFile(file string, pos, end int, includeFile bo
 // disk write. Empty when the producer could not bound the head, which leaves the
 // consumer on its existing line scan rather than handing it a wrong cut.
 func (c *dumpContext) declarationSignature(n *Node) string {
-  if n == nil || n.SignatureEnd <= n.Pos || c.sources == nil {
+  if n.SignatureEnd <= n.Pos {
     return ""
   }
   text, ok := c.sources[n.File]
@@ -735,9 +766,6 @@ func (c *dumpContext) declarationSignature(n *Node) string {
 // instead of reopening the live file later.
 func (c *dumpContext) objectMemberSignature(file string, member ObjectMember) string {
   pos, end := member.Pos, member.SignatureEnd
-  if pos < 0 || end <= pos || c.sources == nil {
-    return ""
-  }
   text, ok := c.sources[file]
   if !ok || pos > len(text) {
     return ""
@@ -887,9 +915,6 @@ func (c *dumpContext) edgeEvidence(e *Edge, includeFile bool) *DumpEvidence {
   if file == "" {
     file = nodeFile(e.From)
   }
-  if file == "" {
-    return nil
-  }
   return c.evidenceWithFile(file, e.Pos, e.End, includeFile)
 }
 
@@ -913,12 +938,6 @@ func newLineStarts(text string) lineStarts {
 
 // at returns the 1-based line and column of a byte offset.
 func (ls lineStarts) at(offset int) (line, col int) {
-  if offset < 0 || len(ls) == 0 {
-    return 0, 0
-  }
   i := sort.Search(len(ls), func(i int) bool { return ls[i] > offset }) - 1
-  if i < 0 {
-    i = 0
-  }
   return i + 1, offset - ls[i] + 1
 }
