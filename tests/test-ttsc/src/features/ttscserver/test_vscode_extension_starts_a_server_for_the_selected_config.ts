@@ -17,10 +17,10 @@ import { AuthoredEditor } from "../../internal/AuthoredEditor";
  * 1. Leave a project with only a `jsconfig.json`, add a `tsconfig.json` and
  *    return.
  * 2. Remove the `tsconfig.json` while its server is in use.
- * 3. Let the server of the `jsconfig.json` fail, look at the project again, then
- *    add a `tsconfig.json`.
+ * 3. Let a JavaScript project's server fail and revisit it with the same config.
+ *    Visit another project and return before adding a `tsconfig.json`.
  *
- * @evidence contracts/testing.md#behavioral-verification The real extension factory runs on an in-memory editor and authored files. The clients it created and stopped and the config argument of each server are asserted after each event.
+ * @evidence contracts/testing.md#behavioral-verification The real extension factory runs on an in-memory editor and authored files. The config arguments show which servers started. The running clients show whether the replacement succeeded and the other project kept its server.
  * @evidence contracts/testing.md#independent-expectations The expected config is the one that the authored directory holds under the documented priority of tsconfig.json.
  * @evidence contracts/testing.md#distinguishing-cases An unused, a used and a failed server meet a changed config, direct command dispatch hits an idle server whose config changed on disk, and the failed one also meets an unchanged config, which must not start again.
  * @evidence contracts/testing.md#execution-ownership A unit that starts no editor and no server and waits for no time. Reuse with one config is owned by test_vscode_extension_keeps_what_a_short_visit_needs_again.
@@ -36,17 +36,20 @@ export const test_vscode_extension_starts_a_server_for_the_selected_config =
       "b/tsconfig.json": "{}",
       "b/src/main.ts": "",
       "c/jsconfig.json": "{}",
-      "c/src/main.ts": "",
+      "c/src/main.js": "",
       "node_modules/ttsc/package.json": '{"bin":{"ttscserver":"server.js"}}',
       "node_modules/ttsc/server.js": "",
     });
     const show = async (
       editor: AuthoredEditor,
-      name: string,
+      name: "a" | "b" | "c",
     ): Promise<string[]> => {
+      const javascript = name === "c";
       const shown: AuthoredEditor.Document = {
-        uri: AuthoredEditor.Uri.file(path.join(root, name, "src", "main.ts")),
-        languageId: "typescript",
+        uri: AuthoredEditor.Uri.file(
+          path.join(root, name, "src", javascript ? "main.js" : "main.ts"),
+        ),
+        languageId: javascript ? "javascript" : "typescript",
         isDirty: false,
       };
       editor.documents = [shown];
@@ -67,6 +70,7 @@ export const test_vscode_extension_starts_a_server_for_the_selected_config =
     editor.take();
     await show(editor, "a");
     await show(editor, "b");
+    assert.deepEqual(editor.running(), ["ttsc (a)", "ttsc (b)"]);
     TestProject.writeFiles(root, { "a/tsconfig.json": "{}" });
     assert.deepEqual(
       await show(editor, "a"),
@@ -78,6 +82,7 @@ export const test_vscode_extension_starts_a_server_for_the_selected_config =
       "ttsc (b) tsconfig.json",
       "ttsc (a) tsconfig.json",
     ]);
+    assert.deepEqual(editor.running(), ["ttsc (a)", "ttsc (b)"]);
 
     // 2. As after an upgrade of ttsc.
     fs.rmSync(path.join(root, "a", "tsconfig.json"));
@@ -114,15 +119,25 @@ export const test_vscode_extension_starts_a_server_for_the_selected_config =
     await failing.activate();
     failing.starts = false;
     await show(failing, "c");
+    assert.deepEqual(failing.running(), []);
     failing.starts = true;
     await show(failing, "c");
     assert.equal(failing.clients.length, 1, "the same start is not repeated");
+    await show(failing, "b");
+    assert.deepEqual(failing.running(), ["ttsc (b)"]);
+    await show(failing, "c");
+    assert.equal(
+      failing.clients.length,
+      2,
+      "another project's success does not clear the failure",
+    );
     TestProject.writeFiles(root, { "c/tsconfig.json": "{}" });
     await show(failing, "c");
     assert.deepEqual(configs(failing), [
       "ttsc (c) jsconfig.json",
+      "ttsc (b) tsconfig.json",
       "ttsc (c) tsconfig.json",
     ]);
-    assert.deepEqual(failing.running(), ["ttsc (c)"]);
+    assert.deepEqual(failing.running(), ["ttsc (b)", "ttsc (c)"]);
     await failing.deactivate();
   };
