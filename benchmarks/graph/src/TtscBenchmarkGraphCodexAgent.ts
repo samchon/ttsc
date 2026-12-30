@@ -303,8 +303,21 @@ export namespace TtscBenchmarkGraphCodexAgent {
     const cg = args.cg === "1" || args.cg === "true";
     const cbm = args.cbm === "1" || args.cbm === "true";
     const serena = args.serena === "1" || args.serena === "true";
-    if ([cg, cbm, serena].filter(Boolean).length > 1) {
-      throw new Error("--cg, --cbm, and --serena cannot be combined");
+    const loom = args["loom-url"];
+    if (loom !== undefined) {
+      const endpoint = new URL(loom);
+      if (
+        endpoint.protocol !== "http:" ||
+        !["localhost", "127.0.0.1", "[::1]"].includes(endpoint.hostname) ||
+        endpoint.username ||
+        endpoint.password
+      )
+        throw new Error("--loom-url requires a local HTTP endpoint");
+    }
+    if ([cg, cbm, serena, loom].filter(Boolean).length > 1) {
+      throw new Error(
+        "--cg, --cbm, --serena and --loom-url cannot be combined",
+      );
     }
     const cbmBinary =
       args["cbm-binary"] ??
@@ -356,7 +369,7 @@ export namespace TtscBenchmarkGraphCodexAgent {
       runRoot,
       `ttscgraph-codex-${process.pid}${process.platform === "win32" ? ".exe" : ""}`,
     );
-    if (armsRequested.graph && !cg && !cbm && !serena) {
+    if (armsRequested.graph && !cg && !cbm && !serena && !loom) {
       if (!fs.existsSync(graphLauncher)) {
         throw new Error(
           `@ttsc/graph launcher not built: ${graphLauncher}\n` +
@@ -400,6 +413,7 @@ export namespace TtscBenchmarkGraphCodexAgent {
       !cg &&
       !cbm &&
       !serena &&
+      !loom &&
       !fs.existsSync(path.join(repoDir, tsconfig))
     ) {
       throw new Error(`missing tsconfig: ${path.join(repoDir, tsconfig)}`);
@@ -423,7 +437,7 @@ export namespace TtscBenchmarkGraphCodexAgent {
     // server. Both copy the real auth.json so codex stays logged in.
     const realHome = path.join(os.homedir(), ".codex");
     const withHome = armsRequested.graph
-      ? makeCodexHome("with", cg || cbm || serena ? [] : launcherArgs)
+      ? makeCodexHome("with", cg || cbm || serena || loom ? [] : launcherArgs)
       : null;
     const withoutHome = armsRequested.baseline
       ? makeCodexHome("without", null)
@@ -623,7 +637,10 @@ export namespace TtscBenchmarkGraphCodexAgent {
       );
       let toml = `model = '${model}'\nmodel_reasoning_effort = '${effort}'\nweb_search = 'disabled'\n`;
       if (serverArgs) {
-        if (cg) {
+        if (loom) {
+          const scope = JSON.stringify(`local/code-${repoKey}`);
+          toml += `\n[mcp_servers.loom]\nurl = ${JSON.stringify(loom)}\nhttp_headers = { "X-Loom-Code-Scope" = ${scope} }\nrequired = true\n${mcpTimeoutConfigToml()}`;
+        } else if (cg) {
           const command =
             process.platform === "win32" ? "cmd.exe" : "codegraph";
           const a = codegraphServerArgs(repoDir)
@@ -652,8 +669,14 @@ export namespace TtscBenchmarkGraphCodexAgent {
     }
 
     function validateMcpConfig(toml: string): void {
-      if ((cg || cbm || serena) && toml.includes("[mcp_servers.ttscgraph]")) {
+      if (
+        (cg || cbm || serena || loom) &&
+        toml.includes("[mcp_servers.ttscgraph]")
+      ) {
         throw new Error("comparator Codex config must not include @ttsc/graph");
+      }
+      if (loom && !toml.includes("[mcp_servers.loom]")) {
+        throw new Error("Loom Codex config did not include loom");
       }
       if (cg && !toml.includes("[mcp_servers.codegraph]")) {
         throw new Error("codegraph Codex config did not include codegraph");
@@ -669,6 +692,7 @@ export namespace TtscBenchmarkGraphCodexAgent {
     }
 
     function graphToolName(): string {
+      if (loom) return "loom";
       if (cg) return "codegraph";
       if (cbm) return "codebase-memory";
       if (serena) return "serena";
@@ -892,7 +916,9 @@ export namespace TtscBenchmarkGraphCodexAgent {
           input: question,
           windowsHide: true,
           shell: true,
-          env: { ...process.env, CODEX_HOME: codexHome },
+          // Codex also discovers personal skills under HOME outside CODEX_HOME.
+          // Keep them out of every arm, including the no-MCP baseline.
+          env: { ...process.env, HOME: codexHome, CODEX_HOME: codexHome },
         },
       );
       if (result.error) throw result.error;

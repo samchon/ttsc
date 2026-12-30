@@ -4,7 +4,7 @@ import TtscWebsiteBenchmarkGraphUi from "./TtscWebsiteBenchmarkGraphUi";
 export default function TtscWebsiteBenchmarkGraphReductionTools(
   model: ITtscWebsiteBenchmarkGraph.ModelGroup,
 ): ITtscWebsiteBenchmarkGraph.ReductionTool[] {
-  return [
+  const tools: ITtscWebsiteBenchmarkGraph.ReductionTool[] = [
     {
       key: "ttsc",
       label: "@ttsc/graph",
@@ -37,4 +37,14 @@ export default function TtscWebsiteBenchmarkGraphReductionTools(
       textColor: TtscWebsiteBenchmarkGraphUi.SERENA_TEXT,
     },
   ];
+  if (model.loom)
+    tools.push({
+      key: "loom",
+      label: "Loom",
+      metrics: model.loom,
+      setupMs: model.loomSetupMs,
+      fill: TtscWebsiteBenchmarkGraphUi.LOOM_FILL,
+      textColor: TtscWebsiteBenchmarkGraphUi.LOOM_TEXT,
+    });
+  return tools;
 }

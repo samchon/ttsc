@@ -7,6 +7,8 @@ const CODEGRAPH_FILL = "linear-gradient(90deg, #f59e0b, #d97706)";
 const CODEGRAPH_TEXT = "#b45309";
 const CODEBASE_MEMORY_FILL = "linear-gradient(90deg, #4ade80, #15803d)";
 const CODEBASE_MEMORY_TEXT = "#15803d";
+const LOOM_FILL = "linear-gradient(90deg, #fb7185, #be123c)";
+const LOOM_TEXT = "#be123c";
 const SERENA_FILL = "linear-gradient(90deg, #c084fc, #7e22ce)";
 const SERENA_TEXT = "#7e22ce";
 
@@ -75,6 +77,8 @@ const TtscWebsiteBenchmarkGraphUi = {
   CODEBASE_MEMORY_TEXT,
   CODEGRAPH_FILL,
   CODEGRAPH_TEXT,
+  LOOM_FILL,
+  LOOM_TEXT,
   Notice,
   SERENA_FILL,
   SERENA_TEXT,

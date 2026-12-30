@@ -140,11 +140,13 @@ export namespace ITtscWebsiteBenchmarkGraph {
     codegraphSetupMs?: number;
     codebaseMemorySetupMs?: number;
     serenaSetupMs?: number;
+    loomSetupMs?: number;
     baseline: Metrics;
     ttsc?: Metrics;
     codegraph?: Metrics;
     codebaseMemory?: Metrics;
     serena?: Metrics;
+    loom?: Metrics;
   }
 
   export interface ProjectGroup {
@@ -162,7 +164,12 @@ export namespace ITtscWebsiteBenchmarkGraph {
     projects: ProjectGroup[];
   }
 
-  export type ToolKey = "ttsc" | "codegraph" | "codebaseMemory" | "serena";
+  export type ToolKey =
+    | "ttsc"
+    | "codegraph"
+    | "codebaseMemory"
+    | "serena"
+    | "loom";
   export type ReductionSeriesKey = "baseline" | ToolKey;
 
   export interface ReductionTool {

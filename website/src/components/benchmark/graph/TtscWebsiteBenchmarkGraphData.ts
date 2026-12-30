@@ -126,6 +126,7 @@ const TOOL_TTSC = "ttsc-graph";
 const TOOL_CODEGRAPH = "codegraph";
 const TOOL_CODEBASE_MEMORY = "codebase-memory";
 const TOOL_SERENA = "serena";
+const TOOL_LOOM = "loom";
 const TOOL_BASELINE = "baseline";
 
 function cellTool(cell: AgentCell): string {
@@ -348,6 +349,7 @@ function buildProjectGroups(cells: AgentCell[]): ProjectGroup[] {
           (c) => cellTool(c) === TOOL_CODEBASE_MEMORY,
         );
         const serenaCell = modelCells.find((c) => cellTool(c) === TOOL_SERENA);
+        const loomCell = modelCells.find((c) => cellTool(c) === TOOL_LOOM);
         const baselineCells = modelCells.filter(
           (c) => cellTool(c) === TOOL_BASELINE,
         );
@@ -374,6 +376,7 @@ function buildProjectGroups(cells: AgentCell[]): ProjectGroup[] {
         const serenaValid = serenaCell
           ? metricSamples(serenaCell.samples.graph)
           : [];
+        const loomValid = loomCell ? metricSamples(loomCell.samples.graph) : [];
         const question = primaryQuestion([
           ...modelCells
             .filter((c) => cellTool(c) !== TOOL_BASELINE)
@@ -395,11 +398,13 @@ function buildProjectGroups(cells: AgentCell[]): ProjectGroup[] {
             codegraphCell?.runs ??
             codebaseMemoryCell?.runs ??
             serenaCell?.runs ??
+            loomCell?.runs ??
             baselineCell?.runs,
           question,
           codegraphSetupMs: codegraphCell?.toolSetupMs,
           codebaseMemorySetupMs: codebaseMemoryCell?.toolSetupMs,
           serenaSetupMs: serenaCell?.toolSetupMs,
+          loomSetupMs: loomCell?.toolSetupMs,
           baseline: medianMetrics(baselineSamples, rates),
           ttsc:
             ttscValid.length > 0
@@ -416,6 +421,10 @@ function buildProjectGroups(cells: AgentCell[]): ProjectGroup[] {
           serena:
             serenaValid.length > 0
               ? medianMetricsFromValid(serenaValid, rates)
+              : undefined,
+          loom:
+            loomValid.length > 0
+              ? medianMetricsFromValid(loomValid, rates)
               : undefined,
         };
       })
